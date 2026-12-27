@@ -93,3 +93,22 @@ func (c *Ctx) clockDue(d time.Duration) time.Time { return c.sys.clock.Now().Add
 
 // Spawn creates another actor, for example one per connection.
 func (c *Ctx) Spawn(addr Addr, a Actor) error { return c.sys.Spawn(addr, a) }
+
+// Stash sets the message being handled aside, to be handled later by UnstashAll. It is how
+// an actor that is waiting for one particular reply defers everything else without
+// reordering it (Erlang's selective receive, in Akka's form).
+func (c *Ctx) Stash() {
+	c.sys.mu.Lock()
+	defer c.sys.mu.Unlock()
+	e := c.sys.actors[c.self]
+	e.mb.stash = append(e.mb.stash, c.cur)
+}
+
+// UnstashAll returns stashed messages to the head of the mailbox in their original order,
+// ahead of messages that arrived meanwhile.
+func (c *Ctx) UnstashAll() {
+	c.sys.mu.Lock()
+	defer c.sys.mu.Unlock()
+	c.sys.actors[c.self].mb.unstashAll()
+	c.sys.signal()
+}

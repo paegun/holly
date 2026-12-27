@@ -228,7 +228,7 @@ what to emit. It is not a decision to skip the compiler.
 | M1 | Runtime core: actors, two-queue mailbox, serial handlers, deterministic scheduler (done, see `runtime/`) | unit tests for mailbox priority and first-match |
 | M2 ✅ | TCPSentinel driver over `Net` with in-memory fake | framing tests: split, combined, oversize; driver tests on fake and real TCP |
 | M3 ✅ | Hand-written `Codec`, `NickRegistry`, `Channel`, `Connection` on runtime + driver | S2 to S4 in-memory integration tests |
-| M4 | End-to-end over real TCP, two clients | exit criterion passes |
+| M4 ✅ | End-to-end over real TCP, two clients | exit criterion passes |
 | M5 | `CloseArbiter`, ping and SendQ paths | S6, S7, P11 tests |
 | M6 | Compiler for the subset, regenerate M3/M5 actors | same tests pass on compiled output |
 | M7 | Findings review, feed leg 4 | findings files updated |

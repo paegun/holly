@@ -304,3 +304,31 @@ func TestOversizeFrameGetsErrorAndTheConnectionContinues(t *testing.T) {
 	a.send("PING t")
 	a.expect(":holly.local 417 * :Input line was too long", ":holly.local PONG holly.local t")
 }
+
+func TestPipelinedRegistrationAndJoinIsNotAnsweredBeforeTheNickClaimReturns(t *testing.T) {
+	for seed := uint64(1); seed <= 25; seed++ {
+		s := newServer(t, runtime.SeededChooser(seed))
+		a := s.dial(t)
+		a.send("NICK a", "USER u 0 * :r", "JOIN #ch", "PRIVMSG #ch :x")
+		got := a.recv()
+		want := []string{
+			":holly.local 001 a :Welcome to the holly IRC network, a",
+			":a JOIN #ch",
+			":holly.local 353 a = #ch a",
+			":holly.local 366 a #ch :End of NAMES list",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("seed %d: got %q, want %q", seed, got, want)
+		}
+	}
+}
+
+func TestQuitDuringAPendingNickClaimStillReleasesTheNick(t *testing.T) {
+	for seed := uint64(1); seed <= 25; seed++ {
+		s := newServer(t, runtime.SeededChooser(seed))
+		a := s.dial(t)
+		a.send("NICK a", "QUIT")
+		b := s.dial(t)
+		b.register("a")
+	}
+}

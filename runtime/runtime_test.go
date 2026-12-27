@@ -260,3 +260,68 @@ func TestSeededChooserIsReproducibleAndExploresDifferentInterleavings(t *testing
 		t.Fatalf("30 seeds produced %d distinct orders, want more than one", len(distinct))
 	}
 }
+
+func TestRunnerDeliversMessagesAndFiresCuesOnTheRealClock(t *testing.T) {
+	sys := NewSystem(RealClock{})
+	got := make(chan string, 4)
+	err := sys.Spawn("a", Actor{
+		Init: func(c *Ctx) { c.CueSelf(20*time.Millisecond, &ircv1.Decide{}) },
+		Handlers: []Handler{
+			On(nil, func(_ *Ctx, _ *ircv1.Decide, _ Envelope) { got <- "cue" }),
+			On(nil, func(_ *Ctx, m *ircv1.Close, _ Envelope) { got <- m.Reason }),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(sys)
+	defer r.Stop()
+	sys.Send(Envelope{Receiver: "a", Payload: &ircv1.Close{Reason: "msg"}})
+	for _, want := range []string{"msg", "cue"} {
+		select {
+		case g := <-got:
+			if g != want {
+				t.Fatalf("got %q, want %q", g, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %q", want)
+		}
+	}
+}
+
+func TestUnstashAllRestoresStashedMessagesInOrderAheadOfLaterArrivals(t *testing.T) {
+	sim := NewSim(nil)
+	var seen []string
+	waiting := true
+	err := sim.Sys.Spawn("a", Actor{Handlers: []Handler{
+		On(nil, func(c *Ctx, m *ircv1.Decide, _ Envelope) { // the awaited reply
+			waiting = false
+			seen = append(seen, "decide")
+			c.UnstashAll()
+		}),
+		func(c *Ctx, env Envelope) bool {
+			if waiting {
+				c.Stash()
+				return true
+			}
+			seen = append(seen, env.Payload.(*ircv1.Say).Text)
+			return true
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []Envelope{sayText("1"), sayText("2")} {
+		e.Receiver = "a"
+		sim.Sys.Send(e)
+	}
+	sim.Sys.Send(Envelope{Receiver: "a", Payload: &ircv1.Decide{}})
+	later := sayText("3")
+	later.Receiver = "a"
+	sim.Sys.Send(later)
+	sim.RunUntilIdle()
+	want := []string{"decide", "1", "2", "3"}
+	if !reflect.DeepEqual(seen, want) {
+		t.Fatalf("got %q, want %q", seen, want)
+	}
+}

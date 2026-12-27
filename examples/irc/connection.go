@@ -106,6 +106,22 @@ func Connection(id string) runtime.Actor {
 		// After close nothing more is acted on.
 		func(_ *runtime.Ctx, _ runtime.Envelope) bool { return closed },
 
+		// While a nick claim is in flight everything else is stashed. Clients pipeline NICK,
+		// USER and JOIN, and acting on JOIN before the claim returns would wrongly answer
+		// 451. A requeue to the tail would reorder around the reply, so the stash returns
+		// to the head of the mailbox in order (Erlang's selective receive, in Akka's form).
+		func(c *runtime.Ctx, env runtime.Envelope) bool {
+			switch env.Payload.(type) {
+			case *ircv1.NickClaimed, *ircv1.NickTaken:
+				return false
+			}
+			if pending == "" {
+				return false
+			}
+			c.Stash()
+			return true
+		},
+
 		runtime.On(nil, func(*runtime.Ctx, *ircv1.ConnOpened, runtime.Envelope) {}),
 
 		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.SocketClosed, _ runtime.Envelope) {
@@ -146,11 +162,13 @@ func Connection(id string) runtime.Actor {
 		runtime.On(nil, func(c *runtime.Ctx, _ *ircv1.NickClaimed, _ runtime.Envelope) {
 			nick, pending, claimed = pending, "", true
 			register(c)
+			c.UnstashAll()
 		}),
 		runtime.On(nil, func(c *runtime.Ctx, _ *ircv1.NickTaken, _ runtime.Envelope) {
 			taken := pending
 			pending = ""
 			reply(c, "433", taken, "Nickname is already in use")
+			c.UnstashAll()
 		}),
 
 		runtime.On(func(m *ircv1.CmdUser, _ runtime.Envelope) bool { return registered },

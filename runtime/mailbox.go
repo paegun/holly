@@ -37,12 +37,20 @@ func (h *timerHeap) Pop() any {
 // It is not safe for concurrent use; System serializes access.
 type mailbox struct {
 	normal []Envelope
+	stash  []Envelope // set aside by the actor, see Ctx.Stash
 	timers timerHeap
 	seq    uint64
 }
 
 func (m *mailbox) push(env Envelope) {
 	m.normal = append(m.normal, env)
+}
+
+// unstashAll puts the stashed messages back at the head of the normal queue, in their
+// original order, ahead of anything that arrived since.
+func (m *mailbox) unstashAll() {
+	m.normal = append(append([]Envelope(nil), m.stash...), m.normal...)
+	m.stash = nil
 }
 
 func (m *mailbox) pushTimer(due time.Time, env Envelope) {

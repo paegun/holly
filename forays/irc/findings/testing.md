@@ -46,3 +46,14 @@ QuickCheck wrap system calls. To revisit when testing is explored in depth.
   close asynchronously. A flaky pass is the signature of an unwrapped nondeterministic
   call. Fix was `Open()` plus reordering the driver to publish `SocketClosed` before
   marking the connection done.
+
+## M4 observations (real TCP)
+- Real-TCP tests are the only tier that found the pipelining race, and they are
+  intermittent by nature. The in-memory tier then pinned it with `SeededChooser` over 25
+  seeds. Both tiers earn their keep: real TCP finds, the simulator reproduces.
+- The production `Runner` (one handler at a time, round-robin across runnable actors,
+  real clock, wakes on delivery or next timeout) shares all mailbox and handler code with
+  `Sim`. It is a single goroutine, so actor concurrency is not exercised yet. Which
+  production scheduler to use stays open.
+- Absence assertions over real TCP use a barrier (`PING`/`PONG`) rather than sleeping, which
+  works because per-connection output is ordered.

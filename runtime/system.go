@@ -21,10 +21,11 @@ type System struct {
 	actors map[Addr]*entry
 	order  []Addr
 	dead   []Envelope
+	wake   chan struct{} // signalled on every delivery, for the Runner
 }
 
 func NewSystem(clock Clock) *System {
-	return &System{clock: clock, actors: map[Addr]*entry{}}
+	return &System{clock: clock, actors: map[Addr]*entry{}, wake: make(chan struct{}, 1)}
 }
 
 // Spawn registers an actor and runs its Init.
@@ -62,6 +63,7 @@ func (s *System) deliver(env Envelope) {
 		return
 	}
 	e.mb.push(env)
+	s.signal()
 }
 
 func (s *System) deliverTimer(due time.Time, env Envelope) {
@@ -73,6 +75,14 @@ func (s *System) deliverTimer(due time.Time, env Envelope) {
 		return
 	}
 	e.mb.pushTimer(due, env)
+	s.signal()
+}
+
+func (s *System) signal() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 // runnable lists actors with a deliverable message, in spawn order.

@@ -41,12 +41,13 @@ generated code is committed.
 ```
 go generate ./proto/...   # needs protoc and protoc-gen-go
 go build ./... && go vet ./... && go test ./...
+go run ./examples/irc/cmd/hollyirc -addr 127.0.0.1:6667   # the hand-written IRC server
 ```
 
 ## Status
 
-Early design exploration. There is no compiler or runtime yet, and the syntax and
-semantics are subject to change.
+Early design exploration. A Go runtime, the TCPSentinel driver and a hand-written IRC
+server exist. There is no compiler yet, and the syntax and semantics are subject to change.
 
 ## License
 
