@@ -1,0 +1,176 @@
+# holly glossary
+
+Derived from PREMISE.md and design discussion. Items marked **[inferred]** are
+interpretations not yet confirmed.
+
+## Messages and envelope
+
+Every message carries `{ sender, receiver, identifiers: []String, payload }`.
+Payloads are protobuf. Two further envelope fields are used by the example:
+
+- `identifiers` determine distribution and message identity.
+- `msg.id` is a two-way compiler rewrite for a single-element `identifiers`:
+  `Ack { id: x }` means `identifiers: [x]`, and `msg.id` reads `identifiers[0]`. It
+  is a compile error on a message whose `identifiers` is not exactly one element
+  (known structurally). Use `msg.identifiers[i]` for multi-identifier messages.
+- `next` is an optional envelope field naming where a reply goes. It is not a
+  forced callback. A receiver replies with `msg.next ! X`. Each hop sets `next` for
+  the following hop (e.g. a coordinator sets `mapperMsg.next = provisioner`; the
+  mapper sets `next: UserOnboarding/AckTracker`). `next` is never defaulted: a
+  receiver that reads `msg.next` requires senders to set it explicitly, and a send
+  that omits it is a compile error. **[inferred]** Checked statically from message
+  types and handlers.
+- `attempt` is an envelope correlation field that lets an actor tell one run for an
+  id from an earlier run for the same id. See "Attempts".
+
+## Sending
+
+| Form | Meaning |
+|---|---|
+| `target ! msg` | Asynchronous send to `target`'s mailbox. The only send form. |
+| `! X` | Send to the current actor (self-send), anywhere, including inside `cue`. Enqueues at the tail of the normal queue; see Mailbox. |
+| `msg.next ! X` / `msg.sender ! X` | Reply by sending to the named actor. |
+
+Handlers do not `return`; they speak in messages. Actors collaborate by sending
+each other messages, and a handler has no terminal state in syntax: a handler runs,
+sends, and returns, and an actor's state records where each flow stands. (Earlier
+`complete with` / `cancel with` forms were dropped as an over-simplification that
+conflicts with this premise.)
+
+## Handlers and state
+
+- All state is actor state, optionally keyed per id (maps). There are no
+  scope-local variables. A multi-step flow keeps its progress in an actor (e.g. an
+  `AckTracker` holding `toProcess[id]`).
+- A handler does not block. It runs, sends, and returns. The runtime executes one
+  handler at a time per actor, so state access within an actor is safe by
+  construction. Each handler starts when the previous one has returned, not when the
+  work it started has finished. In-flight work is therefore tracked explicitly (e.g.
+  `inProcess`). Serial execution does not promise any order between different message
+  types beyond mailbox order (see Mailbox).
+- Handlers are tried in declaration order and the first matching guard wins, as in
+  Erlang. Declaration order is therefore a priority order among handlers for the same
+  message type.
+- A message that matches no handler is consumed with no effect. This is what makes
+  late `Timeout`, `Ack`, `Nack`, `Complete` and `Cancel` harmless once their guard
+  (e.g. `msg.id \in inProcess`) no longer holds. Mailboxes persist; nothing is torn
+  down. **[inferred]**
+- An explicit empty handler (e.g. `(ack : Ack) when ack.id \notin toProcess {}`) is
+  used before later handlers whose guards would read a missing key.
+
+## Attempts
+
+`attempt` is an envelope field propagated by the compiler:
+
+- Every message sent from a handler, including message literals built in mappers
+  and `cue` bodies, carries the `attempt` of the message being handled.
+- A handler may assign `msg.attempt = ...`. Messages sent after the assignment
+  carry the new value. The coordinator stamps a new attempt per run for an id
+  (`attempts[msg.id] += 1; msg.attempt = attempts[msg.id]`).
+- A `cue` body captures its `attempt` (and other values) when it is scheduled, not
+  when it fires.
+- Receivers compare `msg.attempt` with the current attempt (e.g. `inProcess[id]`)
+  and ignore stale messages, so a retry cannot be affected by a timer or reply from
+  an earlier run.
+
+## Addressing
+
+- Actors are referenced by name. Nested actors work like nested classes in C#:
+  nesting namespaces them. They can be referenced relatively (`./NewUserMsgToSimple`)
+  or by path (`UserOnboarding/AckTracker`), and a bare name (`AckTracker`) is
+  used inside the enclosing actor. The forms are deliberate. **[inferred]** which
+  form applies where (relative/bare from the enclosing actor, path from elsewhere).
+- `uses` declares a dependency explicitly. It serves maintainability (dependencies
+  are visible) and the runtime: an actor that uses another must know how to find
+  and communicate with it, so `uses` gives the runtime the caller-to-callee graph.
+- A nested `internal actor` is private to its enclosing actor, and nesting does not
+  waive `uses`: an actor that sends to a nested actor declares it explicitly
+  (e.g. `uses ./NewUserMsgToSimple`). A reply through `next` goes to an address the
+  sender was handed, not one it named, so the replier (a provisioner) declares no
+  `uses` for it.
+
+## Time
+
+`cue N unit { ... }` schedules the block. When the time elapses, the block's send
+delivers an ordinary message (e.g. `Timeout`) to the actor, but through a separate
+queue: see Mailbox. There is no timer cancellation: a stale `Timeout` is consumed with
+no effect when its guard fails.
+
+## Mailbox
+
+An actor's mailbox is two queues:
+
+- A sequential queue for normal messages, in arrival order.
+- A separate priority queue for expired `cue` (timeout) messages.
+
+The message delivery component reads the queues in priority order: an expired timeout
+is dequeued before any normal message. A timeout can therefore overtake normal messages
+already queued, so `cue 0 seconds` is not a way to enqueue at the tail of the normal
+queue. A plain self-send (`! X`, see Sending) is.
+
+This is a runtime design. Compiled programs run on the runtime and tests run on the
+runtime, so tests see the same two-queue behavior.
+
+Open: starvation if timeouts are continuously due.
+
+## Structure
+
+| Form | Meaning |
+|---|---|
+| `actor Name : Archetype { }` | Actor playing an archetype (Coordinator, Projector, Statem, Saga, Fulfiller, ...). |
+| `internal actor` | No cross-node mailbox; only actors that `uses` it can message it. Manages its own state, optionally per user. |
+| `uses X` | Declares use of an internal actor, granting mailbox access. |
+| `(_ : Init) { }` | State initialisation handler. |
+| `(m : T) when guard { }` | Handler with guard; first match wins. |
+| `(m : T) with x = expr when guard { }` | Binds `x` for the guard and body. **[inferred]** |
+| `x = copy m` | Copies a message so fields (e.g. `next`) can be changed without altering `m`. **[inferred]** |
+| `(a, b) \in list { ... }` | Iterates a list of tuples, destructuring each. **[inferred]** |
+| `internal actor` nested in an actor | Private helper actor of the enclosing actor (e.g. `AckTracker`, mappers). Mappers are same-type projections that may drop fields. |
+
+Non-internal actors join the guild: one-size-fits-all supervision, distributed by
+configuration and by message `identifiers`.
+
+## Sets and state (TLA+-inspired)
+
+| Form | Meaning |
+|---|---|
+| `S = {}` | Empty set. |
+| `M = #[]` | Empty map. **[inferred]** (`#` is also cardinality below.) |
+| `e \in S` / `k \in M` | Membership (for a map, key membership). |
+| `e \notin S` | Non-membership. **[inferred]** |
+| `S \/= e` | Union / append `e` into `S`. |
+| `S -= e` / `M -= k` | Removal of an element / key. |
+| `S /\= e` | In-place intersection (valid, not used for removal). |
+| `#S` | Cardinality / length. |
+| `M[k] = v`, `M[k].f += n` | Map write and field update. **[inferred]** |
+| `x += n` | Numeric increment; a missing map key starts at 0. **[inferred]** |
+| `and`, `or`, `!=`, `=` | Boolean and comparison operators in guards. `or`/`and` short-circuit, so a guard can test a key's presence before reading it. **[inferred]** |
+
+## Notes
+
+- PREMISE.md is a premise, not a spec: envelope additions (`next`, `attempt`) and
+  the full operator set are intentionally left to the spec.
+- A timeout or `Nack` after partial provisioning leaves earlier provisioners'
+  work in place; compensation would be a saga concern.
+- State is described as actor state; its persistence (e.g. via `ActorStorage`) is
+  not covered here.
+
+- Archetypes (Coordinator, Fulfiller, ...) steer developers toward design patterns
+  with known expectations and therefore known tests. They are expected to be
+  explained and enforced through static analysis and testing, not by syntax.
+- holly is for protocol development, in the spirit of Erlang. Protocols like the
+  one in PREMISE.md must be tested; the language does not remove that need.
+  Delivery order between different senders is not guaranteed, so questions such as
+  "what if an `Ack` arrives before `AcksToProcess` has set the tracker's state?"
+  (as written, the `\notin toProcess` handler consumes it, and the run ends by
+  timeout) are to be answered by tests, notably property tests that check
+  invariants (e.g. a run for an id completes or fails, never both) under arbitrary
+  message orderings.
+
+## Open points
+
+- Whether an actor that writes another actor's address into `next` (the mappers
+  naming `UserOnboarding/AckTracker`) must `use` it, or only actors that send to it
+  directly do. Not strictly a use, but the address plus `identifiers` may be enough
+  locator information for either `uses` or a separate keyword that hints the
+  locator to resolve the target before the downstream `!` send happens.
