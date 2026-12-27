@@ -32,6 +32,17 @@ callbacks. It also borrows some syntax from TLA+ for set state (`\/` union, `\/=
 | [docs/](docs) | Design decisions, e.g. `bootstrap-language.md` |
 | [LICENSE](LICENSE) | GNU Affero General Public License |
 
+## Development
+
+Go module `github.com/paegun/holly` (Go 1.26). Packages: `runtime/`, `driver/tcpsentinel/`, `compiler/`,
+`examples/irc/`, `proto/`. Protobuf payloads are in `proto/irc/v1/irc.proto` and the
+generated code is committed.
+
+```
+go generate ./proto/...   # needs protoc and protoc-gen-go
+go build ./... && go vet ./... && go test ./...
+```
+
 ## Status
 
 Early design exploration. There is no compiler or runtime yet, and the syntax and

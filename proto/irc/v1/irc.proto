@@ -1,0 +1,152 @@
+// Payloads for the IRC foray walking skeleton. See forays/irc/leg3-design.md, section 3.
+syntax = "proto3";
+
+package irc.v1;
+
+option go_package = "github.com/paegun/holly/proto/irc/v1;ircv1";
+
+// Driver <-> Connection (identifiers: [connId])
+message ConnOpened {
+  string remote = 1;
+}
+
+message FrameReceived {
+  bytes frame = 1; // sentinel already stripped
+}
+
+message SendFrame {
+  bytes frame = 1;
+}
+
+message SendQBytes {
+  uint64 depth = 1;
+}
+
+message SendQExceeded {}
+
+message FrameTooLong {
+  uint64 length = 1; // oversize or unterminated; policy belongs to the holly layer
+}
+
+message SocketClosed {
+  string reason = 1;
+}
+
+message CloseSocket {} // command issued by the holly layer
+
+// Codec <-> Connection (identifiers: [connId])
+message CmdNick {
+  string nick = 1;
+}
+
+message CmdUser {
+  string user = 1;
+  string realname = 2;
+}
+
+message CmdJoin {
+  string channel = 1;
+}
+
+message CmdPart {
+  string channel = 1;
+  string reason = 2;
+}
+
+message CmdPrivmsg {
+  string target = 1;
+  string text = 2;
+}
+
+message CmdQuit {
+  string reason = 1;
+}
+
+message CmdPing {
+  string token = 1;
+}
+
+message CmdPong {
+  string token = 1;
+}
+
+message CmdUnknown {
+  string line = 1; // unparseable, not fatal
+}
+
+message Reply {
+  string code = 1;
+  repeated string params = 2;
+}
+
+message Raw {
+  string prefix = 1;
+  string verb = 2;
+  repeated string params = 3;
+}
+
+// Connection <-> NickRegistry (identifiers: [foldedNick])
+message ClaimNick {
+  string conn_id = 1;
+}
+
+message NickClaimed {}
+
+message NickTaken {}
+
+message ReleaseNick {
+  string conn_id = 1;
+}
+
+// Connection <-> Channel (identifiers: [foldedChannel])
+message Join {
+  string conn_id = 1;
+  string nick = 2;
+}
+
+message Joined {
+  repeated string members = 1;
+}
+
+message Part {
+  string conn_id = 1;
+  string nick = 2;
+  string reason = 3;
+}
+
+message Say {
+  string conn_id = 1;
+  string nick = 2;
+  string text = 3;
+}
+
+message Relay {
+  string from = 1;
+  string channel = 2;
+  string text = 3;
+}
+
+message Departed {
+  string conn_id = 1;
+  string nick = 2;
+  string reason = 3;
+}
+
+// Close arbitration (identifiers: [connId])
+message SendQCause {}
+
+message PingCause {}
+
+message SocketCause {
+  string reason = 1;
+}
+
+message QuitCause {
+  string reason = 1;
+}
+
+message Decide {}
+
+message Close {
+  string reason = 1;
+}
