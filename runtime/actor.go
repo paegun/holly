@@ -112,3 +112,10 @@ func (c *Ctx) UnstashAll() {
 	c.sys.actors[c.self].mb.unstashAll()
 	c.sys.signal()
 }
+
+// Has reports whether k is a key of m. Compiled holly uses it for `k \in M` and for set
+// membership, where a set is a map to struct{}.
+func Has[K comparable, V any](m map[K]V, k K) bool {
+	_, ok := m[k]
+	return ok
+}

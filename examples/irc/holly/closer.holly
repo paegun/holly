@@ -1,0 +1,84 @@
+package irc
+messages irc.v1
+
+// CloseArbiter turns the possibly concurrent reasons a connection should end into exactly
+// one Close. Each cause records itself and queues a Decide behind the causes already in the
+// normal mailbox, so causes queued together are all recorded before the first Decide runs.
+// The order of the Decide handlers is the priority, most to least "bad actor".
+actor CloseArbiter : Coordinator {
+    (_ : Init) {
+        sendQ = {}
+        ping = {}
+        socket = #[]
+        quit = #[]
+        open = {}   // ids with a Decide queued and no decision yet
+        closed = {} // ids already decided; kept so late causes are consumed
+    }
+
+    // Causes arriving after the decision are consumed with no effect.
+    (c : SendQCause) when c.id \in closed {}
+    (c : PingCause) when c.id \in closed {}
+    (c : SocketCause) when c.id \in closed {}
+    (c : QuitCause) when c.id \in closed {}
+
+    (c : SendQCause) {
+        sendQ \/= c.id
+        open \/= c.id
+        ! Decide{ id: c.id, next: c.next }
+    }
+    (c : PingCause) {
+        ping \/= c.id
+        open \/= c.id
+        ! Decide{ id: c.id, next: c.next }
+    }
+    (c : SocketCause) {
+        socket[c.id] = c.reason
+        open \/= c.id
+        ! Decide{ id: c.id, next: c.next }
+    }
+    (c : QuitCause) {
+        quit[c.id] = c.reason
+        open \/= c.id
+        ! Decide{ id: c.id, next: c.next }
+    }
+
+    // A second Decide for the same id, from a second cause, is a no-op.
+    (d : Decide) when d.id \notin open {}
+
+    (d : Decide) when d.id \in sendQ {
+        closed \/= d.id
+        open -= d.id
+        sendQ -= d.id
+        ping -= d.id
+        socket -= d.id
+        quit -= d.id
+        d.next ! Close{ id: d.id, reason: "Max SendQ exceeded" }
+    }
+    (d : Decide) when d.id \in ping {
+        closed \/= d.id
+        open -= d.id
+        sendQ -= d.id
+        ping -= d.id
+        socket -= d.id
+        quit -= d.id
+        d.next ! Close{ id: d.id, reason: "Ping timeout" }
+    }
+    (d : Decide) when d.id \in socket {
+        closed \/= d.id
+        open -= d.id
+        sendQ -= d.id
+        ping -= d.id
+        d.next ! Close{ id: d.id, reason: socket[d.id] }
+        socket -= d.id
+        quit -= d.id
+    }
+    (d : Decide) when d.id \in quit {
+        closed \/= d.id
+        open -= d.id
+        sendQ -= d.id
+        ping -= d.id
+        socket -= d.id
+        d.next ! Close{ id: d.id, reason: quit[d.id] }
+        quit -= d.id
+    }
+}

@@ -1,0 +1,20 @@
+package irc
+messages irc.v1
+
+// NickRegistry owns global nick uniqueness. identifiers is [foldedNick].
+actor NickRegistry : Coordinator {
+    (_ : Init) {
+        owner = #[] // folded nick to connection id
+    }
+
+    (m : ClaimNick) when m.id \in owner and owner[m.id] != m.conn_id {
+        m.next ! NickTaken{ id: m.id }
+    }
+    (m : ClaimNick) {
+        owner[m.id] = m.conn_id
+        m.next ! NickClaimed{ id: m.id }
+    }
+    (m : ReleaseNick) when m.id \in owner and owner[m.id] = m.conn_id {
+        owner -= m.id
+    }
+}

@@ -47,7 +47,8 @@ go run ./examples/irc/cmd/hollyirc -addr 127.0.0.1:6667   # the hand-written IRC
 ## Status
 
 Early design exploration. A Go runtime, the TCPSentinel driver and a hand-written IRC
-server exist. There is no compiler yet, and the syntax and semantics are subject to change.
+server exist. A first compiler (`compiler/`, `hollyc`) turns `.holly` source for two IRC actors into Go, and
+the syntax and semantics are subject to change.
 
 ## License
 

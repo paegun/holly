@@ -1,0 +1,346 @@
+package compiler
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+)
+
+type parser struct {
+	file    string
+	toks    []token
+	i       int
+	nlDepth int // newlines are ignored inside message literals, parentheses and brackets
+}
+
+func parse(name, src string) (*file, error) {
+	toks, err := lex(name, src)
+	if err != nil {
+		return nil, err
+	}
+	p := &parser{file: name, toks: toks}
+	var f *file
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if e, ok := r.(*Error); ok {
+					err = e
+					return
+				}
+				panic(r)
+			}
+		}()
+		f = p.file_()
+	}()
+	return f, err
+}
+
+func (p *parser) fail(t token, format string, args ...any) {
+	panic(&Error{p.file, t.pos, fmt.Sprintf(format, args...)})
+}
+
+func (p *parser) cur() token {
+	for p.nlDepth > 0 && p.toks[p.i].kind == tkNL {
+		p.i++
+	}
+	return p.toks[p.i]
+}
+
+func (p *parser) next() token {
+	t := p.cur()
+	if t.kind != tkEOF {
+		p.i++
+	}
+	return t
+}
+
+func (p *parser) isSym(s string) bool  { t := p.cur(); return t.kind == tkSym && t.text == s }
+func (p *parser) isWord(s string) bool { t := p.cur(); return t.kind == tkIdent && t.text == s }
+
+func (p *parser) acceptSym(s string) bool {
+	if p.isSym(s) {
+		p.next()
+		return true
+	}
+	return false
+}
+
+func (p *parser) expectSym(s string) token {
+	t := p.cur()
+	if !p.isSym(s) {
+		p.fail(t, "expected %q, found %s", s, describe(t))
+	}
+	return p.next()
+}
+
+func (p *parser) expectWord(s string) token {
+	t := p.cur()
+	if !p.isWord(s) {
+		p.fail(t, "expected %q, found %s", s, describe(t))
+	}
+	return p.next()
+}
+
+func (p *parser) ident(what string) token {
+	t := p.cur()
+	if t.kind != tkIdent {
+		p.fail(t, "expected %s, found %s", what, describe(t))
+	}
+	return p.next()
+}
+
+func describe(t token) string {
+	switch t.kind {
+	case tkEOF:
+		return "end of file"
+	case tkNL:
+		return "end of line"
+	}
+	return fmt.Sprintf("%q", t.text)
+}
+
+func (p *parser) skipNLs() {
+	for p.toks[p.i].kind == tkNL || (p.toks[p.i].kind == tkSym && p.toks[p.i].text == ";") {
+		p.i++
+	}
+}
+
+func (p *parser) file_() *file {
+	f := &file{}
+	p.skipNLs()
+	p.expectWord("package")
+	f.pkg = p.ident("package name").text
+	p.skipNLs()
+	p.expectWord("messages")
+	f.msgPkg = p.ident("proto package").text
+	for p.acceptSym(".") {
+		f.msgPkg += "." + p.ident("proto package").text
+	}
+	p.skipNLs()
+	for p.cur().kind != tkEOF {
+		f.actors = append(f.actors, p.actor())
+		p.skipNLs()
+	}
+	return f
+}
+
+func (p *parser) actor() *actor {
+	kw := p.expectWord("actor")
+	a := &actor{pos: kw.pos}
+	a.name = p.ident("actor name").text
+	if p.acceptSym(":") {
+		a.archetype = p.ident("archetype").text
+	}
+	p.expectSym("{")
+	p.skipNLs()
+	for !p.isSym("}") {
+		switch {
+		case p.isWord("uses"):
+			p.next()
+			a.uses = append(a.uses, p.ident("actor name").text)
+		case p.isSym("("):
+			h := p.handler()
+			if h.msg == "Init" {
+				if a.init != nil {
+					p.fail(p.cur(), "actor %s has two Init handlers", a.name)
+				}
+				a.init = h
+			} else {
+				a.handlers = append(a.handlers, h)
+			}
+		default:
+			p.fail(p.cur(), "expected a handler or uses, found %s", describe(p.cur()))
+		}
+		p.skipNLs()
+	}
+	p.expectSym("}")
+	return a
+}
+
+func (p *parser) handler() *handler {
+	open := p.expectSym("(")
+	h := &handler{pos: open.pos}
+	h.varName = p.ident("message variable").text
+	p.expectSym(":")
+	h.msg = p.ident("message type").text
+	p.expectSym(")")
+	if p.isWord("when") {
+		p.next()
+		h.guard = p.expr()
+	}
+	h.body = p.block()
+	return h
+}
+
+func (p *parser) block() []stmt {
+	p.expectSym("{")
+	p.skipNLs()
+	var out []stmt
+	for !p.isSym("}") {
+		out = append(out, p.stmt())
+		t := p.cur()
+		switch {
+		case t.kind == tkNL || (t.kind == tkSym && t.text == ";"):
+			p.skipNLs()
+		case t.kind == tkSym && t.text == "}":
+		default:
+			p.fail(t, "expected end of statement, found %s", describe(t))
+		}
+	}
+	p.expectSym("}")
+	return out
+}
+
+func (p *parser) stmt() stmt {
+	start := p.cur()
+	if p.isSym("!") {
+		p.next()
+		return &sendStmt{msg: p.msgLiteral(), p: start.pos}
+	}
+	lhs := p.postfix()
+	t := p.cur()
+	if t.kind == tkSym {
+		switch t.text {
+		case "!":
+			p.next()
+			return &sendStmt{target: lhs, msg: p.msgLiteral(), p: start.pos}
+		case "=", "+=", "-=", `\/=`:
+			p.next()
+			return &assignStmt{op: t.text, lhs: lhs, rhs: p.expr(), p: t.pos}
+		}
+	}
+	p.fail(t, "expected a send (!) or an assignment, found %s", describe(t))
+	return nil
+}
+
+func (p *parser) msgLiteral() *msgLit {
+	t := p.ident("message type")
+	if !isUpper(t.text) {
+		p.fail(t, "message type %q must start with an upper-case letter", t.text)
+	}
+	return p.msgBody(t)
+}
+
+func (p *parser) msgBody(name token) *msgLit {
+	p.expectSym("{")
+	p.nlDepth++
+	m := &msgLit{name: name.text, p: name.pos}
+	for !p.isSym("}") {
+		f := p.ident("field name")
+		p.expectSym(":")
+		m.fields = append(m.fields, fieldInit{name: f.text, value: p.expr(), p: f.pos})
+		if !p.acceptSym(",") {
+			break
+		}
+	}
+	p.nlDepth--
+	p.expectSym("}")
+	return m
+}
+
+func isUpper(s string) bool { return s != "" && unicode.IsUpper(rune(s[0])) }
+
+// Precedence, loosest first: or, and, comparison, unary #, postfix.
+func (p *parser) expr() expr { return p.or() }
+
+func (p *parser) or() expr {
+	l := p.and()
+	for p.isWord("or") {
+		t := p.next()
+		l = &binaryExpr{op: "or", l: l, r: p.and(), p: t.pos}
+	}
+	return l
+}
+
+func (p *parser) and() expr {
+	l := p.cmp()
+	for p.isWord("and") {
+		t := p.next()
+		l = &binaryExpr{op: "and", l: l, r: p.cmp(), p: t.pos}
+	}
+	return l
+}
+
+func (p *parser) cmp() expr {
+	l := p.unary()
+	t := p.cur()
+	if t.kind == tkSym {
+		switch t.text {
+		case "=", "!=", `\in`, `\notin`:
+			p.next()
+			return &binaryExpr{op: t.text, l: l, r: p.unary(), p: t.pos}
+		}
+	}
+	return l
+}
+
+func (p *parser) unary() expr {
+	if p.isSym("#") {
+		t := p.next()
+		return &cardExpr{x: p.postfix(), p: t.pos}
+	}
+	return p.postfix()
+}
+
+func (p *parser) postfix() expr {
+	x := p.primary()
+	for {
+		switch {
+		case p.isSym("."):
+			t := p.next()
+			x = &fieldExpr{x: x, name: p.ident("field name").text, p: t.pos}
+		case p.isSym("["):
+			t := p.next()
+			p.nlDepth++
+			k := p.expr()
+			p.nlDepth--
+			p.expectSym("]")
+			x = &indexExpr{x: x, key: k, p: t.pos}
+		default:
+			return x
+		}
+	}
+}
+
+func (p *parser) primary() expr {
+	t := p.cur()
+	switch t.kind {
+	case tkInt:
+		p.next()
+		return &litExpr{kind: tkInt, val: t.text, p: t.pos}
+	case tkString:
+		p.next()
+		if strings.Contains(t.text, "${") {
+			p.fail(t, "string interpolation is not supported yet")
+		}
+		return &litExpr{kind: tkString, val: t.text, p: t.pos}
+	case tkIdent:
+		p.next()
+		if t.text == "true" || t.text == "false" {
+			return &litExpr{kind: tkIdent, val: t.text, p: t.pos}
+		}
+		if isUpper(t.text) && p.isSym("{") {
+			return p.msgBody(t)
+		}
+		return &identExpr{name: t.text, p: t.pos}
+	case tkSym:
+		switch t.text {
+		case "{":
+			p.next()
+			p.expectSym("}")
+			return &emptySetExpr{p: t.pos}
+		case "#[]":
+			p.next()
+			return &emptyMapExpr{p: t.pos}
+		case "(":
+			p.next()
+			p.nlDepth++
+			e := p.expr()
+			p.nlDepth--
+			p.expectSym(")")
+			return e
+		}
+	}
+	p.fail(t, "expected an expression, found %s", describe(t))
+	return nil
+}
