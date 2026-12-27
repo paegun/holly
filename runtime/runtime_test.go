@@ -135,7 +135,7 @@ func TestCueWaitsForVirtualTime(t *testing.T) {
 	sim := NewSim(nil)
 	var fired []time.Time
 	err := sim.Sys.Spawn("a", Actor{
-		Init: func(c *Ctx) { c.CueSelf(5*time.Second, &ircv1.Decide{}) },
+		Init: func(c *Ctx, _ Env) { c.CueSelf(5*time.Second, &ircv1.Decide{}) },
 		Handlers: []Handler{On(nil, func(c *Ctx, _ *ircv1.Decide, _ Envelope) {
 			fired = append(fired, c.Now())
 		})},
@@ -265,7 +265,7 @@ func TestRunnerDeliversMessagesAndFiresCuesOnTheRealClock(t *testing.T) {
 	sys := NewSystem(RealClock{})
 	got := make(chan string, 4)
 	err := sys.Spawn("a", Actor{
-		Init: func(c *Ctx) { c.CueSelf(20*time.Millisecond, &ircv1.Decide{}) },
+		Init: func(c *Ctx, _ Env) { c.CueSelf(20*time.Millisecond, &ircv1.Decide{}) },
 		Handlers: []Handler{
 			On(nil, func(_ *Ctx, _ *ircv1.Decide, _ Envelope) { got <- "cue" }),
 			On(nil, func(_ *Ctx, m *ircv1.Close, _ Envelope) { got <- m.Reason }),
@@ -323,5 +323,25 @@ func TestUnstashAllRestoresStashedMessagesInOrderAheadOfLaterArrivals(t *testing
 	want := []string{"decide", "1", "2", "3"}
 	if !reflect.DeepEqual(seen, want) {
 		t.Fatalf("got %q, want %q", seen, want)
+	}
+}
+
+func TestInitReadsTheSpawnEnvironment(t *testing.T) {
+	sim := NewSim(nil)
+	var got, none Env
+	spawn := func(addr Addr, dst *Env, opts ...SpawnOption) {
+		t.Helper()
+		err := sim.Sys.Spawn(addr, Actor{Init: func(_ *Ctx, env Env) { *dst = env }}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	spawn("a", &got, WithEnv(Env{"PING_PERIOD": "1s"}))
+	spawn("b", &none)
+	if got["PING_PERIOD"] != "1s" {
+		t.Errorf("env = %v, want PING_PERIOD=1s", got)
+	}
+	if none["PING_PERIOD"] != "" {
+		t.Errorf("an actor spawned without WithEnv saw %v", none)
 	}
 }

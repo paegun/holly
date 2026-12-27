@@ -11,11 +11,23 @@ import (
 // that matches no handler is consumed with no effect.
 type Handler func(c *Ctx, env Envelope) bool
 
+// Env is the configuration an actor is spawned with, like the environment variables of a
+// twelve-factor app: string keys and values, read by Init and kept in state if needed.
+type Env map[string]string
+
+// SpawnOption tunes Spawn.
+type SpawnOption func(*spawnConfig)
+
+type spawnConfig struct{ env Env }
+
+// WithEnv spawns the actor with env, which its Init handler reads.
+func WithEnv(env Env) SpawnOption { return func(c *spawnConfig) { c.env = env } }
+
 // Actor is a set of ordered handlers plus optional initialization. Actor state lives in
 // the closures or struct the handlers share. The runtime runs one handler at a time per
 // actor, so that state needs no locking.
 type Actor struct {
-	Init     func(c *Ctx)
+	Init     func(c *Ctx, env Env)
 	Handlers []Handler
 }
 
@@ -92,7 +104,9 @@ func (c *Ctx) CueSelf(d time.Duration, payload proto.Message, opts ...SendOption
 func (c *Ctx) clockDue(d time.Duration) time.Time { return c.sys.clock.Now().Add(d) }
 
 // Spawn creates another actor, for example one per connection.
-func (c *Ctx) Spawn(addr Addr, a Actor) error { return c.sys.Spawn(addr, a) }
+func (c *Ctx) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
+	return c.sys.Spawn(addr, a, opts...)
+}
 
 // Stash sets the message being handled aside, to be handled later by UnstashAll. It is how
 // an actor that is waiting for one particular reply defers everything else without

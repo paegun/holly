@@ -1159,9 +1159,11 @@ func (x *Join) GetChannel() string {
 	return ""
 }
 
+// Channels to Connection. identifiers is [connId], the key of the Connection's state.
 type Joined struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Members       []string               `protobuf:"bytes,1,rep,name=members,proto3" json:"members,omitempty"`
+	Channel       string                 `protobuf:"bytes,2,opt,name=channel,proto3" json:"channel,omitempty"` // folded
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1201,6 +1203,13 @@ func (x *Joined) GetMembers() []string {
 		return x.Members
 	}
 	return nil
+}
+
+func (x *Joined) GetChannel() string {
+	if x != nil {
+		return x.Channel
+	}
+	return ""
 }
 
 type Part struct {
@@ -2087,9 +2096,10 @@ const file_irc_v1_irc_proto_rawDesc = "" +
 	"\x04Join\x12\x17\n" +
 	"\aconn_id\x18\x01 \x01(\tR\x06connId\x12\x12\n" +
 	"\x04nick\x18\x02 \x01(\tR\x04nick\x12\x18\n" +
-	"\achannel\x18\x03 \x01(\tR\achannel\"\"\n" +
+	"\achannel\x18\x03 \x01(\tR\achannel\"<\n" +
 	"\x06Joined\x12\x18\n" +
-	"\amembers\x18\x01 \x03(\tR\amembers\"K\n" +
+	"\amembers\x18\x01 \x03(\tR\amembers\x12\x18\n" +
+	"\achannel\x18\x02 \x01(\tR\achannel\"K\n" +
 	"\x04Part\x12\x17\n" +
 	"\aconn_id\x18\x01 \x01(\tR\x06connId\x12\x12\n" +
 	"\x04nick\x18\x02 \x01(\tR\x04nick\x12\x16\n" +

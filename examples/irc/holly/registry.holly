@@ -8,11 +8,11 @@ actor NickRegistry : Coordinator {
     }
 
     (m : ClaimNick) when m.id \in owner and owner[m.id] != m.conn_id {
-        m.next ! NickTaken{ id: m.id }
+        m.next ! NickTaken{ id: m.conn_id }
     }
     (m : ClaimNick) {
         owner[m.id] = m.conn_id
-        m.next ! NickClaimed{ id: m.id }
+        m.next ! NickClaimed{ id: m.conn_id }
     }
     (m : ReleaseNick) when m.id \in owner and owner[m.id] = m.conn_id {
         owner -= m.id

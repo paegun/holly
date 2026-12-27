@@ -18,7 +18,7 @@ func CloseArbiter() runtime.Actor {
 		closed map[string]struct{}
 	)
 	return runtime.Actor{
-		Init: func(hctx *runtime.Ctx) {
+		Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 			sendQ = map[string]struct{}{}
 			ping = map[string]struct{}{}
 			socket = map[string]string{}

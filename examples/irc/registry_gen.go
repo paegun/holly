@@ -13,18 +13,18 @@ func NickRegistry() runtime.Actor {
 		owner map[string]string
 	)
 	return runtime.Actor{
-		Init: func(hctx *runtime.Ctx) {
+		Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 			owner = map[string]string{}
 		},
 		Handlers: []runtime.Handler{
 			runtime.On(func(m *ircv1.ClaimNick, henv runtime.Envelope) bool {
 				return (runtime.Has(owner, henv.ID()) && (owner[henv.ID()] != m.ConnId))
 			}, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
-				hctx.Send(henv.Next, &ircv1.NickTaken{}, runtime.WithIdentifiers(henv.ID()))
+				hctx.Send(henv.Next, &ircv1.NickTaken{}, runtime.WithIdentifiers(m.ConnId))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
 				owner[henv.ID()] = m.ConnId
-				hctx.Send(henv.Next, &ircv1.NickClaimed{}, runtime.WithIdentifiers(henv.ID()))
+				hctx.Send(henv.Next, &ircv1.NickClaimed{}, runtime.WithIdentifiers(m.ConnId))
 			}),
 			runtime.On(func(m *ircv1.ReleaseNick, henv runtime.Envelope) bool {
 				return (runtime.Has(owner, henv.ID()) && (owner[henv.ID()] == m.ConnId))

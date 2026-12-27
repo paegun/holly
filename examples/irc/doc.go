@@ -6,3 +6,4 @@ package irc
 //go:generate go run ../../compiler/cmd/hollyc -o closer_gen.go holly/closer.holly
 //go:generate go run ../../compiler/cmd/hollyc -o registry_gen.go holly/registry.holly
 //go:generate go run ../../compiler/cmd/hollyc -o channels_gen.go holly/channels.holly
+//go:generate go run ../../compiler/cmd/hollyc -o connection_gen.go holly/connection.holly

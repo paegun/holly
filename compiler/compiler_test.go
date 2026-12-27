@@ -63,6 +63,40 @@ actor A {
 	}
 }
 
+func TestCompileGroupsEnvStashAndCue(t *testing.T) {
+	src := header + `extern parseDuration(string) duration
+extern atoi(string) int
+group Held = CmdNick | CmdQuit
+actor A : Coordinator {
+    (env : Init) { wait = {}; n = #[]; period = parseDuration(env["P"]); limit = atoi(env["L"]) }
+    (m : Held) when m.id \in wait { stash }
+    (m : CmdNick) when n[m.id] + 1 >= limit { unstash }
+    (m : CmdNick) {
+        n[m.id] += 1
+        ! PingDue{ id: m.id } after period
+        m.next ! Raw{ id: [m.id], verb: "N" + m.nick }
+    }
+}`
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"period time.Duration",
+		"period = parseDuration(henv[\"P\"])",
+		"func(hctx *runtime.Ctx, m *ircv1.CmdQuit, henv runtime.Envelope)", // the group's second member
+		"hctx.Stash()",
+		"hctx.UnstashAll()",
+		"((n[henv.ID()] + 1) >= limit)",
+		"hctx.CueSelf(period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))",
+		"runtime.WithIdentifiers([]string{henv.ID()}...)",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 	cases := []struct{ name, body, want string }{
 		{"undeclared state", `(m : CmdQuit) { x = 1 }`, "undefined name x"},
@@ -78,6 +112,7 @@ func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 		{"iterating a set", "(_ : Init) { s = {}; s \\/= \"a\" }\n(m : CmdQuit) { x \\in s { } }", "can only iterate a list"},
 		{"comparing lists", "(_ : Init) { l = [] ; l += \"a\" }\n(m : CmdQuit) when l = l {}", "cannot compare"},
 		{"loop variable shadows", "(_ : Init) { l = [] ; l += \"a\" }\n(m : CmdQuit) { m \\in l { } }", "shadows"},
+		{"adding a bool", `(m : CmdQuit) when (m.id = "a") + (m.id = "b") {}`, "needs numbers"},
 		{"undeclared function", `(m : CmdQuit) { x = f(1) }`, "undefined function f"},
 		{"send to a non-address", `(m : CmdQuit) { m.reason ! Close{} }`, "send target: string does not match address"},
 	}
@@ -94,7 +129,7 @@ func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 }
 
 func TestCheckedInGeneratedCodeIsCurrent(t *testing.T) {
-	for _, name := range []string{"closer", "registry", "channels"} {
+	for _, name := range []string{"closer", "registry", "channels", "connection"} {
 		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
 		if err != nil {
 			t.Fatal(err)
@@ -109,6 +144,18 @@ func TestCheckedInGeneratedCodeIsCurrent(t *testing.T) {
 		}
 		if string(got) != string(want) {
 			t.Errorf("%s_gen.go is stale: run go generate ./examples/irc", name)
+		}
+	}
+}
+
+func TestCompileRejectsBadGroups(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"group body uses a field the member lacks", "group G = CmdNick | CmdQuit\nactor B {\n(m : G) when m.nick = \"\" {}\n}", "message CmdQuit has no field nick"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+c.src)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
 }

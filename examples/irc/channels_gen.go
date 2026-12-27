@@ -15,7 +15,7 @@ func Channels() runtime.Actor {
 		nick_of map[string]string
 	)
 	return runtime.Actor{
-		Init: func(hctx *runtime.Ctx) {
+		Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 			members = map[string][]string{}
 			shown = map[string]string{}
 			nick_of = map[string]string{}
@@ -29,8 +29,8 @@ func Channels() runtime.Actor {
 				shown[henv.ID()] = m.Channel
 				nick_of[m.ConnId] = m.Nick
 				members[henv.ID()] = append(members[henv.ID()], m.ConnId)
-				hctx.Send(connAddr(m.ConnId), &ircv1.Raw{Prefix: m.Nick, Verb: "JOIN", Params: []string{m.Channel}})
-				hctx.Send(henv.Next, &ircv1.Joined{Members: []string{m.Nick}}, runtime.WithIdentifiers(henv.ID()))
+				hctx.Send(connsAddr(), &ircv1.Raw{Prefix: m.Nick, Verb: "JOIN", Params: []string{m.Channel}}, runtime.WithIdentifiers(m.ConnId))
+				hctx.Send(henv.Next, &ircv1.Joined{Channel: henv.ID(), Members: []string{m.Nick}}, runtime.WithIdentifiers(m.ConnId))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Join, henv runtime.Envelope) {
 				names := []string{}
@@ -40,9 +40,9 @@ func Channels() runtime.Actor {
 				for _, c := range members[henv.ID()] {
 					_ = c
 					names = append(names, nick_of[c])
-					hctx.Send(connAddr(c), &ircv1.Raw{Prefix: m.Nick, Verb: "JOIN", Params: []string{shown[henv.ID()]}})
+					hctx.Send(connsAddr(), &ircv1.Raw{Prefix: m.Nick, Verb: "JOIN", Params: []string{shown[henv.ID()]}}, runtime.WithIdentifiers(c))
 				}
-				hctx.Send(henv.Next, &ircv1.Joined{Members: names}, runtime.WithIdentifiers(henv.ID()))
+				hctx.Send(henv.Next, &ircv1.Joined{Channel: henv.ID(), Members: names}, runtime.WithIdentifiers(m.ConnId))
 			}),
 			runtime.On(func(m *ircv1.Part, henv runtime.Envelope) bool {
 				return (!runtime.Has(members, henv.ID()) || !runtime.Contains(members[henv.ID()], m.ConnId))
@@ -61,10 +61,10 @@ func Channels() runtime.Actor {
 				members[henv.ID()] = runtime.Remove(members[henv.ID()], m.ConnId)
 			}),
 			runtime.On(func(m *ircv1.Say, henv runtime.Envelope) bool { return !runtime.Has(members, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.Say, henv runtime.Envelope) {
-				hctx.Send(connAddr(m.ConnId), &ircv1.Reply{Code: "403", Params: []string{m.Nick, henv.ID(), "No such channel"}})
+				hctx.Send(connsAddr(), &ircv1.Reply{Code: "403", Params: []string{m.Nick, henv.ID(), "No such channel"}}, runtime.WithIdentifiers(m.ConnId))
 			}),
 			runtime.On(func(m *ircv1.Say, henv runtime.Envelope) bool { return !runtime.Contains(members[henv.ID()], m.ConnId) }, func(hctx *runtime.Ctx, m *ircv1.Say, henv runtime.Envelope) {
-				hctx.Send(connAddr(m.ConnId), &ircv1.Reply{Code: "404", Params: []string{m.Nick, shown[henv.ID()], "Cannot send to channel"}})
+				hctx.Send(connsAddr(), &ircv1.Reply{Code: "404", Params: []string{m.Nick, shown[henv.ID()], "Cannot send to channel"}}, runtime.WithIdentifiers(m.ConnId))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Say, henv runtime.Envelope) {
 				for _, c := range members[henv.ID()] {
@@ -108,26 +108,26 @@ func Delivery() runtime.Actor {
 		told map[string][]string
 	)
 	return runtime.Actor{
-		Init: func(hctx *runtime.Ctx) {
+		Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 			told = map[string][]string{}
 		},
 		Handlers: []runtime.Handler{
 			runtime.On(func(m *ircv1.Deliver, henv runtime.Envelope) bool { return (m.To == m.Except) }, func(hctx *runtime.Ctx, m *ircv1.Deliver, henv runtime.Envelope) {
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Deliver, henv runtime.Envelope) {
-				hctx.Send(connAddr(m.To), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params})
+				hctx.Send(connsAddr(), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params}, runtime.WithIdentifiers(m.To))
 			}),
 			runtime.On(func(m *ircv1.PartNotice, henv runtime.Envelope) bool { return (m.Reason == "") }, func(hctx *runtime.Ctx, m *ircv1.PartNotice, henv runtime.Envelope) {
-				hctx.Send(connAddr(m.To), &ircv1.Raw{Prefix: m.Nick, Verb: "PART", Params: []string{m.Channel}})
+				hctx.Send(connsAddr(), &ircv1.Raw{Prefix: m.Nick, Verb: "PART", Params: []string{m.Channel}}, runtime.WithIdentifiers(m.To))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PartNotice, henv runtime.Envelope) {
-				hctx.Send(connAddr(m.To), &ircv1.Raw{Prefix: m.Nick, Verb: "PART", Params: []string{m.Channel, m.Reason}})
+				hctx.Send(connsAddr(), &ircv1.Raw{Prefix: m.Nick, Verb: "PART", Params: []string{m.Channel, m.Reason}}, runtime.WithIdentifiers(m.To))
 			}),
 			runtime.On(func(m *ircv1.QuitNotice, henv runtime.Envelope) bool { return runtime.Contains(told[m.Gone], m.To) }, func(hctx *runtime.Ctx, m *ircv1.QuitNotice, henv runtime.Envelope) {
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.QuitNotice, henv runtime.Envelope) {
 				told[m.Gone] = append(told[m.Gone], m.To)
-				hctx.Send(connAddr(m.To), &ircv1.Raw{Prefix: m.Nick, Verb: "QUIT", Params: []string{m.Reason}})
+				hctx.Send(connsAddr(), &ircv1.Raw{Prefix: m.Nick, Verb: "QUIT", Params: []string{m.Reason}}, runtime.WithIdentifiers(m.To))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.QuitDone, henv runtime.Envelope) {
 				delete(told, m.Gone)

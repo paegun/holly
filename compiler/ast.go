@@ -4,6 +4,7 @@ type file struct {
 	pkg     string // Go package of the output
 	msgPkg  string // proto package holding the message types
 	externs []*externDecl
+	groups  map[string][]string // group name to member message (or group) names
 	actors  []*actor
 }
 
@@ -125,10 +126,17 @@ type (
 	sendStmt struct {
 		target expr
 		msg    *msgLit
+		after  expr // self-send only: deliver after this duration
 		p      pos
+	}
+	// stashStmt is `stash` or `unstash`.
+	stashStmt struct {
+		unstash bool
+		p       pos
 	}
 )
 
 func (s *assignStmt) position() pos { return s.p }
 func (s *sendStmt) position() pos   { return s.p }
 func (s *forStmt) position() pos    { return s.p }
+func (s *stashStmt) position() pos  { return s.p }

@@ -78,6 +78,55 @@ S2-S7, P11 and e2e tests pass unchanged (also with `-count=15`). What the gramma
 - Handler message variable `m` is now mangled when used as a user name.
 - `nick_of` is cleaned up on `Finished`, after every `Left` of the departure.
 
-## Next (6c)
-`Connection` needs `stash`/`unstash`, `cue`, `extern` for Codec/Fold, per-id maps for
-every field, and the router. Each is a finding about what the grammar was missing.
+## M6c: Connection (done)
+`Connection` compiles from `holly/connection.holly`, and every actor of the IRC server is
+now compiled except `Codec` and the driver. The hand-written `connection.go` keeps only
+the addresses, `Options` and `Start`. S1-S7, P11 and e2e pass unchanged (also with
+`-count=15`). Mutations (dropping `stash`; off by one in the ping limit) fail the tests.
+
+What the grammar needed:
+- **A singleton keyed by id.** All state is a map or set keyed by `m.id`, the connection id.
+  The per-connection actor and the router are gone. This changed the protocol: replies that
+  used to find the connection by address now carry its id (`NickClaimed`/`NickTaken` use
+  `conn_id`; `Joined` gained `channel` and `id` = conn id; `Channels` and `Delivery` send
+  to `conns` with `id: connId`). State is deleted on close except the `closed` set, which
+  grows one entry per connection, like the arbiter's.
+- **`stash` / `unstash` statements**, mapping to `Ctx.Stash` / `UnstashAll`.
+- **`! Msg{..} after d`** is a timer cue to self (`CueSelf`). `duration` is a type, usable
+  only as an extern result or the `after` operand.
+- **Configuration is the Init message's environment.** `(env : Init)` receives `env`, a
+  string-to-string map like the environment of a twelve-factor app, passed at spawn
+  (`runtime.WithEnv`). `Connection` reads `PING_PERIOD` and `MAX_MISSED` and keeps them in
+  state; `Options` builds the map and supplies the defaults. This replaces the `Options`
+  closure with no new channel besides the message, and no global state. (I first built
+  actor constructor parameters; they were a second configuration channel, so they went.)
+  Values are strings, so converting is an extern (`parseDuration`, `atoi`) that panics on a
+  bad value, which fails the spawn. Defaults live in Go; holly has no way to say "if
+  absent" without a handler per combination.
+- **`group Held = A | B | ...`** and `(m : Held) when ...`: one handler per member sharing
+  guard and body (so the body may only use envelope fields). The hand-written actor
+  stashed, ignored after close and reset liveness with one catch-all closure over *every*
+  type. Holly handlers are per type, so without groups those would be three lists of 17.
+- **No fall-through, so no catch-all side effects.** The old "reset `missed` on any
+  inbound traffic, then keep matching" handler cannot exist with first-match guards. The
+  reset moved to the two places traffic enters, `FrameReceived` and `FrameTooLong`.
+  Liveness is now receipt of a frame, not its processing after a stash: arguably more
+  right, and a behaviour change the tests did not object to.
+- **`+`, `-`, `<`, `>`, `<=`, `>=`**, and `+` on strings (`"Quit: " + m.reason`).
+  `bytes` fields pass through (`FrameReceived.frame`). `id:` accepts a list
+  (`Departed{ id: joined[m.id] }` is `WithIdentifiers(list...)`).
+- **Initial `nick = "*"`** removes the "claimed ? nick : "*"" branch: the reply target is
+  always `nick[m.id]`.
+- **Duplication, honestly.** There are no helpers, so each of the 17 numeric replies is a
+  full `codecAddr() ! Reply{ id, next, code, params: [nick[m.id], ...] }`. Two handlers
+  send the 001 welcome. The CloseArbiter's repeated cleanup lines were the first sign;
+  this is the second. A macro or a `reply(...)` helper is a language question for leg 4.
+- **Always send, never branch.** `Close` always sends `Departed` and `ReleaseNick`, even
+  for a connection that never joined or claimed. The receivers' guards make that a no-op,
+  which is simpler than a handler per combination, at the cost of extra messages.
+- **The stash is actor-wide.** One `Connection` serves every client, so `unstash` replays
+  the stash of *all* pending connections; each other pending one re-stashes. Correct, but
+  O(pending) per claim. A per-key stash is the obvious refinement; the user asked to keep
+  the stash as is for now.
+- **Inference order, again.** An unresolved `id:` value is left unresolved (it may be a
+  list) rather than defaulted to string.

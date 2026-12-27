@@ -28,8 +28,12 @@ func NewSystem(clock Clock) *System {
 	return &System{clock: clock, actors: map[Addr]*entry{}, wake: make(chan struct{}, 1)}
 }
 
-// Spawn registers an actor and runs its Init.
-func (s *System) Spawn(addr Addr, a Actor) error {
+// Spawn registers an actor and runs its Init, giving it the environment from WithEnv.
+func (s *System) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
+	var cfg spawnConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	s.mu.Lock()
 	if _, ok := s.actors[addr]; ok {
 		s.mu.Unlock()
@@ -39,7 +43,7 @@ func (s *System) Spawn(addr Addr, a Actor) error {
 	s.order = append(s.order, addr)
 	s.mu.Unlock()
 	if a.Init != nil {
-		a.Init(&Ctx{sys: s, self: addr})
+		a.Init(&Ctx{sys: s, self: addr}, cfg.env)
 	}
 	return nil
 }

@@ -121,11 +121,70 @@ func (p *parser) file_() *file {
 		f.externs = append(f.externs, p.extern())
 		p.skipNLs()
 	}
+	f.groups = map[string][]string{}
 	for p.cur().kind != tkEOF {
-		f.actors = append(f.actors, p.actor())
+		if p.isWord("group") {
+			p.group(f)
+		} else {
+			f.actors = append(f.actors, p.actor())
+		}
 		p.skipNLs()
 	}
+	for _, a := range f.actors {
+		a.handlers = p.expandGroups(f, a.handlers)
+	}
 	return f
+}
+
+// group := "group" Name "=" Member {"|" Member}. A handler on a group is one handler per
+// member message, sharing the guard and body, so the body can only use envelope fields.
+func (p *parser) group(f *file) {
+	p.expectWord("group")
+	name := p.ident("group name")
+	if _, dup := f.groups[name.text]; dup {
+		p.fail(name, "group %s is declared twice", name.text)
+	}
+	p.expectSym("=")
+	var members []string
+	for {
+		members = append(members, p.ident("message type").text)
+		if !p.acceptSym("|") {
+			break
+		}
+	}
+	f.groups[name.text] = members
+}
+
+func (p *parser) expandGroups(f *file, hs []*handler) []*handler {
+	var flat func(name string, seen map[string]bool) []string
+	flat = func(name string, seen map[string]bool) []string {
+		ms, ok := f.groups[name]
+		if !ok {
+			return []string{name}
+		}
+		if seen[name] {
+			return nil
+		}
+		seen[name] = true
+		var out []string
+		for _, m := range ms {
+			out = append(out, flat(m, seen)...)
+		}
+		return out
+	}
+	var out []*handler
+	for _, h := range hs {
+		if _, ok := f.groups[h.msg]; !ok {
+			out = append(out, h)
+			continue
+		}
+		for _, m := range flat(h.msg, map[string]bool{}) {
+			c := *h
+			c.msg = m
+			out = append(out, &c)
+		}
+	}
+	return out
 }
 
 // extern := "extern" name "(" [type {"," type}] ")" type
@@ -221,7 +280,16 @@ func (p *parser) stmt() stmt {
 	start := p.cur()
 	if p.isSym("!") {
 		p.next()
-		return &sendStmt{msg: p.msgLiteral(), p: start.pos}
+		s := &sendStmt{msg: p.msgLiteral(), p: start.pos}
+		if p.isWord("after") {
+			p.next()
+			s.after = p.expr()
+		}
+		return s
+	}
+	if (p.isWord("stash") || p.isWord("unstash")) && p.endsStmt(p.i+1) {
+		p.next()
+		return &stashStmt{unstash: start.text == "unstash", p: start.pos}
 	}
 	lhs := p.postfix()
 	t := p.cur()
@@ -246,6 +314,11 @@ func (p *parser) stmt() stmt {
 	}
 	p.fail(t, "expected a send (!) or an assignment, found %s", describe(t))
 	return nil
+}
+
+func (p *parser) endsStmt(i int) bool {
+	t := p.toks[i]
+	return t.kind == tkNL || t.kind == tkEOF || (t.kind == tkSym && (t.text == ";" || t.text == "}"))
 }
 
 func (p *parser) msgLiteral() *msgLit {
@@ -275,7 +348,7 @@ func (p *parser) msgBody(name token) *msgLit {
 
 func isUpper(s string) bool { return s != "" && unicode.IsUpper(rune(s[0])) }
 
-// Precedence, loosest first: or, and, comparison, unary #, postfix.
+// Precedence, loosest first: or, and, comparison, + -, unary #, postfix.
 func (p *parser) expr() expr { return p.or() }
 
 func (p *parser) or() expr {
@@ -297,14 +370,23 @@ func (p *parser) and() expr {
 }
 
 func (p *parser) cmp() expr {
-	l := p.unary()
+	l := p.add()
 	t := p.cur()
 	if t.kind == tkSym {
 		switch t.text {
-		case "=", "!=", `\in`, `\notin`:
+		case "=", "!=", "<", ">", "<=", ">=", `\in`, `\notin`:
 			p.next()
-			return &binaryExpr{op: t.text, l: l, r: p.unary(), p: t.pos}
+			return &binaryExpr{op: t.text, l: l, r: p.add(), p: t.pos}
 		}
+	}
+	return l
+}
+
+func (p *parser) add() expr {
+	l := p.unary()
+	for p.isSym("+") || p.isSym("-") {
+		t := p.next()
+		l = &binaryExpr{op: t.text, l: l, r: p.unary(), p: t.pos}
 	}
 	return l
 }

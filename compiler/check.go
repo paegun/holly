@@ -17,6 +17,8 @@ const (
 	kMap
 	kMsg
 	kList
+	kDur
+	kBytes
 	kVar
 )
 
@@ -34,6 +36,8 @@ var (
 	tBool   = &typ{k: kBool}
 	tInt    = &typ{k: kInt}
 	tAddr   = &typ{k: kAddr}
+	tDur    = &typ{k: kDur}
+	tBytes  = &typ{k: kBytes}
 )
 
 func (t *typ) find() *typ {
@@ -54,6 +58,10 @@ func (t *typ) String() string {
 		return "int"
 	case kAddr:
 		return "address"
+	case kDur:
+		return "duration"
+	case kBytes:
+		return "bytes"
 	case kSet:
 		return "set of " + t.a.String()
 	case kList:
@@ -139,6 +147,8 @@ func (c *checker) fieldType(p pos, msg, name string, fd protoreflect.FieldDescri
 		return tString
 	case protoreflect.BoolKind:
 		return tBool
+	case protoreflect.BytesKind:
+		return tBytes
 	case protoreflect.Int32Kind, protoreflect.Int64Kind, protoreflect.Uint32Kind, protoreflect.Uint64Kind,
 		protoreflect.Sint32Kind, protoreflect.Sint64Kind, protoreflect.Fixed32Kind, protoreflect.Fixed64Kind:
 		return tInt
@@ -171,6 +181,10 @@ func (c *checker) expr(e expr) *typ {
 		}
 		return c.record(e, tBool)
 	case *identExpr:
+		if e.name == c.h.varName && c.inInit {
+			// Init receives the environment: configuration as string keys and values.
+			return c.record(e, &typ{k: kMap, a: tString, b: tString})
+		}
 		if e.name == c.h.varName {
 			return c.record(e, &typ{k: kMsg, name: c.h.msg})
 		}
@@ -225,8 +239,14 @@ func (c *checker) builtin(p pos, name string) *typ {
 		return tInt
 	case "address":
 		return tAddr
+	case "duration":
+		return tDur
+	case "bytes":
+		return tBytes
+	case "strings":
+		return &typ{k: kList, a: tString}
 	}
-	c.fail(p, "unknown type %s in extern", name)
+	c.fail(p, "unknown type %s", name)
 	return nil
 }
 
@@ -277,9 +297,19 @@ func (c *checker) binary(e *binaryExpr) *typ {
 	case "=", "!=":
 		c.unify(e.p, lt, rt, "comparison")
 		switch lt.find().k {
-		case kSet, kMap, kList:
+		case kSet, kMap, kList, kBytes:
 			c.fail(e.p, "%s cannot compare %s", e.op, lt)
 		}
+	case "<", ">", "<=", ">=":
+		c.unify(e.l.position(), lt, tInt, e.op)
+		c.unify(e.r.position(), rt, tInt, e.op)
+	case "+", "-":
+		c.unify(e.p, lt, rt, e.op)
+		k := lt.find().k
+		if k != kInt && k != kVar && !(e.op == "+" && k == kString) {
+			c.fail(e.p, "%s needs numbers (or strings for +), found %s", e.op, lt)
+		}
+		return lt
 	case `\in`, `\notin`:
 		switch r := rt.find(); r.k {
 		case kSet, kMap, kList:
@@ -302,7 +332,14 @@ func (c *checker) msgLit(m *msgLit) {
 		vt := c.expr(f.value)
 		switch f.name {
 		case "id":
-			c.unify(f.p, vt, tString, "field id")
+			// An unresolved value is left for a later use to fix: it may be a list.
+			switch vt.find().k {
+			case kVar:
+			case kList:
+				c.unify(f.p, vt, &typ{k: kList, a: tString}, "field id")
+			default:
+				c.unify(f.p, vt, tString, "field id")
+			}
 			continue
 		case "next":
 			c.unify(f.p, vt, tAddr, "field next")
@@ -323,6 +360,10 @@ func (c *checker) stmt(s stmt) {
 			c.unify(s.target.position(), c.expr(s.target), tAddr, "send target")
 		}
 		c.msgLit(s.msg)
+		if s.after != nil {
+			c.unify(s.after.position(), c.expr(s.after), tDur, "after")
+		}
+	case *stashStmt:
 	case *assignStmt:
 		c.assign(s)
 	case *forStmt:
@@ -453,6 +494,7 @@ func check(fname string, f *file, pp *protoPkg) (res map[*actor]*checked, err er
 	}
 	for _, a := range f.actors {
 		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs}
+
 		var order []string
 		if a.init != nil {
 			c.handler(a.init, true)
