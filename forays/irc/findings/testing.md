@@ -57,3 +57,21 @@ QuickCheck wrap system calls. To revisit when testing is explored in depth.
   production scheduler to use stays open.
 - Absence assertions over real TCP use a barrier (`PING`/`PONG`) rather than sleeping, which
   works because per-connection output is ordered.
+
+## M5 observations (liveness, slow consumer, close arbitration)
+- Virtual time made S6 plain: `Advance(period)` plus `settle()`, no sleeps, and 3 periods
+  run in milliseconds. Timers as delayed messages (a bootstrap requirement) paid off.
+- A PONG racing the deciding tick is explored with 40 seeds. The assertion is an
+  invariant, not an outcome: the client is closed if and only if one quit was announced.
+  The first version failed because both clients were silent and timed out together, so the
+  scenario must keep observers alive. Race tests need their observers designed too.
+- S7 over the fake network needs a bounded client receive buffer. `settle()` cannot be
+  used while a slow consumer is pending, since `Pending()` never reaches 0 until the drop,
+  so that test polls `Open()` and checks P6 (pending bytes never exceed SendQMax plus a
+  frame) at every step.
+- The driver closes after flushing on its own goroutine, so "socket is closed" must be
+  polled (`closedSoon`), unlike "socket is still open" which is asserted at once. Another
+  place where real I/O needs an eventual-consistency helper.
+- P11 is tested over every subset of the four causes, duplicates included, and one cause
+  after the decision, across seeds. Mutations (disabling reset, disabling the SendQ
+  priority) are caught.

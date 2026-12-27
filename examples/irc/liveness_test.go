@@ -1,0 +1,244 @@
+package irc_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/paegun/holly/driver/tcpsentinel/fakenet"
+	"github.com/paegun/holly/examples/irc"
+	ircv1 "github.com/paegun/holly/proto/irc/v1"
+	"github.com/paegun/holly/runtime"
+)
+
+const period = 60 * time.Second
+
+// tick advances the virtual clock one ping period and lets the system react.
+func (s *server) tick(t *testing.T) {
+	t.Helper()
+	s.sim.Advance(period)
+	s.settle(t)
+}
+
+// closedSoon reports whether the server closes the client's socket. The driver closes
+// after flushing, on its own goroutine, so it polls.
+func (c *client) closedSoon() bool {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if _, err := c.conn.Write([]byte("x")); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func ping() string { return ":holly.local PING holly.local" }
+
+func TestS6SilentClientIsDisconnectedAfterThreeMissedPeriodsAndPeersAreTold(t *testing.T) {
+	s := newServer(t, nil)
+	a, b := s.dial(t), s.dial(t)
+	a.register("a")
+	b.register("b")
+	a.send("JOIN #ch")
+	b.send("JOIN #ch")
+	a.recv()
+	b.recv()
+
+	s.tick(t)
+	a.expect(ping())
+	s.tick(t)
+	a.expect(ping())
+	if got := b.recv(); len(got) != 2 || got[0] != ping() || got[1] != ping() {
+		t.Fatalf("b got %q, want two pings", got)
+	}
+	b.send("PONG holly.local") // b stays alive, a stays silent
+	s.tick(t)
+	b.expect(ping(), ":a QUIT :Ping timeout")
+	if got := a.recv(); len(got) != 0 {
+		t.Fatalf("timed-out client received %q", got)
+	}
+	if !a.closedSoon() {
+		t.Fatal("socket still open after ping timeout")
+	}
+	s.dial(t).register("a") // the nick was released
+}
+
+func TestS6InboundTrafficOfAnyKindResetsTheMissedCount(t *testing.T) {
+	s := newServer(t, nil)
+	a := s.dial(t)
+	a.register("a")
+	for i := 0; i < 4; i++ { // would time out at the third period without a reset
+		s.tick(t)
+		s.tick(t)
+		a.send([]string{"PONG x", "PING y", "FROB", "JOIN #c"}[i])
+		a.recv()
+	}
+	if _, err := a.conn.Write([]byte("x")); err != nil {
+		t.Fatalf("connection dropped despite traffic: %v", err)
+	}
+	for i := 1; i <= 3; i++ {
+		s.tick(t)
+	}
+	if !a.closedSoon() {
+		t.Fatal("silent connection survived three periods")
+	}
+}
+
+func TestS6PongRacingTheDecidingTickEitherKeepsOrClosesButNeverBoth(t *testing.T) {
+	for seed := uint64(1); seed <= 40; seed++ {
+		s := newServer(t, runtime.SeededChooser(seed))
+		a, b := s.dial(t), s.dial(t)
+		a.register("a")
+		b.register("b")
+		a.send("JOIN #ch")
+		b.send("JOIN #ch")
+		a.recv()
+		b.recv()
+		s.tick(t)
+		s.tick(t)
+		a.recv()
+		b.recv()
+
+		b.send("PONG holly.local") // b only observes
+		a.write("PONG holly.local")
+		s.sim.Advance(period)
+		s.settle(t)
+
+		quits := 0
+		for _, l := range b.recv() {
+			if strings.Contains(l, "QUIT") {
+				quits++
+			}
+		}
+		switch {
+		case quits == 0 && func() bool { _, err := a.conn.Write([]byte("x")); return err != nil }():
+			t.Fatalf("seed %d: client closed without announcing a quit", seed)
+		case quits == 1 && !a.closedSoon():
+			t.Fatalf("seed %d: quit announced but the socket is open", seed)
+		case quits > 1:
+			t.Fatalf("seed %d: quit announced %d times", seed, quits)
+		}
+	}
+}
+
+func TestS7SlowConsumerIsDroppedWhileOthersAreNeverBlocked(t *testing.T) {
+	s := newServer(t, nil)
+	a, b, d := s.dial(t), s.dial(t), s.dial(t)
+	slow := s.dial(t, fakenet.ClientRecvBuf(1024))
+	for i, c := range []*client{a, b, d, slow} {
+		c.register(fmt.Sprintf("n%d", i))
+		c.send("JOIN #ch")
+	}
+	a.recv()
+	b.recv()
+	d.recv()
+	slow.recv() // from here on slow stops reading
+
+	const n = 1500
+	text := strings.Repeat("x", 380)
+	for i := 0; i < n; i++ {
+		a.write("PRIVMSG #ch :" + text)
+	}
+	limit := irc.IRCConfig.SendQMax + irc.IRCConfig.MaxFrame*2
+	deadline := time.Now().Add(10 * time.Second)
+	for s.driver.Open() > 3 {
+		if time.Now().After(deadline) {
+			t.Fatal("slow consumer was never dropped")
+		}
+		s.sim.RunUntilIdle()
+		if p := s.driver.Pending(); p > limit {
+			t.Fatalf("pending %d exceeds SendQ limit %d by more than a frame", p, limit)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	s.settle(t)
+
+	for _, c := range []*client{b, d} {
+		lines := c.recv()
+		msgs, quits := 0, 0
+		for _, l := range lines {
+			switch {
+			case strings.Contains(l, "PRIVMSG"):
+				msgs++
+			case l == ":n3 QUIT :Max SendQ exceeded":
+				quits++
+			}
+		}
+		if msgs != n || quits != 1 {
+			t.Fatalf("got %d messages and %d quits, want %d and 1", msgs, quits, n)
+		}
+	}
+	if !(&client{conn: slow.conn}).closedSoon() {
+		t.Fatal("slow consumer's socket is still open")
+	}
+}
+
+// recorder stands in for a Connection and keeps the reasons of the Closes it receives.
+func recorder(sys *runtime.System, addr runtime.Addr, got map[string][]string) {
+	err := sys.Spawn(addr, runtime.Actor{Handlers: []runtime.Handler{
+		runtime.On(nil, func(_ *runtime.Ctx, m *ircv1.Close, env runtime.Envelope) {
+			got[env.ID()] = append(got[env.ID()], m.Reason)
+		}),
+	}})
+	if err != nil {
+		panic(err)
+	}
+}
+
+func TestP11ConcurrentCausesYieldExactlyOneCloseNamingTheHighestPriorityCause(t *testing.T) {
+	// causes in priority order, with the reason each would produce
+	type cause struct {
+		send   func(sys *runtime.System, id string)
+		reason string
+	}
+	mk := func(msg any, reason string) cause {
+		return cause{reason: reason, send: func(sys *runtime.System, id string) {
+			var p runtime.Envelope
+			p.Receiver, p.Identifiers, p.Next = irc.CloserAddr, []string{id}, "rec"
+			switch m := msg.(type) {
+			case *ircv1.SendQCause:
+				p.Payload = m
+			case *ircv1.PingCause:
+				p.Payload = m
+			case *ircv1.SocketCause:
+				p.Payload = m
+			case *ircv1.QuitCause:
+				p.Payload = m
+			}
+			sys.Send(p)
+		}}
+	}
+	causes := []cause{
+		mk(&ircv1.SendQCause{}, irc.ReasonSendQ),
+		mk(&ircv1.PingCause{}, irc.ReasonPingTimeout),
+		mk(&ircv1.SocketCause{Reason: "Connection closed"}, "Connection closed"),
+		mk(&ircv1.QuitCause{Reason: "Quit: bye"}, "Quit: bye"),
+	}
+	for seed := uint64(1); seed <= 5; seed++ {
+		for subset := 1; subset < 1<<len(causes); subset++ {
+			sim := runtime.NewSim(runtime.SeededChooser(seed))
+			got := map[string][]string{}
+			if err := sim.Sys.Spawn(irc.CloserAddr, irc.CloseArbiter()); err != nil {
+				t.Fatal(err)
+			}
+			recorder(sim.Sys, "rec", got)
+			want := ""
+			for i, c := range causes {
+				if subset&(1<<i) != 0 {
+					c.send(sim.Sys, "c1")
+					c.send(sim.Sys, "c1") // duplicates must not produce a second Close
+					if want == "" {
+						want = c.reason
+					}
+				}
+			}
+			sim.RunUntilIdle()
+			// a cause after the decision is consumed with no effect
+			causes[0].send(sim.Sys, "c1")
+			sim.RunUntilIdle()
+			if g := got["c1"]; len(g) != 1 || g[0] != want {
+				t.Fatalf("seed %d subset %04b: Closes %q, want exactly [%q]", seed, subset, g, want)
+			}
+		}
+	}
+}

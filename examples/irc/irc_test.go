@@ -20,6 +20,11 @@ type server struct {
 
 func newServer(t *testing.T, choose runtime.Chooser) *server {
 	t.Helper()
+	return newServerWith(t, choose, irc.Options{})
+}
+
+func newServerWith(t *testing.T, choose runtime.Chooser, opts irc.Options) *server {
+	t.Helper()
 	s := &server{sim: runtime.NewSim(choose), fake: fakenet.New()}
 	d, err := tcpsentinel.New(s.sim.Sys, s.fake, irc.DriverAddr)
 	if err != nil {
@@ -27,7 +32,7 @@ func newServer(t *testing.T, choose runtime.Chooser) *server {
 	}
 	t.Cleanup(d.Close)
 	s.driver = d
-	if err := irc.Start(s.sim.Sys); err != nil {
+	if err := irc.StartWith(s.sim.Sys, opts); err != nil {
 		t.Fatal(err)
 	}
 	cfg := tcpsentinel.Config{Sentinel: []byte("\r\n"), MaxFrame: 512, SendQMax: 512 * 1024}

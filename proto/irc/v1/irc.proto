@@ -152,6 +152,9 @@ message QuitCause {
 
 message Decide {}
 
+// Connection timer (identifiers: [connId]); cued to itself once per ping period
+message PingDue {}
+
 message Close {
   string reason = 1;
 }

@@ -100,3 +100,27 @@ Conclusions for holly (**Hypothesis**, for your review):
   receiver-side priority queue, with order preserved within each class, and the manual says
   Erlang code cannot tell them apart when receiving. It is a precedent for holly's separate
   timeout queue, and a cue to keep priority a property of the mailbox, not of handlers.
+
+## M5 observations (CloseArbiter, ping, SendQ)
+- The sketch from `scenarios.md` worked as written: `CloseArbiter` is one actor, cause
+  handlers record and self-send `Decide`, and the declaration order of four guarded
+  `Decide` handlers is the priority. Priority needed no language feature beyond
+  first-match guards and the self-send to the tail.
+- `Connection` lost its ad hoc close paths: `QUIT`, `SocketClosed`, `SendQExceeded` and
+  ping timeout all forward a cause, and one `Close` handler departs and closes the socket.
+  P11 (one close, highest-priority reason) is therefore a property of one small actor
+  and is tested there directly, without sockets.
+- The `Closing` state was not needed. After a cause is forwarded the connection keeps
+  acting until `Close` arrives, and the arbiter's `closed` set swallows later causes. The
+  window is a few messages. Revisit if a state is wanted for clarity, not for correctness.
+- Per-id state in the arbiter is a set of maps keyed by connection id. Cause maps are
+  deleted on decision, but `closed` must stay to swallow late causes, so it grows by one
+  id per connection for the life of the arbiter. Candidates: tie its lifetime to the
+  connection (an arbiter per connection), or expire entries with a cue.
+- Ping is a self-addressed cue (`PingDue`) re-armed per period. Any decoded inbound
+  message or `FrameTooLong` resets the missed count, so liveness needs one shared
+  pre-handler, which first-match guards express awkwardly (a handler that returns false).
+  A language-level "before every handler" hook, or a wrapper, would fit.
+- Stashing while a nick claim is pending also defers `Close`, `PingDue` and `SendQExceeded`
+  until the claim returns. That is acceptable because the registry always answers, but it
+  is a coupling to remember when the statem is made explicit.
