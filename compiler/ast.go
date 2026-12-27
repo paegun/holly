@@ -1,9 +1,18 @@
 package compiler
 
 type file struct {
-	pkg    string // Go package of the output
-	msgPkg string // proto package holding the message types
-	actors []*actor
+	pkg     string // Go package of the output
+	msgPkg  string // proto package holding the message types
+	externs []*externDecl
+	actors  []*actor
+}
+
+// externDecl declares a Go function in the output package that holly may call.
+type externDecl struct {
+	name   string
+	params []string // type names: string, bool, int, address
+	ret    string
+	pos    pos
 }
 
 type actor struct {
@@ -18,9 +27,17 @@ type actor struct {
 type handler struct {
 	varName string
 	msg     string
+	with    []withBind
 	guard   expr
 	body    []stmt
 	pos     pos
+}
+
+// withBind is `with x = expr`: a handler-scoped value, evaluated afresh for each message.
+type withBind struct {
+	name  string
+	value expr
+	pos   pos
 }
 
 type expr interface{ position() pos }
@@ -53,6 +70,15 @@ type (
 		x expr
 		p pos
 	}
+	listExpr struct {
+		elems []expr
+		p     pos
+	}
+	callExpr struct {
+		name string
+		args []expr
+		p    pos
+	}
 	emptySetExpr struct{ p pos }
 	emptyMapExpr struct{ p pos }
 	msgLit       struct {
@@ -74,6 +100,8 @@ func (e *fieldExpr) position() pos    { return e.p }
 func (e *indexExpr) position() pos    { return e.p }
 func (e *binaryExpr) position() pos   { return e.p }
 func (e *cardExpr) position() pos     { return e.p }
+func (e *listExpr) position() pos     { return e.p }
+func (e *callExpr) position() pos     { return e.p }
 func (e *emptySetExpr) position() pos { return e.p }
 func (e *emptyMapExpr) position() pos { return e.p }
 func (e *msgLit) position() pos       { return e.p }
@@ -86,6 +114,13 @@ type (
 		lhs, rhs expr
 		p        pos
 	}
+	// forStmt is `x \in list { ... }`.
+	forStmt struct {
+		varName string
+		iter    expr
+		body    []stmt
+		p       pos
+	}
 	// sendStmt is `target ! Msg{...}`; a nil target is the self-send `! Msg{...}`.
 	sendStmt struct {
 		target expr
@@ -96,3 +131,4 @@ type (
 
 func (s *assignStmt) position() pos { return s.p }
 func (s *sendStmt) position() pos   { return s.p }
+func (s *forStmt) position() pos    { return s.p }

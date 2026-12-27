@@ -119,3 +119,25 @@ func Has[K comparable, V any](m map[K]V, k K) bool {
 	_, ok := m[k]
 	return ok
 }
+
+// Contains reports whether x is an element of l. Compiled holly uses it for `x \in list`.
+func Contains[T comparable](l []T, x T) bool {
+	for _, y := range l {
+		if x == y {
+			return true
+		}
+	}
+	return false
+}
+
+// Remove returns a new list without the first occurrence of x, so a loop over the old
+// list is not disturbed. Compiled holly uses it for `list -= x`.
+func Remove[T comparable](l []T, x T) []T {
+	for i, y := range l {
+		if x == y {
+			out := make([]T, 0, len(l)-1)
+			return append(append(out, l[:i]...), l[i+1:]...)
+		}
+	}
+	return l
+}

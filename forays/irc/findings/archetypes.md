@@ -44,7 +44,8 @@ Tags: all **Hypothesis** until leg 4 reviews them. Implementation findings unles
   (`Connection.joined`, `Channels`), and the property that they agree is only tested, not
   enforced (see survey note on song940 and martynsmith).
 - **Message set shrank.** `Relay` from the sketch was not needed: the channel sends `Raw`
-  to members. Candidate for removal from the proto.
+  to members. Candidate for removal from the proto. (M6b: replaced by `Deliver`, once the
+  compiled `Channels` had no `if` and needed a per-recipient guard; see `compiler.md`.)
 - **Unhandled by design, deferred:** nick change after registration, user-to-user
   `PRIVMSG`, `CmdPong` liveness (M5), `SendQ*` events (M5).
 - **No actor stop primitive.** A `Connection` stays registered after the socket closes.

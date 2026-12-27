@@ -16,6 +16,7 @@ const (
 	kSet
 	kMap
 	kMsg
+	kList
 	kVar
 )
 
@@ -55,6 +56,8 @@ func (t *typ) String() string {
 		return "address"
 	case kSet:
 		return "set of " + t.a.String()
+	case kList:
+		return "list of " + t.a.String()
 	case kMap:
 		return "map from " + t.a.String() + " to " + t.b.String()
 	case kMsg:
@@ -64,12 +67,14 @@ func (t *typ) String() string {
 }
 
 type checker struct {
-	file   string
-	pp     *protoPkg
-	state  map[string]*typ
-	types  map[expr]*typ
-	h      *handler
-	inInit bool
+	file    string
+	pp      *protoPkg
+	state   map[string]*typ
+	locals  map[string]*typ // with-bindings and loop variables of the handler being checked
+	externs map[string]*externDecl
+	types   map[expr]*typ
+	h       *handler
+	inInit  bool
 }
 
 func (c *checker) fail(p pos, format string, args ...any) {
@@ -81,7 +86,7 @@ func occurs(v, t *typ) bool {
 	if t == v {
 		return true
 	}
-	if t.k == kSet || t.k == kMap {
+	if t.k == kSet || t.k == kMap || t.k == kList {
 		return occurs(v, t.a) || (t.b != nil && occurs(v, t.b))
 	}
 	return false
@@ -100,7 +105,7 @@ func (c *checker) unify(p pos, a, b *typ, what string) {
 		c.unify(p, b, a, what)
 	case a.k != b.k || (a.k == kMsg && a.name != b.name):
 		c.fail(p, "%s: %s does not match %s", what, a, b)
-	case a.k == kSet:
+	case a.k == kSet || a.k == kList:
 		c.unify(p, a.a, b.a, what)
 	case a.k == kMap:
 		c.unify(p, a.a, b.a, what)
@@ -120,8 +125,14 @@ func (c *checker) msgDesc(p pos, name string) protoreflect.MessageDescriptor {
 
 // fieldType maps a proto field to a holly type, rejecting what the subset lacks.
 func (c *checker) fieldType(p pos, msg, name string, fd protoreflect.FieldDescriptor) *typ {
-	if fd.IsList() || fd.IsMap() {
-		c.fail(p, "field %s.%s is repeated, which is not supported yet", msg, name)
+	if fd.IsMap() {
+		c.fail(p, "field %s.%s is a map, which is not supported yet", msg, name)
+	}
+	if fd.IsList() {
+		if fd.Kind() != protoreflect.StringKind {
+			c.fail(p, "field %s.%s is a repeated %s, and only repeated string is supported yet", msg, name, fd.Kind())
+		}
+		return &typ{k: kList, a: tString}
 	}
 	switch fd.Kind() {
 	case protoreflect.StringKind:
@@ -134,6 +145,14 @@ func (c *checker) fieldType(p pos, msg, name string, fd protoreflect.FieldDescri
 	}
 	c.fail(p, "field %s.%s has type %s, which is not supported yet", msg, name, fd.Kind())
 	return nil
+}
+
+func (c *checker) lookup(name string) (*typ, bool) {
+	if t, ok := c.locals[name]; ok {
+		return t, true
+	}
+	t, ok := c.state[name]
+	return t, ok
 }
 
 func (c *checker) record(e expr, t *typ) *typ {
@@ -155,7 +174,7 @@ func (c *checker) expr(e expr) *typ {
 		if e.name == c.h.varName {
 			return c.record(e, &typ{k: kMsg, name: c.h.msg})
 		}
-		if t, ok := c.state[e.name]; ok {
+		if t, ok := c.lookup(e.name); ok {
 			return c.record(e, t)
 		}
 		c.fail(e.p, "undefined name %s (state is declared in Init)", e.name)
@@ -171,10 +190,18 @@ func (c *checker) expr(e expr) *typ {
 		return c.record(e, xt.b)
 	case *cardExpr:
 		xt := c.expr(e.x).find()
-		if xt.k != kSet && xt.k != kMap {
-			c.fail(e.p, "# needs a set or a map, found %s", xt)
+		if xt.k != kSet && xt.k != kMap && xt.k != kList {
+			c.fail(e.p, "# needs a set, a map or a list, found %s", xt)
 		}
 		return c.record(e, tInt)
+	case *listExpr:
+		el := newVar()
+		for _, x := range e.elems {
+			c.unify(x.position(), c.expr(x), el, "list element")
+		}
+		return c.record(e, &typ{k: kList, a: el})
+	case *callExpr:
+		return c.record(e, c.call(e))
 	case *emptySetExpr:
 		return c.record(e, &typ{k: kSet, a: newVar()})
 	case *emptyMapExpr:
@@ -186,6 +213,35 @@ func (c *checker) expr(e expr) *typ {
 		return c.record(e, &typ{k: kMsg, name: e.name})
 	}
 	panic(fmt.Sprintf("compiler: unhandled expression %T", e))
+}
+
+func (c *checker) builtin(p pos, name string) *typ {
+	switch name {
+	case "string":
+		return tString
+	case "bool":
+		return tBool
+	case "int":
+		return tInt
+	case "address":
+		return tAddr
+	}
+	c.fail(p, "unknown type %s in extern", name)
+	return nil
+}
+
+func (c *checker) call(e *callExpr) *typ {
+	d, ok := c.externs[e.name]
+	if !ok {
+		c.fail(e.p, "undefined function %s (declare it with extern)", e.name)
+	}
+	if len(e.args) != len(d.params) {
+		c.fail(e.p, "%s takes %d arguments, found %d", e.name, len(d.params), len(e.args))
+	}
+	for i, a := range e.args {
+		c.unify(a.position(), c.expr(a), c.builtin(d.pos, d.params[i]), "argument to "+e.name)
+	}
+	return c.builtin(d.pos, d.ret)
 }
 
 // field types x.name. On the message being handled, id, next, sender and attempt are
@@ -201,6 +257,8 @@ func (c *checker) field(e *fieldExpr) *typ {
 			return tString
 		case "next", "sender":
 			return tAddr
+		case "identifiers":
+			return &typ{k: kList, a: tString}
 		}
 	}
 	fd := c.msgDesc(e.p, xt.name).Fields().ByName(protoreflect.Name(e.name))
@@ -218,12 +276,16 @@ func (c *checker) binary(e *binaryExpr) *typ {
 		c.unify(e.r.position(), rt, tBool, e.op)
 	case "=", "!=":
 		c.unify(e.p, lt, rt, "comparison")
+		switch lt.find().k {
+		case kSet, kMap, kList:
+			c.fail(e.p, "%s cannot compare %s", e.op, lt)
+		}
 	case `\in`, `\notin`:
 		switch r := rt.find(); r.k {
-		case kSet, kMap:
+		case kSet, kMap, kList:
 			c.unify(e.l.position(), lt, r.a, "membership")
 		default:
-			c.fail(e.p, "%s needs a set or a map on the right, found %s", e.op, r)
+			c.fail(e.p, "%s needs a set, a map or a list on the right, found %s", e.op, r)
 		}
 	}
 	return tBool
@@ -263,6 +325,19 @@ func (c *checker) stmt(s stmt) {
 		c.msgLit(s.msg)
 	case *assignStmt:
 		c.assign(s)
+	case *forStmt:
+		it := c.expr(s.iter).find()
+		if it.k != kList {
+			c.fail(s.iter.position(), "can only iterate a list, found %s (sets and maps have no stable order, which would defeat replay)", it)
+		}
+		if _, ok := c.lookup(s.varName); ok || s.varName == c.h.varName {
+			c.fail(s.p, "loop variable %s shadows another name", s.varName)
+		}
+		c.locals[s.varName] = it.a
+		for _, b := range s.body {
+			c.stmt(b)
+		}
+		delete(c.locals, s.varName)
 	}
 }
 
@@ -273,14 +348,14 @@ func (c *checker) assign(s *assignStmt) {
 			c.fail(s.p, "cannot assign to the message variable %s", id.name)
 		}
 		rt := c.expr(s.rhs)
-		if cur, ok := c.state[id.name]; ok {
+		if cur, ok := c.lookup(id.name); ok {
 			c.unify(s.p, cur, rt, "assignment to "+id.name)
 		} else if c.inInit {
 			c.state[id.name] = rt
 		} else {
 			c.fail(id.p, "undefined name %s (state is declared in Init)", id.name)
 		}
-		c.types[id] = c.state[id.name]
+		c.types[id], _ = c.lookup(id.name)
 		return
 	}
 	lt := c.expr(s.lhs)
@@ -299,12 +374,20 @@ func (c *checker) assign(s *assignStmt) {
 		c.unify(s.p, l.a, rt, "set element")
 	case "-=":
 		switch l := lt.find(); l.k {
-		case kSet, kMap:
+		case kSet, kMap, kList:
 			c.unify(s.p, l.a, rt, "removal")
 		default:
-			c.fail(s.p, "-= needs a set or a map, found %s", l)
+			c.fail(s.p, "-= needs a set, a map or a list, found %s", l)
 		}
 	case "+=":
+		if l, r := lt.find(), rt.find(); l.k == kList || (l.k == kVar && r.k != kVar && r != tInt) {
+			if l.k == kVar {
+				c.unify(s.p, l, &typ{k: kList, a: newVar()}, "list")
+				l = lt.find()
+			}
+			c.unify(s.p, l.a, rt, "list element")
+			break
+		}
 		c.unify(s.p, lt, tInt, "+=")
 		c.unify(s.p, rt, tInt, "+=")
 	}
@@ -318,11 +401,24 @@ func (c *checker) handler(h *handler, init bool) {
 	if !init {
 		c.msgDesc(h.pos, h.msg)
 	}
+	c.locals = map[string]*typ{}
+	for _, w := range h.with {
+		if _, ok := c.lookup(w.name); ok || w.name == h.varName {
+			c.fail(w.pos, "with %s shadows another name", w.name)
+		}
+		t := c.expr(w.value)
+		c.locals[w.name] = t
+	}
 	if h.guard != nil {
 		c.unify(h.guard.position(), c.expr(h.guard), tBool, "guard")
 	}
 	for _, s := range h.body {
 		c.stmt(s)
+	}
+	for _, w := range h.with {
+		if !resolved(c.locals[w.name]) {
+			c.fail(w.pos, "cannot infer the type of %s", w.name)
+		}
 	}
 }
 
@@ -332,7 +428,7 @@ func resolved(t *typ) bool {
 	switch t.k {
 	case kVar:
 		return false
-	case kSet:
+	case kSet, kList:
 		return resolved(t.a)
 	case kMap:
 		return resolved(t.a) && resolved(t.b)
@@ -351,8 +447,12 @@ func check(fname string, f *file, pp *protoPkg) (res map[*actor]*checked, err er
 		}
 	}()
 	res = map[*actor]*checked{}
+	externs := map[string]*externDecl{}
+	for _, d := range f.externs {
+		externs[d.name] = d
+	}
 	for _, a := range f.actors {
-		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}}
+		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs}
 		var order []string
 		if a.init != nil {
 			c.handler(a.init, true)
@@ -363,6 +463,14 @@ func check(fname string, f *file, pp *protoPkg) (res map[*actor]*checked, err er
 					}
 				}
 			}
+		}
+		// A guard can use a state variable whose element type a later handler fixes, so a
+		// first pass infers what it can and ignores errors; the second pass reports them.
+		for _, h := range a.handlers {
+			func() {
+				defer func() { _ = recover() }()
+				c.handler(h, false)
+			}()
 		}
 		for _, h := range a.handlers {
 			c.handler(h, false)

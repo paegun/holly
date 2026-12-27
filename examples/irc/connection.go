@@ -49,6 +49,7 @@ func StartWith(sys *runtime.System, opts Options) error {
 		CodecAddr:    Codec(),
 		NicksAddr:    NickRegistry(),
 		ChannelsAddr: Channels(),
+		DeliveryAddr: Delivery(),
 		CloserAddr:   CloseArbiter(),
 		ConnsAddr:    Connections(opts),
 	} {

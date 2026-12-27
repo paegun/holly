@@ -24,7 +24,7 @@ func (e *emitter) p(format string, args ...any) { fmt.Fprintf(&e.b, format, args
 // ident makes a Go identifier from a holly name, avoiding Go keywords and names the
 // generated code uses itself.
 func ident(name string) string {
-	if gotoken.IsKeyword(name) || name == "hctx" || name == "henv" || name == "runtime" || name == "len" || name == "delete" {
+	if gotoken.IsKeyword(name) || name == "hctx" || name == "henv" || name == "m" || name == "runtime" || name == "len" || name == "delete" {
 		return name + "_"
 	}
 	return name
@@ -43,6 +43,8 @@ func (e *emitter) goType(t *typ) string {
 		return "runtime.Addr"
 	case kSet:
 		return "map[" + e.goType(t.a) + "]struct{}"
+	case kList:
+		return "[]" + e.goType(t.a)
 	case kMap:
 		return "map[" + e.goType(t.a) + "]" + e.goType(t.b)
 	case kMsg:
@@ -83,6 +85,18 @@ func (e *emitter) expr(x expr) string {
 		return e.field(x)
 	case *indexExpr:
 		return e.expr(x.x) + "[" + e.expr(x.key) + "]"
+	case *listExpr:
+		elems := make([]string, len(x.elems))
+		for i, el := range x.elems {
+			elems[i] = e.expr(el)
+		}
+		return e.goType(e.ck.types[x]) + "{" + strings.Join(elems, ", ") + "}"
+	case *callExpr:
+		args := make([]string, len(x.args))
+		for i, a := range x.args {
+			args[i] = e.expr(a)
+		}
+		return x.name + "(" + strings.Join(args, ", ") + ")"
 	case *cardExpr:
 		return "len(" + e.expr(x.x) + ")"
 	case *emptySetExpr, *emptyMapExpr:
@@ -113,6 +127,8 @@ func (e *emitter) field(x *fieldExpr) string {
 			return "henv.Next"
 		case "sender":
 			return "henv.Sender"
+		case "identifiers":
+			return "henv.Identifiers"
 		}
 	}
 	out := e.expr(x.x) + "." + goField(x.name)
@@ -133,10 +149,16 @@ func (e *emitter) binary(x *binaryExpr) string {
 		return "(" + l + " == " + r + ")"
 	case "!=":
 		return "(" + l + " != " + r + ")"
-	case `\in`:
-		return "runtime.Has(" + r + ", " + l + ")"
-	case `\notin`:
-		return "!runtime.Has(" + r + ", " + l + ")"
+	case `\in`, `\notin`:
+		fn := "runtime.Has"
+		if e.ck.types[x.r].find().k == kList {
+			fn = "runtime.Contains"
+		}
+		out := fn + "(" + r + ", " + l + ")"
+		if x.op == `\notin` {
+			return "!" + out
+		}
+		return out
 	}
 	panic("compiler: unknown operator " + x.op)
 }
@@ -172,19 +194,47 @@ func (e *emitter) stmt(s stmt) {
 		e.p("hctx.Send(%s, %s)\n", e.expr(s.target), strings.Join(args, ", "))
 	case *assignStmt:
 		e.assign(s)
+	case *forStmt:
+		v := ident(s.varName)
+		e.p("for _, %s := range %s {\n_ = %s\n", v, e.expr(s.iter), v)
+		for _, b := range s.body {
+			e.stmt(b)
+		}
+		e.p("}\n")
 	}
 }
 
 func (e *emitter) assign(s *assignStmt) {
 	lhs, rhs := e.expr(s.lhs), e.expr(s.rhs)
 	switch s.op {
-	case "=", "+=":
-		e.p("%s %s %s\n", lhs, s.op, rhs)
+	case "+=":
+		if e.ck.types[s.lhs].find().k == kList {
+			e.p("%s = append(%s, %s)\n", lhs, lhs, rhs)
+			return
+		}
+		e.p("%s += %s\n", lhs, rhs)
+	case "=":
+		e.p("%s = %s\n", lhs, rhs)
 	case `\/=`:
 		e.p("%s[%s] = struct{}{}\n", lhs, rhs)
 	case "-=":
+		if e.ck.types[s.lhs].find().k == kList {
+			e.p("%s = runtime.Remove(%s, %s)\n", lhs, lhs, rhs)
+			return
+		}
 		e.p("delete(%s, %s)\n", lhs, rhs)
 	}
+}
+
+// withs binds a handler's with-values. The guard and the body each evaluate them, so a
+// value the body changes does not leak into the next message.
+func (e *emitter) withs(h *handler) string {
+	var b strings.Builder
+	for _, w := range h.with {
+		n := ident(w.name)
+		fmt.Fprintf(&b, "%s := %s\n_ = %s\n", n, e.expr(w.value), n)
+	}
+	return b.String()
 }
 
 func (e *emitter) actor(a *actor) {
@@ -211,9 +261,9 @@ func (e *emitter) actor(a *actor) {
 		mt := e.msgType(h.msg)
 		guard := "nil"
 		if h.guard != nil {
-			guard = fmt.Sprintf("func(m *%s, henv runtime.Envelope) bool { return %s }", mt, e.expr(h.guard))
+			guard = fmt.Sprintf("func(m *%s, henv runtime.Envelope) bool { %sreturn %s }", mt, e.withs(h), e.expr(h.guard))
 		}
-		e.p("runtime.On(%s, func(hctx *runtime.Ctx, m *%s, henv runtime.Envelope) {\n", guard, mt)
+		e.p("runtime.On(%s, func(hctx *runtime.Ctx, m *%s, henv runtime.Envelope) {\n%s", guard, mt, e.withs(h))
 		for _, s := range h.body {
 			e.stmt(s)
 		}

@@ -1,0 +1,123 @@
+package irc
+messages irc.v1
+
+extern connAddr(string) address
+extern deliveryAddr() address
+
+// Channels owns channel membership. identifiers is [foldedChannel], except for Departed,
+// which carries every channel the connection was in. Members are lists in join order:
+// iterating a set or a map would make replay nondeterministic.
+//
+// There is no `if`. A case of the protocol is a handler with a guard, a state change that
+// follows from another is a message to self, and a decision about one recipient (skip the
+// sender, omit an empty reason, tell a peer once) is a guard in Delivery.
+actor Channels : Coordinator {
+    (_ : Init) {
+        members = #[] // folded channel to connection ids
+        shown = #[]   // folded channel to display name from the first join
+        nick_of = #[] // connection id to nick
+    }
+
+    (m : Join) when m.id \in members and m.conn_id \in members[m.id] {
+    }
+    // The first join creates the channel; the joiner is the only one to hear it.
+    (m : Join) when m.id \notin members {
+        shown[m.id] = m.channel
+        nick_of[m.conn_id] = m.nick
+        members[m.id] += m.conn_id
+        connAddr(m.conn_id) ! Raw{ prefix: m.nick, verb: "JOIN", params: [m.channel] }
+        m.next ! Joined{ id: m.id, members: [m.nick] }
+    }
+    (m : Join) with names = [] {
+        nick_of[m.conn_id] = m.nick
+        members[m.id] += m.conn_id
+        c \in members[m.id] {
+            names += nick_of[c]
+            connAddr(c) ! Raw{ prefix: m.nick, verb: "JOIN", params: [shown[m.id]] }
+        }
+        m.next ! Joined{ id: m.id, members: names }
+    }
+
+    (m : Part) when m.id \notin members or m.conn_id \notin members[m.id] {
+    }
+    // The last member leaving closes the channel.
+    (m : Part) when #members[m.id] = 1 {
+        deliveryAddr() ! PartNotice{ to: m.conn_id, nick: m.nick, channel: shown[m.id], reason: m.reason }
+        members -= m.id
+        shown -= m.id
+    }
+    // The parting member hears its own part, so it is told before it is removed.
+    (m : Part) {
+        c \in members[m.id] {
+            deliveryAddr() ! PartNotice{ to: c, nick: m.nick, channel: shown[m.id], reason: m.reason }
+        }
+        members[m.id] -= m.conn_id
+    }
+
+    (m : Say) when m.id \notin members {
+        connAddr(m.conn_id) ! Reply{ code: "403", params: [m.nick, m.id, "No such channel"] }
+    }
+    (m : Say) when m.conn_id \notin members[m.id] {
+        connAddr(m.conn_id) ! Reply{ code: "404", params: [m.nick, shown[m.id], "Cannot send to channel"] }
+    }
+    (m : Say) {
+        c \in members[m.id] {
+            deliveryAddr() ! Deliver{ to: c, except: m.conn_id, prefix: m.nick, verb: "PRIVMSG", params: [shown[m.id], m.text] }
+        }
+    }
+
+    // A departure is one Left per channel, then Finished, which closes the books.
+    (m : Departed) {
+        ch \in m.identifiers {
+            ! Left{ id: ch, conn_id: m.conn_id, nick: m.nick, reason: m.reason }
+        }
+        ! Finished{ conn_id: m.conn_id }
+    }
+    (m : Left) when m.id \notin members or m.conn_id \notin members[m.id] {
+    }
+    (m : Left) when #members[m.id] = 1 {
+        members -= m.id
+        shown -= m.id
+    }
+    (m : Left) {
+        members[m.id] -= m.conn_id
+        c \in members[m.id] {
+            deliveryAddr() ! QuitNotice{ to: c, gone: m.conn_id, nick: m.nick, reason: m.reason }
+        }
+    }
+    (m : Finished) {
+        nick_of -= m.conn_id
+        deliveryAddr() ! QuitDone{ gone: m.conn_id }
+    }
+}
+
+// Delivery turns a notice into a Raw for one connection.
+actor Delivery : Coordinator {
+    (_ : Init) {
+        told = #[] // departing connection to the peers already told, until QuitDone
+    }
+
+    (m : Deliver) when m.to = m.except {
+    }
+    (m : Deliver) {
+        connAddr(m.to) ! Raw{ prefix: m.prefix, verb: m.verb, params: m.params }
+    }
+
+    (m : PartNotice) when m.reason = "" {
+        connAddr(m.to) ! Raw{ prefix: m.nick, verb: "PART", params: [m.channel] }
+    }
+    (m : PartNotice) {
+        connAddr(m.to) ! Raw{ prefix: m.nick, verb: "PART", params: [m.channel, m.reason] }
+    }
+
+    // A peer sharing several channels with the departing connection hears one QUIT.
+    (m : QuitNotice) when m.to \in told[m.gone] {
+    }
+    (m : QuitNotice) {
+        told[m.gone] += m.to
+        connAddr(m.to) ! Raw{ prefix: m.nick, verb: "QUIT", params: [m.reason] }
+    }
+    (m : QuitDone) {
+        told -= m.gone
+    }
+}

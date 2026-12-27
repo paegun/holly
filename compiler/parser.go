@@ -117,11 +117,31 @@ func (p *parser) file_() *file {
 		f.msgPkg += "." + p.ident("proto package").text
 	}
 	p.skipNLs()
+	for p.isWord("extern") {
+		f.externs = append(f.externs, p.extern())
+		p.skipNLs()
+	}
 	for p.cur().kind != tkEOF {
 		f.actors = append(f.actors, p.actor())
 		p.skipNLs()
 	}
 	return f
+}
+
+// extern := "extern" name "(" [type {"," type}] ")" type
+func (p *parser) extern() *externDecl {
+	kw := p.expectWord("extern")
+	d := &externDecl{pos: kw.pos, name: p.ident("function name").text}
+	p.expectSym("(")
+	for !p.isSym(")") {
+		d.params = append(d.params, p.ident("type").text)
+		if !p.acceptSym(",") {
+			break
+		}
+	}
+	p.expectSym(")")
+	d.ret = p.ident("return type").text
+	return d
 }
 
 func (p *parser) actor() *actor {
@@ -164,6 +184,12 @@ func (p *parser) handler() *handler {
 	p.expectSym(":")
 	h.msg = p.ident("message type").text
 	p.expectSym(")")
+	for p.isWord("with") {
+		w := p.next()
+		name := p.ident("name")
+		p.expectSym("=")
+		h.with = append(h.with, withBind{name: name.text, value: p.expr(), pos: w.pos})
+	}
 	if p.isWord("when") {
 		p.next()
 		h.guard = p.expr()
@@ -199,6 +225,15 @@ func (p *parser) stmt() stmt {
 	}
 	lhs := p.postfix()
 	t := p.cur()
+	if t.kind == tkSym && t.text == `\in` {
+		id, ok := lhs.(*identExpr)
+		if !ok {
+			p.fail(t, "a loop variable must be a name")
+		}
+		p.next()
+		iter := p.postfix()
+		return &forStmt{varName: id.name, iter: iter, body: p.block(), p: start.pos}
+	}
 	if t.kind == tkSym {
 		switch t.text {
 		case "!":
@@ -289,6 +324,19 @@ func (p *parser) postfix() expr {
 		case p.isSym("."):
 			t := p.next()
 			x = &fieldExpr{x: x, name: p.ident("field name").text, p: t.pos}
+		case p.isSym("(") && isCallee(x):
+			t := p.next()
+			p.nlDepth++
+			call := &callExpr{name: x.(*identExpr).name, p: t.pos}
+			for !p.isSym(")") {
+				call.args = append(call.args, p.expr())
+				if !p.acceptSym(",") {
+					break
+				}
+			}
+			p.nlDepth--
+			p.expectSym(")")
+			x = call
 		case p.isSym("["):
 			t := p.next()
 			p.nlDepth++
@@ -301,6 +349,8 @@ func (p *parser) postfix() expr {
 		}
 	}
 }
+
+func isCallee(x expr) bool { _, ok := x.(*identExpr); return ok }
 
 func (p *parser) primary() expr {
 	t := p.cur()
@@ -329,6 +379,19 @@ func (p *parser) primary() expr {
 			p.next()
 			p.expectSym("}")
 			return &emptySetExpr{p: t.pos}
+		case "[":
+			p.next()
+			p.nlDepth++
+			l := &listExpr{p: t.pos}
+			for !p.isSym("]") {
+				l.elems = append(l.elems, p.expr())
+				if !p.acceptSym(",") {
+					break
+				}
+			}
+			p.nlDepth--
+			p.expectSym("]")
+			return l
 		case "#[]":
 			p.next()
 			return &emptyMapExpr{p: t.pos}

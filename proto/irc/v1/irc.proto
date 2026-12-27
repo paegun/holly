@@ -125,10 +125,44 @@ message Say {
   string text = 3;
 }
 
-message Relay {
-  string from = 1;
-  string channel = 2;
-  string text = 3;
+// Channels -> Delivery. Delivery turns a notice into a Raw for one connection; the
+// decisions (skip the sender, omit an empty reason, tell a peer once) are its guards.
+message Deliver {
+  string to = 1;
+  string except = 2; // connection id that must not receive it (no echo)
+  string prefix = 3;
+  string verb = 4;
+  repeated string params = 5;
+}
+
+message PartNotice {
+  string to = 1;
+  string nick = 2;
+  string channel = 3;
+  string reason = 4; // empty: no reason parameter on the wire
+}
+
+message QuitNotice {
+  string to = 1;
+  string gone = 2; // the departing connection; a peer hears a given departure once
+  string nick = 3;
+  string reason = 4;
+}
+
+message QuitDone {
+  string gone = 1;
+}
+
+// Channels to itself, one per channel a departing connection was in (identifiers: [foldedChannel]).
+message Left {
+  string conn_id = 1;
+  string nick = 2;
+  string reason = 3;
+}
+
+// Channels to itself after the Lefts of one departure.
+message Finished {
+  string conn_id = 1;
 }
 
 message Departed {
