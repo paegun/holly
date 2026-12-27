@@ -131,6 +131,46 @@ func (d *Driver) Dial(addr string, cfg Config, subscriber runtime.Addr) (string,
 	return d.attach(nc, cfg, subscriber), nil
 }
 
+// Pending reports bytes queued or in flight toward live connections. Tests use it to know
+// that everything sent has reached the socket layer.
+func (d *Driver) Pending() int {
+	d.mu.Lock()
+	cs := make([]*conn, 0, len(d.conns))
+	for _, c := range d.conns {
+		cs = append(cs, c)
+	}
+	d.mu.Unlock()
+	total := 0
+	for _, c := range cs {
+		c.mu.Lock()
+		if !c.done {
+			total += c.depth
+		}
+		c.mu.Unlock()
+	}
+	return total
+}
+
+// Open reports connections whose SocketClosed has not yet been published. Tests use it to
+// know a close has reached the runtime.
+func (d *Driver) Open() int {
+	d.mu.Lock()
+	cs := make([]*conn, 0, len(d.conns))
+	for _, c := range d.conns {
+		cs = append(cs, c)
+	}
+	d.mu.Unlock()
+	n := 0
+	for _, c := range cs {
+		c.mu.Lock()
+		if !c.done {
+			n++
+		}
+		c.mu.Unlock()
+	}
+	return n
+}
+
 // Close stops listeners, closes every connection, and waits for the driver's goroutines.
 func (d *Driver) Close() {
 	d.mu.Lock()
@@ -235,8 +275,8 @@ func (d *Driver) readLoop(c *conn) {
 		reason = ReasonLocalClose
 	}
 	c.nc.Close() // unblocks a writer stuck on a peer that is not reading
-	c.wake()
 	d.emit(c, &ircv1.SocketClosed{Reason: reason})
+	c.wake()
 }
 
 func (d *Driver) writeLoop(c *conn) {

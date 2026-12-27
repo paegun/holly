@@ -90,3 +90,6 @@ func (c *Ctx) CueSelf(d time.Duration, payload proto.Message, opts ...SendOption
 }
 
 func (c *Ctx) clockDue(d time.Duration) time.Time { return c.sys.clock.Now().Add(d) }
+
+// Spawn creates another actor, for example one per connection.
+func (c *Ctx) Spawn(addr Addr, a Actor) error { return c.sys.Spawn(addr, a) }

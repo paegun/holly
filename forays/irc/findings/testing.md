@@ -28,3 +28,21 @@ Real I/O makes event arrival nondeterministic relative to the simulated schedule
 driver tests recover determinism at the edge (`fakenet.Drained()` plus `RunUntilIdle`),
 and real-TCP tests poll. This is the same reason property-testing tools such as Erlang
 QuickCheck wrap system calls. To revisit when testing is explored in depth.
+
+## M3 observations (integration tests over the fake network)
+- Tests drive real client byte streams through driver, codec and actors, and assert exact
+  wire lines. Each step is deterministic via `settle()`: `RunUntilIdle`, wait for
+  `Driver.Pending()==0`, repeat until no steps run. Client writes use `Drained()`. Abrupt
+  closes use `Driver.Open()` to wait for the close to reach the runtime. Each of these is a
+  seam where real I/O had to be made observable, so a test harness needs these hooks.
+- Absence is hard to assert (no echo, no double QUIT). With quiescence defined by
+  `settle()` it becomes a plain "received nothing" assertion. Without a quiescence notion
+  it would be a sleep.
+- Interleaving exploration is cheap: 25 seeds of `SeededChooser` on simultaneous
+  `NICK x` / `NICK X` show exactly one winner (P1) and cost one loop.
+- Mutation check by hand: removing the quit dedupe or enabling echo is caught by tests,
+  so the assertions can fail.
+- An early version of the abrupt-close test passed by luck, since the driver reported the
+  close asynchronously. A flaky pass is the signature of an unwrapped nondeterministic
+  call. Fix was `Open()` plus reordering the driver to publish `SocketClosed` before
+  marking the connection done.

@@ -118,6 +118,18 @@ func (c *Conn) Close() error {
 	return nil
 }
 
+// TakeAvailable returns and removes whatever the peer has written so far, without
+// blocking.
+func (c *Conn) TakeAvailable() []byte {
+	h := c.rd
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := h.buf
+	h.buf = nil
+	h.cond.Broadcast()
+	return out
+}
+
 // Drained blocks until the peer has read everything this end wrote and is parked waiting
 // for more (or has closed). Tests use it to know a chunk has been fully processed.
 func (c *Conn) Drained() {

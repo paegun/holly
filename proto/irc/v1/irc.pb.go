@@ -1103,6 +1103,7 @@ type Join struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ConnId        string                 `protobuf:"bytes,1,opt,name=conn_id,json=connId,proto3" json:"conn_id,omitempty"`
 	Nick          string                 `protobuf:"bytes,2,opt,name=nick,proto3" json:"nick,omitempty"`
+	Channel       string                 `protobuf:"bytes,3,opt,name=channel,proto3" json:"channel,omitempty"` // display name, kept by the channel from the first join
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1147,6 +1148,13 @@ func (x *Join) GetConnId() string {
 func (x *Join) GetNick() string {
 	if x != nil {
 		return x.Nick
+	}
+	return ""
+}
+
+func (x *Join) GetChannel() string {
+	if x != nil {
+		return x.Channel
 	}
 	return ""
 }
@@ -1734,10 +1742,11 @@ const file_irc_v1_irc_proto_rawDesc = "" +
 	"\vNickClaimed\"\v\n" +
 	"\tNickTaken\"&\n" +
 	"\vReleaseNick\x12\x17\n" +
-	"\aconn_id\x18\x01 \x01(\tR\x06connId\"3\n" +
+	"\aconn_id\x18\x01 \x01(\tR\x06connId\"M\n" +
 	"\x04Join\x12\x17\n" +
 	"\aconn_id\x18\x01 \x01(\tR\x06connId\x12\x12\n" +
-	"\x04nick\x18\x02 \x01(\tR\x04nick\"\"\n" +
+	"\x04nick\x18\x02 \x01(\tR\x04nick\x12\x18\n" +
+	"\achannel\x18\x03 \x01(\tR\achannel\"\"\n" +
 	"\x06Joined\x12\x18\n" +
 	"\amembers\x18\x01 \x03(\tR\amembers\"K\n" +
 	"\x04Part\x12\x17\n" +

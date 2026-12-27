@@ -106,6 +106,7 @@ message ReleaseNick {
 message Join {
   string conn_id = 1;
   string nick = 2;
+  string channel = 3; // display name, kept by the channel from the first join
 }
 
 message Joined {
