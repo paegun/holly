@@ -1,0 +1,92 @@
+package runtime
+
+import (
+	"time"
+
+	"google.golang.org/protobuf/proto"
+)
+
+// Handler tries to handle env and reports whether it matched. The runtime tries an
+// actor's handlers in declaration order and the first match wins, as in Erlang. A message
+// that matches no handler is consumed with no effect.
+type Handler func(c *Ctx, env Envelope) bool
+
+// Actor is a set of ordered handlers plus optional initialization. Actor state lives in
+// the closures or struct the handlers share. The runtime runs one handler at a time per
+// actor, so that state needs no locking.
+type Actor struct {
+	Init     func(c *Ctx)
+	Handlers []Handler
+}
+
+// On builds a handler for payload type T. guard may be nil, meaning always. It is the
+// Go form of `(msg : T) when guard { ... }`.
+func On[T proto.Message](guard func(msg T, env Envelope) bool, run func(c *Ctx, msg T, env Envelope)) Handler {
+	return func(c *Ctx, env Envelope) bool {
+		msg, ok := env.Payload.(T)
+		if !ok {
+			return false
+		}
+		if guard != nil && !guard(msg, env) {
+			return false
+		}
+		run(c, msg, env)
+		return true
+	}
+}
+
+// SendOption sets an envelope field on an outgoing message.
+type SendOption func(*Envelope)
+
+func WithIdentifiers(ids ...string) SendOption {
+	return func(e *Envelope) { e.Identifiers = ids }
+}
+
+// WithNext sets the next field. It is never defaulted.
+func WithNext(next Addr) SendOption {
+	return func(e *Envelope) { e.Next = next }
+}
+
+func WithAttempt(n uint64) SendOption {
+	return func(e *Envelope) { e.Attempt = n }
+}
+
+// Ctx is a handler's view of the runtime. It is valid only during a handler call.
+type Ctx struct {
+	sys  *System
+	self Addr
+	cur  Envelope
+}
+
+func (c *Ctx) Self() Addr     { return c.self }
+func (c *Ctx) Now() time.Time { return c.sys.clock.Now() }
+
+// SetAttempt is `msg.attempt = n`: messages sent after it carry n.
+func (c *Ctx) SetAttempt(n uint64) { c.cur.Attempt = n }
+
+func (c *Ctx) envelope(to Addr, payload proto.Message, opts []SendOption) Envelope {
+	env := Envelope{Sender: c.self, Receiver: to, Attempt: c.cur.Attempt, Payload: payload}
+	for _, o := range opts {
+		o(&env)
+	}
+	return env
+}
+
+// Send is `to ! payload`. It appends to the receiver's normal queue.
+func (c *Ctx) Send(to Addr, payload proto.Message, opts ...SendOption) {
+	c.sys.deliver(c.envelope(to, payload, opts))
+}
+
+// SendSelf is `! payload`. It appends to the tail of this actor's normal queue, behind
+// messages already queued.
+func (c *Ctx) SendSelf(payload proto.Message, opts ...SendOption) {
+	c.Send(c.self, payload, opts...)
+}
+
+// CueSelf is `cue d { ! payload }`. The message waits in the timeout queue and, once due,
+// is dequeued ahead of normal messages. Its attempt is captured now, not when it fires.
+func (c *Ctx) CueSelf(d time.Duration, payload proto.Message, opts ...SendOption) {
+	c.sys.deliverTimer(c.clockDue(d), c.envelope(c.self, payload, opts))
+}
+
+func (c *Ctx) clockDue(d time.Duration) time.Time { return c.sys.clock.Now().Add(d) }

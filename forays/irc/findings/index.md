@@ -21,7 +21,7 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [scenarios.md](scenarios.md) | 2 | reviewed |
 | [tcpsentinel-driver.md](tcpsentinel-driver.md) | 3 | not started |
 | [archetypes.md](archetypes.md) | 4 | not started |
-| [testing.md](testing.md) | 5 | not started |
+| [testing.md](testing.md) | 5 | M1 notes |
 | [lifecycle-failure.md](lifecycle-failure.md) | 6 | not started |
 | [boundaries.md](boundaries.md) | 7 | not started |
 | [distribution.md](distribution.md) | 8 | not started |

@@ -225,7 +225,7 @@ what to emit. It is not a decision to skip the compiler.
 | M | Deliverable | Exit evidence |
 | --- | --- | --- |
 | M0 | Repo layout, Go module, protobuf generation | builds, empty tests run |
-| M1 | Runtime core: actors, two-queue mailbox, serial handlers, deterministic scheduler | unit tests for mailbox priority and first-match |
+| M1 | Runtime core: actors, two-queue mailbox, serial handlers, deterministic scheduler (done, see `runtime/`) | unit tests for mailbox priority and first-match |
 | M2 | TCPSentinel driver over `Net` with in-memory fake | framing tests: split, combined, oversize |
 | M3 | Hand-written `Codec`, `NickRegistry`, `Channel`, `Connection` on runtime + driver | S2 to S4 in-memory integration tests |
 | M4 | End-to-end over real TCP, two clients | exit criterion passes |

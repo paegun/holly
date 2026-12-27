@@ -1,0 +1,79 @@
+package runtime
+
+import (
+	"math/rand/v2"
+	"time"
+)
+
+// Chooser picks which runnable actor takes the next step, by index into runnable (never
+// empty). It is the choice point for interleaving exploration.
+type Chooser func(runnable []Addr) int
+
+// FirstRunnable always picks the first runnable actor in spawn order.
+func FirstRunnable(runnable []Addr) int { return 0 }
+
+// SeededChooser picks pseudo-randomly but reproducibly from seed.
+func SeededChooser(seed uint64) Chooser {
+	r := rand.New(rand.NewPCG(seed, seed))
+	return func(runnable []Addr) int { return r.IntN(len(runnable)) }
+}
+
+// Delivery records one step: the actor that ran and the message it handled.
+type Delivery struct {
+	Actor Addr
+	Env   Envelope
+}
+
+// Sim is the deterministic scheduler: a virtual clock, one handler step at a time, a
+// Chooser for the order between actors, and a recorded trace for replay.
+type Sim struct {
+	Sys    *System
+	Clock  *FakeClock
+	Choose Chooser
+	Trace  []Delivery
+}
+
+// NewSim creates a System on a FakeClock. A nil choose means FirstRunnable.
+func NewSim(choose Chooser) *Sim {
+	if choose == nil {
+		choose = FirstRunnable
+	}
+	clock := NewFakeClock()
+	return &Sim{Sys: NewSystem(clock), Clock: clock, Choose: choose}
+}
+
+// Step runs one handler for one runnable actor. It reports false when nothing is runnable
+// at the current virtual time.
+func (s *Sim) Step() bool {
+	runnable := s.Sys.runnable()
+	if len(runnable) == 0 {
+		return false
+	}
+	addr := runnable[s.Choose(runnable)]
+	env, _ := s.Sys.step(addr)
+	s.Trace = append(s.Trace, Delivery{Actor: addr, Env: env})
+	return true
+}
+
+// RunUntilIdle steps until nothing is runnable at the current virtual time and returns
+// the number of steps. It does not advance the clock.
+func (s *Sim) RunUntilIdle() int {
+	n := 0
+	for s.Step() {
+		n++
+	}
+	return n
+}
+
+// Advance moves the virtual clock forward by d.
+func (s *Sim) Advance(d time.Duration) { s.Clock.Advance(d) }
+
+// AdvanceToNextTimer moves the clock to the earliest pending timeout, if any.
+func (s *Sim) AdvanceToNextTimer() bool {
+	due, ok := s.Sys.nextDue()
+	if !ok {
+		return false
+	}
+	s.Clock.Set(due)
+	return true
+}

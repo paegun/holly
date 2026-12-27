@@ -1,0 +1,262 @@
+package runtime
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	ircv1 "github.com/paegun/holly/proto/irc/v1"
+)
+
+var t0 = time.Unix(0, 0).UTC()
+
+func sayText(t string) Envelope { return Envelope{Payload: &ircv1.Say{Text: t}} }
+
+func texts(envs []Envelope) []string {
+	var out []string
+	for _, e := range envs {
+		out = append(out, e.Payload.(*ircv1.Say).Text)
+	}
+	return out
+}
+
+func TestMailboxExpiredTimeoutPrecedesQueuedNormalMessages(t *testing.T) {
+	var m mailbox
+	m.push(sayText("n1"))
+	m.push(sayText("n2"))
+	m.pushTimer(t0.Add(time.Second), sayText("timeout"))
+
+	var got []Envelope
+	env, _ := m.pop(t0) // timeout not yet due
+	got = append(got, env)
+	env, _ = m.pop(t0.Add(time.Second)) // now due, and ahead of n2
+	got = append(got, env)
+	env, _ = m.pop(t0.Add(time.Second))
+	got = append(got, env)
+
+	if want := []string{"n1", "timeout", "n2"}; !reflect.DeepEqual(texts(got), want) {
+		t.Fatalf("order = %v, want %v", texts(got), want)
+	}
+}
+
+func TestMailboxExpiredTimeoutsOrderByDueThenSequence(t *testing.T) {
+	var m mailbox
+	m.pushTimer(t0.Add(2*time.Second), sayText("late"))
+	m.pushTimer(t0.Add(time.Second), sayText("early-a"))
+	m.pushTimer(t0.Add(time.Second), sayText("early-b"))
+
+	var got []Envelope
+	for range 3 {
+		env, ok := m.pop(t0.Add(time.Hour))
+		if !ok {
+			t.Fatal("pop reported empty")
+		}
+		got = append(got, env)
+	}
+	if want := []string{"early-a", "early-b", "late"}; !reflect.DeepEqual(texts(got), want) {
+		t.Fatalf("order = %v, want %v", texts(got), want)
+	}
+	if _, ok := m.pop(t0.Add(time.Hour)); ok {
+		t.Fatal("mailbox should be empty")
+	}
+}
+
+func TestFirstMatchingHandlerWinsAndUnmatchedIsConsumed(t *testing.T) {
+	sim := NewSim(nil)
+	var hits []string
+	err := sim.Sys.Spawn("a", Actor{Handlers: []Handler{
+		On(func(m *ircv1.Say, _ Envelope) bool { return m.Text == "x" },
+			func(*Ctx, *ircv1.Say, Envelope) { hits = append(hits, "guarded") }),
+		On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) { hits = append(hits, "any:"+m.Text) }),
+		On(nil, func(*Ctx, *ircv1.Say, Envelope) { hits = append(hits, "never") }),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"x", "y"} {
+		sim.Sys.Send(Envelope{Receiver: "a", Payload: &ircv1.Say{Text: s}})
+	}
+	sim.Sys.Send(Envelope{Receiver: "a", Payload: &ircv1.Decide{}}) // no handler for this type
+	if n := sim.RunUntilIdle(); n != 3 {
+		t.Fatalf("steps = %d, want 3 (unmatched message is still consumed)", n)
+	}
+	if want := []string{"guarded", "any:y"}; !reflect.DeepEqual(hits, want) {
+		t.Fatalf("hits = %v, want %v", hits, want)
+	}
+}
+
+// closeArbiter records the causes it sees, then self-sends or cues a Decide, mirroring
+// the CloseArbiter sketch in forays/irc/findings/scenarios.md.
+func closeArbiter(seen *[]string, decide func(*Ctx)) Actor {
+	opened := false
+	return Actor{Handlers: []Handler{
+		On(nil, func(c *Ctx, _ *ircv1.SendQCause, _ Envelope) {
+			*seen = append(*seen, "sendq")
+			if !opened {
+				opened = true
+				decide(c)
+			}
+		}),
+		On(nil, func(c *Ctx, _ *ircv1.PingCause, _ Envelope) {
+			*seen = append(*seen, "ping")
+			if !opened {
+				opened = true
+				decide(c)
+			}
+		}),
+		On(nil, func(*Ctx, *ircv1.Decide, Envelope) { *seen = append(*seen, "decide") }),
+	}}
+}
+
+func TestSelfSendRunsBehindQueuedCausesButCueZeroJumpsAhead(t *testing.T) {
+	run := func(decide func(*Ctx)) []string {
+		sim := NewSim(nil)
+		var seen []string
+		if err := sim.Sys.Spawn("arb", closeArbiter(&seen, decide)); err != nil {
+			t.Fatal(err)
+		}
+		sim.Sys.Send(Envelope{Receiver: "arb", Payload: &ircv1.SendQCause{}})
+		sim.Sys.Send(Envelope{Receiver: "arb", Payload: &ircv1.PingCause{}})
+		sim.RunUntilIdle()
+		return seen
+	}
+
+	self := run(func(c *Ctx) { c.SendSelf(&ircv1.Decide{}) })
+	if want := []string{"sendq", "ping", "decide"}; !reflect.DeepEqual(self, want) {
+		t.Fatalf("self-send order = %v, want %v", self, want)
+	}
+	cue := run(func(c *Ctx) { c.CueSelf(0, &ircv1.Decide{}) })
+	if want := []string{"sendq", "decide", "ping"}; !reflect.DeepEqual(cue, want) {
+		t.Fatalf("cue 0 order = %v, want %v", cue, want)
+	}
+}
+
+func TestCueWaitsForVirtualTime(t *testing.T) {
+	sim := NewSim(nil)
+	var fired []time.Time
+	err := sim.Sys.Spawn("a", Actor{
+		Init: func(c *Ctx) { c.CueSelf(5*time.Second, &ircv1.Decide{}) },
+		Handlers: []Handler{On(nil, func(c *Ctx, _ *ircv1.Decide, _ Envelope) {
+			fired = append(fired, c.Now())
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := sim.RunUntilIdle(); n != 0 {
+		t.Fatalf("ran %d steps before the cue was due", n)
+	}
+	sim.Advance(4 * time.Second)
+	if n := sim.RunUntilIdle(); n != 0 {
+		t.Fatalf("ran %d steps at 4s, cue is due at 5s", n)
+	}
+	if !sim.AdvanceToNextTimer() {
+		t.Fatal("expected a pending timer")
+	}
+	if n := sim.RunUntilIdle(); n != 1 {
+		t.Fatalf("steps = %d, want 1 once due", n)
+	}
+	if want := t0.Add(5 * time.Second); len(fired) != 1 || !fired[0].Equal(want) {
+		t.Fatalf("fired at %v, want once at %v", fired, want)
+	}
+	if sim.AdvanceToNextTimer() {
+		t.Fatal("no timers should remain")
+	}
+}
+
+func TestAttemptPropagatesAndCueCapturesItWhenScheduled(t *testing.T) {
+	sim := NewSim(nil)
+	var got []uint64
+	err := sim.Sys.Spawn("a", Actor{Handlers: []Handler{
+		On(nil, func(c *Ctx, _ *ircv1.Join, _ Envelope) {
+			c.SetAttempt(7)
+			c.CueSelf(time.Second, &ircv1.Part{})
+			c.SetAttempt(8) // after scheduling: must not change the cue
+			c.SendSelf(&ircv1.Say{})
+		}),
+		On(nil, func(_ *Ctx, _ *ircv1.Say, env Envelope) { got = append(got, env.Attempt) }),
+		On(nil, func(_ *Ctx, _ *ircv1.Part, env Envelope) { got = append(got, env.Attempt) }),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sim.Sys.Send(Envelope{Receiver: "a", Attempt: 3, Payload: &ircv1.Join{}})
+	sim.RunUntilIdle()
+	sim.AdvanceToNextTimer()
+	sim.RunUntilIdle()
+	if want := []uint64{8, 7}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("attempts = %v, want %v", got, want)
+	}
+}
+
+func TestSendToUnknownActorIsADeadLetter(t *testing.T) {
+	sim := NewSim(nil)
+	sim.Sys.Send(Envelope{Receiver: "nobody", Payload: &ircv1.Say{Text: "lost"}})
+	dead := sim.Sys.DeadLetters()
+	if len(dead) != 1 || dead[0].Receiver != "nobody" {
+		t.Fatalf("dead letters = %v", dead)
+	}
+}
+
+func TestDuplicateSpawnIsRejected(t *testing.T) {
+	sys := NewSystem(NewFakeClock())
+	if err := sys.Spawn("a", Actor{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.Spawn("a", Actor{}); err == nil {
+		t.Fatal("expected an error for a duplicate address")
+	}
+}
+
+// relay forwards each Say it gets to "sink", so the order actors run in changes the
+// order the sink sees messages.
+func relayTrace(t *testing.T, choose Chooser) ([]string, []Addr) {
+	t.Helper()
+	sim := NewSim(choose)
+	var sunk []string
+	spawn := func(name Addr, a Actor) {
+		if err := sim.Sys.Spawn(name, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spawn("sink", Actor{Handlers: []Handler{
+		On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) { sunk = append(sunk, m.Text) }),
+	}})
+	for _, name := range []Addr{"r1", "r2", "r3"} {
+		spawn(name, Actor{Handlers: []Handler{
+			On(nil, func(c *Ctx, m *ircv1.Say, _ Envelope) { c.Send("sink", m) }),
+		}})
+	}
+	for _, name := range []Addr{"r1", "r2", "r3"} {
+		sim.Sys.Send(Envelope{Receiver: name, Payload: &ircv1.Say{Text: string(name)}})
+	}
+	sim.RunUntilIdle()
+	var actors []Addr
+	for _, d := range sim.Trace {
+		actors = append(actors, d.Actor)
+	}
+	return sunk, actors
+}
+
+func TestSeededChooserIsReproducibleAndExploresDifferentInterleavings(t *testing.T) {
+	a1, tr1 := relayTrace(t, SeededChooser(42))
+	a2, tr2 := relayTrace(t, SeededChooser(42))
+	if !reflect.DeepEqual(a1, a2) || !reflect.DeepEqual(tr1, tr2) {
+		t.Fatalf("same seed diverged: %v %v vs %v %v", a1, tr1, a2, tr2)
+	}
+	distinct := map[string]bool{}
+	for seed := uint64(1); seed <= 30; seed++ {
+		sunk, _ := relayTrace(t, SeededChooser(seed))
+		if len(sunk) != 3 {
+			t.Fatalf("seed %d delivered %v, want all three messages", seed, sunk)
+		}
+		key := ""
+		for _, s := range sunk {
+			key += s + ","
+		}
+		distinct[key] = true
+	}
+	if len(distinct) < 2 {
+		t.Fatalf("30 seeds produced %d distinct orders, want more than one", len(distinct))
+	}
+}
