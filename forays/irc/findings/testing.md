@@ -22,3 +22,9 @@ Properties classified as static, execution or interleaving-exploration. Assess w
 - **Hypothesis:** a typed `On[T]` handler helper (guard plus body) is a plausible Go shape
   for what the compiler will emit. Hand-written actors in M3 will test that.
 
+
+## M2: wrapping nondeterministic system calls
+Real I/O makes event arrival nondeterministic relative to the simulated scheduler. The
+driver tests recover determinism at the edge (`fakenet.Drained()` plus `RunUntilIdle`),
+and real-TCP tests poll. This is the same reason property-testing tools such as Erlang
+QuickCheck wrap system calls. To revisit when testing is explored in depth.

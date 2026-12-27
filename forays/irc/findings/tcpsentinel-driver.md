@@ -31,3 +31,24 @@ Holly-side actors provide pub/sub over driver events. Part of the reason IRC was
 ## Testing
 - Holly-Go integration tests with a simulated network.
 - End-to-end tests over the driver's real Go TCP implementation (server and client).
+
+## M2 observations (implemented in `driver/tcpsentinel`)
+- **Nondeterminism boundary.** Real I/O goroutines inject events into the runtime from
+  outside the scheduler, so event arrival is not under `Sim` control. Determinism is
+  recovered at the edge: `fakenet.Conn.Drained()` waits until the peer consumed all bytes,
+  then `sim.RunUntilIdle()`. Tests over real TCP poll with a deadline. Driver commands
+  (`SendFrame`, `CloseSocket`) only take effect when the scheduler steps the driver actor,
+  which tripped up the first real-TCP test.
+- **Framing is a separate, pure `Framer`** (sentinel and max frame configurable, so not
+  IRC specific). Property tested: results are identical under any chunking, except the
+  `FrameTooLong` length, which is only a lower bound for unterminated frames.
+- **Oversize handling** emits one `FrameTooLong` then discards to the next sentinel,
+  keeping `len(sentinel)-1` bytes to catch a sentinel straddling chunks.
+- **SendQ.** Frames over the limit are dropped, `SendQExceeded` is emitted once (latched),
+  and the driver does not close. Depth is reported on enqueue. The holly layer decides.
+- **Close.** `CloseSocket` flushes queued frames first, unless SendQ was exceeded, then
+  closes immediately. Open question: a stalled client under the limit can hang a graceful
+  close, so a flush deadline may be needed (leg 7).
+- **SendRejected.** A `SendFrame` whose payload contains the sentinel is not written and
+  the driver emits `SendRejected` (it would be split on the wire, a protocol-injection
+  risk for IRC). Later frames still go out. Over-`MaxFrame` frames are not checked yet.

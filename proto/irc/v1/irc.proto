@@ -24,6 +24,10 @@ message SendQBytes {
 
 message SendQExceeded {}
 
+message SendRejected {
+  bytes frame = 1; // the frame contained the sentinel, so it would have been split on the wire
+}
+
 message FrameTooLong {
   uint64 length = 1; // oversize or unterminated; policy belongs to the holly layer
 }

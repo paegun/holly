@@ -19,7 +19,7 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [survey-martynsmith-node-irc.md](survey-martynsmith-node-irc.md) | 1 | surveyed |
 | [survey-erlirc.md](survey-erlirc.md) | 1 | surveyed |
 | [scenarios.md](scenarios.md) | 2 | reviewed |
-| [tcpsentinel-driver.md](tcpsentinel-driver.md) | 3 | not started |
+| [tcpsentinel-driver.md](tcpsentinel-driver.md) | 3 | M2 notes |
 | [archetypes.md](archetypes.md) | 4 | not started |
 | [testing.md](testing.md) | 5 | M1 notes |
 | [lifecycle-failure.md](lifecycle-failure.md) | 6 | not started |
