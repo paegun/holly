@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -166,6 +168,18 @@ func Is[T proto.Message](payload proto.Message) bool {
 func Has[K comparable, V any](m map[K]V, k K) bool {
 	_, ok := m[k]
 	return ok
+}
+
+// Domain returns the keys of a map, or the elements of a set, in ascending order. Compiled
+// holly uses it for `domain(x)`, the only way to enumerate a set or map, so that iteration
+// is deterministic.
+func Domain[K cmp.Ordered, V any](m map[K]V) []K {
+	out := make([]K, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Contains reports whether x is an element of l. Compiled holly uses it for `x \in list`.

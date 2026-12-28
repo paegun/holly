@@ -306,7 +306,29 @@ func (c *checker) builtin(p pos, name string) *typ {
 	return nil
 }
 
+// domain(x) is the enumerator: the elements of a set or the keys of a map, as a list in
+// ascending order, so that iterating it is deterministic and replayable (TLA+'s DOMAIN,
+// made ordered). Read a map's values with m[k].
+func (c *checker) domain(e *callExpr) *typ {
+	if len(e.args) != 1 {
+		c.fail(e.p, "domain takes 1 argument, found %d", len(e.args))
+	}
+	t := c.expr(e.args[0]).find()
+	if t.k != kSet && t.k != kMap {
+		c.fail(e.args[0].position(), "domain needs a set or a map, found %s (a list is already ordered)", t)
+	}
+	switch el := t.a.find(); el.k {
+	case kString, kInt, kAddr, kDur, kVar:
+	default:
+		c.fail(e.args[0].position(), "domain needs elements with an order (string, int, address or duration), found %s", el)
+	}
+	return &typ{k: kList, a: t.a}
+}
+
 func (c *checker) call(e *callExpr) *typ {
+	if e.name == "domain" {
+		return c.domain(e)
+	}
 	d, ok := c.externs[e.name]
 	if !ok {
 		c.fail(e.p, "undefined function %s (declare it with extern)", e.name)
@@ -440,7 +462,7 @@ func (c *checker) stmt(s stmt) {
 	case *forStmt:
 		it := c.expr(s.iter).find()
 		if it.k != kList {
-			c.fail(s.iter.position(), "can only iterate a list, found %s (sets and maps have no stable order, which would defeat replay)", it)
+			c.fail(s.iter.position(), "can only iterate a list, found %s (sets and maps have no stable order, which would defeat replay; iterate domain(x) instead)", it)
 		}
 		if _, ok := c.lookup(s.varName); ok || s.varName == c.h.varName {
 			c.fail(s.p, "loop variable %s shadows another name", s.varName)
@@ -609,6 +631,9 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 	res = map[*actor]*checked{}
 	externs := map[string]*externDecl{}
 	for _, d := range f.externs {
+		if d.name == "domain" {
+			panic(&Error{fname, d.pos, "domain is built in and cannot be declared extern"})
+		}
 		externs[d.name] = d
 	}
 	extActs := map[string]bool{}

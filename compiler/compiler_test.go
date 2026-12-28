@@ -133,6 +133,42 @@ func TestCompileStatem(t *testing.T) {
 	}
 }
 
+func TestCompileDomainEnumeratesSetsAndMapsInOrder(t *testing.T) {
+	src := header + `actor A {
+    (_ : Init) { seen = {}; by = #[] }
+    (m : CmdNick) {
+        seen \/= m.nick
+        by[m.nick] = m.id
+        n \in domain(seen) { m.next ! Raw{ verb: n } }
+        k \in domain(by) { m.next ! Raw{ verb: by[k] } }
+    }
+}`
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"range runtime.Domain(seen)", "range runtime.Domain(by)"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCompileRejectsBadDomains(t *testing.T) {
+	cases := []struct{ name, body, want string }{
+		{"a list", "(_ : Init) { l = [] ; l += \"a\" }\n(m : CmdQuit) { x \\in domain(l) { } }", "domain needs a set or a map"},
+		{"a string", `(m : CmdQuit) { x \in domain(m.reason) { } }`, "domain needs a set or a map"},
+		{"unordered elements", "(_ : Init) { s = {} }\n(m : CmdQuit) { s \\/= m }\n(m : CmdNick) { x \\in domain(s) { } }", "needs elements with an order"},
+		{"two arguments", `(m : CmdQuit) { x \in domain(m.id, m.id) { } }`, "domain takes 1 argument"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+"actor A {\n"+c.body+"\n}")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestCompileRejectsBadStatems(t *testing.T) {
 	cases := []struct{ name, actor, want string }{
 		{"state outside a Statem", "actor A { state X { (m : Close) {} } }", "states are for a Statem"},

@@ -108,6 +108,9 @@ func (e *emitter) expr(x expr) string {
 		for i, a := range x.args {
 			args[i] = e.expr(a)
 		}
+		if x.name == "domain" {
+			return "runtime.Domain(" + args[0] + ")"
+		}
 		return x.name + "(" + strings.Join(args, ", ") + ")"
 	case *unitExpr:
 		e.usesTime = true

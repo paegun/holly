@@ -220,3 +220,16 @@ roles in one actor, not a missing language form. Liveness is now `Keepalive : St
 - Evidence: all tests pass, `-count=15` on `examples/irc`; dropping the reset in
   `FrameReceived` fails the S6 liveness tests. No fall-through or `before` form was added;
   nothing else in the IRC example needs one yet.
+
+## Leg 4: deterministic enumerator
+`domain(x)` (name chosen after TLA+'s `DOMAIN`; easy to rename) turns a set or map into a
+sorted list of its elements or keys, so the existing list loop gives deterministic order:
+`k \in domain(m) { ... m[k] ... }`.
+- Why sorted: the runtime uses Go maps, whose order is random, which would break replay.
+  Ascending order is stable across runs and independent of insertion history.
+- Checked: the argument is a set or map (a list is already ordered); elements are string,
+  int, address or duration; `domain` cannot be declared extern. Runtime: `runtime.Domain`.
+- The direct-iteration error now points to `domain(x)`.
+- Not built: iterating in insertion order, `domain` for message-typed or list-typed
+  elements, and a values enumerator (`m[k]` covers it). No IRC actor needs it yet, so it is
+  covered by compiler and runtime tests only.

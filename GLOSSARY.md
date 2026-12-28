@@ -153,8 +153,11 @@ structure. Addressing collaborators is not an extern: it is `uses`.
 - Lists: `[a, b]`, `L += e` (append), `L -= e` (first match), `#L`, `e \in L`, and the loop
   `x \in L { ... }`.
 - **Enumeration order is a design requirement.** Replay must be deterministic, so iterating
-  a set or map directly is rejected today. Holly will need a deterministic enumerator, as
-  TLA+ has `DOMAIN` for the keys of a function. Not yet designed.
+  a set or map directly is rejected. `domain(x)` is the deterministic enumerator, as TLA+
+  has `DOMAIN` for the keys of a function: it is the elements of a set or the keys of a map
+  as a list in ascending order, so `k \in domain(m) { ... m[k] ... }` visits them in a
+  fixed order. Elements must be ordered (string, int, address or duration). Built in; it
+  cannot be declared extern.
 - `duration` and `bytes` are types, used for externs, `cue` and message fields.
 - `+` (ints and strings), `-`, `<`, `>`, `<=`, `>=`.
 

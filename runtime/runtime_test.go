@@ -423,3 +423,12 @@ func TestStopSendsQueuedMessagesToDeadLetters(t *testing.T) {
 		t.Fatalf("want the queued Decide in dead letters, got %d", len(dead))
 	}
 }
+
+func TestDomainIsSortedForMapsAndSets(t *testing.T) {
+	if got := Domain(map[string]int{"b": 1, "c": 2, "a": 3}); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+		t.Fatalf("got %q", got)
+	}
+	if got := Domain(map[int]struct{}{10: {}, 2: {}, 7: {}}); !reflect.DeepEqual(got, []int{2, 7, 10}) {
+		t.Fatalf("got %v", got)
+	}
+}
