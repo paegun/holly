@@ -137,30 +137,30 @@ func Connection() runtime.Actor {
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.FrameReceived, henv runtime.Envelope) {
 				missed[henv.ID()] = 0
-				hctx.Send(codecAddr(), &ircv1.FrameReceived{Frame: m.Frame}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(connsAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.FrameReceived{Frame: m.Frame}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.FrameTooLong, henv runtime.Envelope) {
 				missed[henv.ID()] = 0
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "417", Params: []string{nick[henv.ID()], "Input line was too long"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "417", Params: []string{nick[henv.ID()], "Input line was too long"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.SendQExceeded, henv runtime.Envelope) {
-				hctx.Send(closerAddr(), &ircv1.SendQCause{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(connsAddr()))
+				hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.SendQCause{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.SocketClosed, henv runtime.Envelope) {
-				hctx.Send(closerAddr(), &ircv1.SocketCause{Reason: "Connection closed"}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(connsAddr()))
+				hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.SocketCause{Reason: "Connection closed"}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 			}),
 			runtime.On(func(m *ircv1.PingDue, henv runtime.Envelope) bool { return ((missed[henv.ID()] + 1) >= max_missed) }, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
-				hctx.Send(closerAddr(), &ircv1.PingCause{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(connsAddr()))
+				hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.PingCause{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
 				missed[henv.ID()] += 1
-				hctx.Send(codecAddr(), &ircv1.Raw{Verb: "PING", Params: []string{serverHost()}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PING", Params: []string{serverHost()}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 				hctx.CueSelf(ping_period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
-				hctx.Send(channelsAddr(), &ircv1.Departed{ConnId: henv.ID(), Nick: nick[henv.ID()], Reason: m.Reason}, runtime.WithIdentifiers(joined[henv.ID()]...))
-				hctx.Send(nicksAddr(), &ircv1.ReleaseNick{ConnId: henv.ID()}, runtime.WithIdentifiers(fold(nick[henv.ID()])))
-				hctx.Send(driverAddr(), &ircv1.CloseSocket{}, runtime.WithIdentifiers(henv.ID()))
+				hctx.Send(runtime.Addr("Channels"), &ircv1.Departed{ConnId: henv.ID(), Nick: nick[henv.ID()], Reason: m.Reason}, runtime.WithIdentifiers(joined[henv.ID()]...))
+				hctx.Send(runtime.Addr("NickRegistry"), &ircv1.ReleaseNick{ConnId: henv.ID()}, runtime.WithIdentifiers(fold(nick[henv.ID()])))
+				hctx.Send(runtime.Addr("Driver"), &ircv1.CloseSocket{}, runtime.WithIdentifiers(henv.ID()))
 				closed[henv.ID()] = struct{}{}
 				delete(nick, henv.ID())
 				delete(claimed, henv.ID())
@@ -170,24 +170,24 @@ func Connection() runtime.Actor {
 				delete(missed, henv.ID())
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Reply, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: m.Code, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: m.Code, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Raw, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPing, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Raw{Verb: "PONG", Params: []string{serverHost(), m.Token}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PONG", Params: []string{serverHost(), m.Token}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPong, henv runtime.Envelope) {
 			}),
 			runtime.On(func(m *ircv1.CmdQuit, henv runtime.Envelope) bool { return (m.Reason == "") }, func(hctx *runtime.Ctx, m *ircv1.CmdQuit, henv runtime.Envelope) {
-				hctx.Send(closerAddr(), &ircv1.QuitCause{Reason: "Quit: Client Quit"}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(connsAddr()))
+				hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.QuitCause{Reason: "Quit: Client Quit"}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdQuit, henv runtime.Envelope) {
-				hctx.Send(closerAddr(), &ircv1.QuitCause{Reason: ("Quit: " + m.Reason)}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(connsAddr()))
+				hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.QuitCause{Reason: ("Quit: " + m.Reason)}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 			}),
 			runtime.On(func(m *ircv1.CmdNick, henv runtime.Envelope) bool { return (m.Nick == "") }, func(hctx *runtime.Ctx, m *ircv1.CmdNick, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "431", Params: []string{nick[henv.ID()], "No nickname given"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "431", Params: []string{nick[henv.ID()], "No nickname given"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdNick, henv runtime.Envelope) bool {
 				return (runtime.Has(claimed, henv.ID()) || runtime.Has(pending, henv.ID()))
@@ -195,13 +195,13 @@ func Connection() runtime.Actor {
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdNick, henv runtime.Envelope) {
 				pending[henv.ID()] = m.Nick
-				hctx.Send(nicksAddr(), &ircv1.ClaimNick{ConnId: henv.ID()}, runtime.WithIdentifiers(fold(m.Nick)), runtime.WithNext(connsAddr()))
+				hctx.Send(runtime.Addr("NickRegistry"), &ircv1.ClaimNick{ConnId: henv.ID()}, runtime.WithIdentifiers(fold(m.Nick)), runtime.WithNext(runtime.Addr("Connection")))
 			}),
 			runtime.On(func(m *ircv1.NickClaimed, henv runtime.Envelope) bool { return runtime.Has(has_user, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.NickClaimed, henv runtime.Envelope) {
 				nick[henv.ID()] = pending[henv.ID()]
 				claimed[henv.ID()] = struct{}{}
 				registered[henv.ID()] = struct{}{}
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "001", Params: []string{nick[henv.ID()], ("Welcome to the holly IRC network, " + nick[henv.ID()])}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "001", Params: []string{nick[henv.ID()], ("Welcome to the holly IRC network, " + nick[henv.ID()])}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 				delete(pending, henv.ID())
 				hctx.UnstashAll()
 			}),
@@ -212,35 +212,35 @@ func Connection() runtime.Actor {
 				hctx.UnstashAll()
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.NickTaken, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "433", Params: []string{nick[henv.ID()], pending[henv.ID()], "Nickname is already in use"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "433", Params: []string{nick[henv.ID()], pending[henv.ID()], "Nickname is already in use"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 				delete(pending, henv.ID())
 				hctx.UnstashAll()
 			}),
 			runtime.On(func(m *ircv1.CmdUser, henv runtime.Envelope) bool { return runtime.Has(registered, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.CmdUser, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "462", Params: []string{nick[henv.ID()], "You may not reregister"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "462", Params: []string{nick[henv.ID()], "You may not reregister"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdUser, henv runtime.Envelope) bool { return runtime.Has(claimed, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.CmdUser, henv runtime.Envelope) {
 				has_user[henv.ID()] = struct{}{}
 				registered[henv.ID()] = struct{}{}
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "001", Params: []string{nick[henv.ID()], ("Welcome to the holly IRC network, " + nick[henv.ID()])}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "001", Params: []string{nick[henv.ID()], ("Welcome to the holly IRC network, " + nick[henv.ID()])}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdUser, henv runtime.Envelope) {
 				has_user[henv.ID()] = struct{}{}
 			}),
 			runtime.On(func(m *ircv1.CmdJoin, henv runtime.Envelope) bool { return !runtime.Has(registered, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.CmdJoin, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "451", Params: []string{nick[henv.ID()], "You have not registered"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "451", Params: []string{nick[henv.ID()], "You have not registered"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdPart, henv runtime.Envelope) bool { return !runtime.Has(registered, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.CmdPart, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "451", Params: []string{nick[henv.ID()], "You have not registered"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "451", Params: []string{nick[henv.ID()], "You have not registered"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return !runtime.Has(registered, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "451", Params: []string{nick[henv.ID()], "You have not registered"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "451", Params: []string{nick[henv.ID()], "You have not registered"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdJoin, henv runtime.Envelope) bool { return (m.Channel == "") }, func(hctx *runtime.Ctx, m *ircv1.CmdJoin, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "461", Params: []string{nick[henv.ID()], "JOIN", "Not enough parameters"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "461", Params: []string{nick[henv.ID()], "JOIN", "Not enough parameters"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdJoin, henv runtime.Envelope) bool { return (isChannel(m.Channel) == false) }, func(hctx *runtime.Ctx, m *ircv1.CmdJoin, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "403", Params: []string{nick[henv.ID()], m.Channel, "No such channel"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "403", Params: []string{nick[henv.ID()], m.Channel, "No such channel"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdJoin, henv runtime.Envelope) bool {
 				return runtime.Contains(joined[henv.ID()], fold(m.Channel))
@@ -248,38 +248,38 @@ func Connection() runtime.Actor {
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdJoin, henv runtime.Envelope) {
 				joined[henv.ID()] = append(joined[henv.ID()], fold(m.Channel))
-				hctx.Send(channelsAddr(), &ircv1.Join{ConnId: henv.ID(), Nick: nick[henv.ID()], Channel: m.Channel}, runtime.WithIdentifiers(fold(m.Channel)), runtime.WithNext(connsAddr()))
+				hctx.Send(runtime.Addr("Channels"), &ircv1.Join{ConnId: henv.ID(), Nick: nick[henv.ID()], Channel: m.Channel}, runtime.WithIdentifiers(fold(m.Channel)), runtime.WithNext(runtime.Addr("Connection")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "353", Params: []string{nick[henv.ID()], "=", m.Channel, joinNames(m.Members)}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "366", Params: []string{nick[henv.ID()], m.Channel, "End of NAMES list"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "353", Params: []string{nick[henv.ID()], "=", m.Channel, joinNames(m.Members)}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "366", Params: []string{nick[henv.ID()], m.Channel, "End of NAMES list"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdPart, henv runtime.Envelope) bool { return (m.Channel == "") }, func(hctx *runtime.Ctx, m *ircv1.CmdPart, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "461", Params: []string{nick[henv.ID()], "PART", "Not enough parameters"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "461", Params: []string{nick[henv.ID()], "PART", "Not enough parameters"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdPart, henv runtime.Envelope) bool {
 				return !runtime.Contains(joined[henv.ID()], fold(m.Channel))
 			}, func(hctx *runtime.Ctx, m *ircv1.CmdPart, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "442", Params: []string{nick[henv.ID()], m.Channel, "You're not on that channel"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "442", Params: []string{nick[henv.ID()], m.Channel, "You're not on that channel"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPart, henv runtime.Envelope) {
 				joined[henv.ID()] = runtime.Remove(joined[henv.ID()], fold(m.Channel))
-				hctx.Send(channelsAddr(), &ircv1.Part{ConnId: henv.ID(), Nick: nick[henv.ID()], Reason: m.Reason}, runtime.WithIdentifiers(fold(m.Channel)))
+				hctx.Send(runtime.Addr("Channels"), &ircv1.Part{ConnId: henv.ID(), Nick: nick[henv.ID()], Reason: m.Reason}, runtime.WithIdentifiers(fold(m.Channel)))
 			}),
 			runtime.On(func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return (m.Target == "") }, func(hctx *runtime.Ctx, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "411", Params: []string{nick[henv.ID()], "No recipient given"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "411", Params: []string{nick[henv.ID()], "No recipient given"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return (m.Text == "") }, func(hctx *runtime.Ctx, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "412", Params: []string{nick[henv.ID()], "No text to send"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "412", Params: []string{nick[henv.ID()], "No text to send"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return (isChannel(m.Target) == false) }, func(hctx *runtime.Ctx, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "401", Params: []string{nick[henv.ID()], m.Target, "No such nick/channel"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "401", Params: []string{nick[henv.ID()], m.Target, "No such nick/channel"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
-				hctx.Send(channelsAddr(), &ircv1.Say{ConnId: henv.ID(), Nick: nick[henv.ID()], Text: m.Text}, runtime.WithIdentifiers(fold(m.Target)))
+				hctx.Send(runtime.Addr("Channels"), &ircv1.Say{ConnId: henv.ID(), Nick: nick[henv.ID()], Text: m.Text}, runtime.WithIdentifiers(fold(m.Target)))
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdUnknown, henv runtime.Envelope) {
-				hctx.Send(codecAddr(), &ircv1.Reply{Code: "421", Params: []string{nick[henv.ID()], firstWord(m.Line), "Unknown command"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(driverAddr()))
+				hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "421", Params: []string{nick[henv.ID()], firstWord(m.Line), "Unknown command"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 			}),
 		},
 	}

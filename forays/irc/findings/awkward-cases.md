@@ -9,9 +9,9 @@ elsewhere. All **Awkward case** tags, implementation findings unless noted.
    handlers sending the 001 welcome, and six repeated cleanup lines in `CloseArbiter`.
    Holly has no helper, macro or function. Leg 4 question: handler macros, a `reply(...)`
    form, or accept it (the table is readable, if long).
-2. **Naming singletons.** Every peer address is an `extern xAddr()` Go function, because
-   holly has no address literals or constants. The protocol's topology is therefore
-   invisible in holly source.
+2. **Naming singletons.** (Resolved after M7: peers are now named with `uses`, see
+   `compiler.md`.) Every peer address was an `extern xAddr()` Go function, because
+   holly had no way to name one, so the topology was invisible in holly source.
 3. **No catch-all side effects.** First-match with no fall-through means "on any inbound
    message, reset liveness" had to be duplicated into two handlers (`FrameReceived`,
    `FrameTooLong`). A "before every handler" hook was considered and not built.

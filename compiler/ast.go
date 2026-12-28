@@ -1,11 +1,12 @@
 package compiler
 
 type file struct {
-	pkg     string // Go package of the output
-	msgPkg  string // proto package holding the message types
-	externs []*externDecl
-	groups  map[string][]string // group name to member message (or group) names
-	actors  []*actor
+	pkg          string // Go package of the output
+	msgPkg       string // proto package holding the message types
+	externs      []*externDecl
+	externActors []externActor       // actors provided in Go, which may be named in uses
+	groups       map[string][]string // group name to member message (or group) names
+	actors       []*actor
 }
 
 // externDecl declares a Go function in the output package that holly may call.
@@ -16,13 +17,25 @@ type externDecl struct {
 	pos    pos
 }
 
+// externActor is `extern actor Name`: an actor the output's Go code spawns, such as a driver.
+type externActor struct {
+	name string
+	pos  pos
+}
+
 type actor struct {
 	name      string
 	archetype string
-	uses      []string
+	uses      []usesDecl
 	init      *handler
 	handlers  []*handler
 	pos       pos
+}
+
+// usesDecl is `uses Name`: this actor may send to Name.
+type usesDecl struct {
+	name string
+	pos  pos
 }
 
 type handler struct {

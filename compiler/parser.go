@@ -118,7 +118,14 @@ func (p *parser) file_() *file {
 	}
 	p.skipNLs()
 	for p.isWord("extern") {
-		f.externs = append(f.externs, p.extern())
+		if t := p.toks[p.i+1]; t.kind == tkIdent && t.text == "actor" {
+			p.next()
+			p.next()
+			n := p.ident("actor name")
+			f.externActors = append(f.externActors, externActor{name: n.text, pos: n.pos})
+		} else {
+			f.externs = append(f.externs, p.extern())
+		}
 		p.skipNLs()
 	}
 	f.groups = map[string][]string{}
@@ -216,7 +223,8 @@ func (p *parser) actor() *actor {
 		switch {
 		case p.isWord("uses"):
 			p.next()
-			a.uses = append(a.uses, p.ident("actor name").text)
+			n := p.ident("actor name")
+			a.uses = append(a.uses, usesDecl{name: n.text, pos: n.pos})
 		case p.isSym("("):
 			h := p.handler()
 			if h.msg == "Init" {

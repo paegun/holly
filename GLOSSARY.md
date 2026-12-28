@@ -121,7 +121,8 @@ Open: starvation if timeouts are continuously due.
 |---|---|
 | `actor Name : Archetype { }` | Actor playing an archetype (Coordinator, Projector, Statem, Saga, Fulfiller, ...). |
 | `internal actor` | No cross-node mailbox; only actors that `uses` it can message it. Manages its own state, optionally per user. |
-| `uses X` | Declares use of an internal actor, granting mailbox access. |
+| `uses X` | Declares that this actor may send to X, by name: `X ! Msg{...}`, or `next: X`. Required, and checked: X must be an actor of the compile set (or `extern actor X`), and a send to a compile-set actor must be to a message it handles. An actor's address is its name. |
+| `extern actor X` | X is an actor the Go side spawns (a driver, a codec); `uses X` may name it. Its messages are not checked. |
 | `(_ : Init) { }` | State initialisation handler. |
 | `(env : Init) { }` | Init that reads its configuration: `env` is a `map[string]string` given at spawn, like twelve-factor environment variables (`env["PING_PERIOD"]`). Richer only if proven necessary. |
 | `(m : T) when guard { }` | Handler with guard; first match wins. |
@@ -141,7 +142,7 @@ configuration and by message `identifiers`.
 boundary: string handling and parsing that holly does not provide (for example `fold`,
 `parseDuration`) live in Go behind it. Types are `string`, `bool`, `int`, `address`,
 `duration`, `bytes` and `strings` (a list of string). Externs should not carry protocol
-structure, and addressing collaborators is meant to move out of externs into `uses`.
+structure. Addressing collaborators is not an extern: it is `uses`.
 
 ## Lists, durations and operators
 

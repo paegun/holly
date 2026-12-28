@@ -10,13 +10,6 @@ import (
 
 // These are the externs of the compiled actors: Go functions that holly may call.
 // Addresses are functions so that holly sends to a name, never to a string.
-func connsAddr() runtime.Addr    { return ConnsAddr }
-func codecAddr() runtime.Addr    { return CodecAddr }
-func driverAddr() runtime.Addr   { return DriverAddr }
-func closerAddr() runtime.Addr   { return CloserAddr }
-func nicksAddr() runtime.Addr    { return NicksAddr }
-func channelsAddr() runtime.Addr { return ChannelsAddr }
-func deliveryAddr() runtime.Addr { return DeliveryAddr }
 
 func fold(s string) string        { return Fold(s) }
 func isChannel(s string) bool     { return strings.HasPrefix(s, "#") }
@@ -46,4 +39,4 @@ func firstWord(line string) string {
 }
 
 // DeliveryAddr is the Delivery actor of channels.holly.
-const DeliveryAddr runtime.Addr = "delivery"
+const DeliveryAddr runtime.Addr = "Delivery"

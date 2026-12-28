@@ -83,6 +83,9 @@ func (e *emitter) expr(x expr) string {
 		}
 		return x.val
 	case *identExpr:
+		if e.ck.refs[x] {
+			return "runtime.Addr(" + strconv.Quote(x.name) + ")"
+		}
 		if x.name == e.h.varName {
 			if e.h.msg == "Init" {
 				return "henv"
@@ -302,15 +305,51 @@ func (e *emitter) actor(a *actor) {
 
 // Compile compiles holly source to formatted Go source.
 func Compile(name, src string) ([]byte, error) {
-	f, err := parse(name, src)
+	out, err := CompileAll([]Source{{Name: name, Text: src}})
 	if err != nil {
 		return nil, err
 	}
+	return out[name], nil
+}
+
+// Source is one holly file of a compile set.
+type Source struct{ Name, Text string }
+
+// CompileAll compiles files that name each other's actors in `uses`. The set is the unit
+// of checking: a send to an actor of the set must be to a message that actor handles.
+func CompileAll(srcs []Source) (map[string][]byte, error) {
+	files := make([]*file, len(srcs))
+	peers := map[string]*actor{}
+	for i, s := range srcs {
+		f, err := parse(s.Name, s.Text)
+		if err != nil {
+			return nil, err
+		}
+		files[i] = f
+		for _, a := range f.actors {
+			if _, dup := peers[a.name]; dup {
+				return nil, &Error{File: s.Name, Pos: a.pos, Msg: "actor " + a.name + " is declared twice in the compile set"}
+			}
+			peers[a.name] = a
+		}
+	}
+	out := map[string][]byte{}
+	for i, s := range srcs {
+		g, err := compileFile(s.Name, files[i], peers)
+		if err != nil {
+			return nil, err
+		}
+		out[s.Name] = g
+	}
+	return out, nil
+}
+
+func compileFile(name string, f *file, peers map[string]*actor) ([]byte, error) {
 	pp, err := loadProtoPkg(f.msgPkg)
 	if err != nil {
 		return nil, &Error{File: name, Pos: pos{1, 1}, Msg: err.Error()}
 	}
-	cks, err := check(name, f, pp)
+	cks, err := check(name, f, pp, peers)
 	if err != nil {
 		return nil, err
 	}

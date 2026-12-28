@@ -133,20 +133,25 @@ func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 }
 
 func TestCheckedInGeneratedCodeIsCurrent(t *testing.T) {
+	var srcs []Source
 	for _, name := range []string{"closer", "registry", "channels", "connection"} {
 		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, err := Compile(name+".holly", string(src))
-		if err != nil {
-			t.Fatal(err)
-		}
+		srcs = append(srcs, Source{Name: name + ".holly", Text: string(src)})
+	}
+	want, err := CompileAll(srcs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range srcs {
+		name := strings.TrimSuffix(s.Name, ".holly")
 		got, err := os.ReadFile("../examples/irc/" + name + "_gen.go")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(got) != string(want) {
+		if string(got) != string(want[s.Name]) {
 			t.Errorf("%s_gen.go is stale: run go generate ./examples/irc", name)
 		}
 	}
@@ -158,6 +163,36 @@ func TestCompileRejectsBadGroups(t *testing.T) {
 	}
 	for _, c := range cases {
 		_, err := Compile("a.holly", header+c.src)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestUsesNamesCollaboratorsAndChecksSends(t *testing.T) {
+	peer := Source{"b.holly", header + "actor B {\n(m : CmdQuit) {}\n}"}
+	compile := func(body string) (map[string][]byte, error) {
+		a := Source{"a.holly", header + "extern actor Wire\n" + body}
+		return CompileAll([]Source{a, peer})
+	}
+
+	out, err := compile("actor A {\nuses B\nuses Wire\n(m : CmdNick) {\nB ! CmdQuit{ id: [m.id] }\nWire ! CmdQuit{ id: [m.id], next: Wire }\n}\n}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`hctx.Send(runtime.Addr("B"),`, `hctx.Send(runtime.Addr("Wire"),`, `runtime.WithNext(runtime.Addr("Wire"))`} {
+		if !strings.Contains(string(out["a.holly"]), want) {
+			t.Errorf("output lacks %q:\n%s", want, out["a.holly"])
+		}
+	}
+
+	cases := []struct{ name, body, want string }{
+		{"send without uses", "actor A {\n(m : CmdNick) { B ! CmdQuit{} }\n}", "B is not in the uses of actor A"},
+		{"uses of nothing", "actor A {\nuses Nobody\n}", "uses Nobody: no such actor"},
+		{"peer has no handler", "actor A {\nuses B\n(m : CmdNick) { B ! CmdNick{} }\n}", "actor B has no handler for CmdNick"},
+	}
+	for _, c := range cases {
+		_, err := compile(c.body)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}

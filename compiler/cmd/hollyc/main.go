@@ -1,6 +1,10 @@
-// Command hollyc compiles a holly source file to Go.
+// Command hollyc compiles holly source files to Go.
 //
 //	hollyc -o out.go in.holly
+//	hollyc -d dir a.holly b.holly ...
+//
+// Files given together form one compile set, so `uses` and sends between their actors are
+// checked. With -d each input x.holly becomes dir/x_gen.go.
 package main
 
 import (
@@ -8,34 +12,45 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/paegun/holly/compiler"
 )
 
 func main() {
-	out := flag.String("o", "", "output file (default: stdout)")
+	out := flag.String("o", "", "output file for a single input (default: stdout)")
+	dir := flag.String("d", "", "output directory for one or more inputs")
 	flag.Parse()
-	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: hollyc [-o out.go] in.holly")
+	if flag.NArg() == 0 || (*out != "" && (*dir != "" || flag.NArg() != 1)) {
+		fmt.Fprintln(os.Stderr, "usage: hollyc [-o out.go] in.holly | hollyc -d dir in.holly...")
 		os.Exit(2)
 	}
-	in := flag.Arg(0)
-	src, err := os.ReadFile(in)
+	var srcs []compiler.Source
+	for _, in := range flag.Args() {
+		b, err := os.ReadFile(in)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		srcs = append(srcs, compiler.Source{Name: filepath.Base(in), Text: string(b)})
+	}
+	gen, err := compiler.CompileAll(srcs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	gen, err := compiler.Compile(filepath.Base(in), string(src))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	if *out == "" {
-		os.Stdout.Write(gen)
-		return
-	}
-	if err := os.WriteFile(*out, gen, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	for _, s := range srcs {
+		dest := *out
+		if *dir != "" {
+			dest = filepath.Join(*dir, strings.TrimSuffix(s.Name, ".holly")+"_gen.go")
+		}
+		if dest == "" {
+			os.Stdout.Write(gen[s.Name])
+			continue
+		}
+		if err := os.WriteFile(dest, gen[s.Name], 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 }

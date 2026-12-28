@@ -83,6 +83,18 @@ type checker struct {
 	types   map[expr]*typ
 	h       *handler
 	inInit  bool
+
+	self    *actor
+	uses    map[string]bool
+	peers   map[string]*actor   // every actor of the compile set
+	extActs map[string]bool     // actors declared `extern actor`
+	refs    map[*identExpr]bool // identifiers that name an actor
+}
+
+// actorName reports whether name is an actor this checker can address.
+func (c *checker) actorName(name string) bool {
+	_, ok := c.peers[name]
+	return ok || c.extActs[name]
 }
 
 func (c *checker) fail(p pos, format string, args ...any) {
@@ -190,6 +202,13 @@ func (c *checker) expr(e expr) *typ {
 		}
 		if t, ok := c.lookup(e.name); ok {
 			return c.record(e, t)
+		}
+		if c.actorName(e.name) {
+			if e.name != c.self.name && !c.uses[e.name] {
+				c.fail(e.p, "%s is not in the uses of actor %s", e.name, c.self.name)
+			}
+			c.refs[e] = true
+			return c.record(e, tAddr)
 		}
 		c.fail(e.p, "undefined name %s (state is declared in Init)", e.name)
 	case *fieldExpr:
@@ -363,6 +382,11 @@ func (c *checker) stmt(s stmt) {
 			c.unify(s.target.position(), c.expr(s.target), tAddr, "send target")
 		}
 		c.msgLit(s.msg)
+		if id, ok := s.target.(*identExpr); ok && c.refs[id] {
+			if peer, ok := c.peers[id.name]; ok && !handles(peer, s.msg.name) {
+				c.fail(s.msg.p, "actor %s has no handler for %s", id.name, s.msg.name)
+			}
+		}
 	case *cueStmt:
 		c.unify(s.after.position(), c.expr(s.after), tDur, "cue")
 		for _, b := range s.body {
@@ -482,7 +506,17 @@ func resolved(t *typ) bool {
 	return true
 }
 
-func check(fname string, f *file, pp *protoPkg) (res map[*actor]*checked, err error) {
+// handles reports whether a has a handler for the message type.
+func handles(a *actor, msg string) bool {
+	for _, h := range a.handlers {
+		if h.msg == msg {
+			return true
+		}
+	}
+	return false
+}
+
+func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res map[*actor]*checked, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if e, ok := r.(*Error); ok {
@@ -497,8 +531,20 @@ func check(fname string, f *file, pp *protoPkg) (res map[*actor]*checked, err er
 	for _, d := range f.externs {
 		externs[d.name] = d
 	}
+	extActs := map[string]bool{}
+	for _, x := range f.externActors {
+		extActs[x.name] = true
+	}
 	for _, a := range f.actors {
-		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs}
+		uses := map[string]bool{}
+		for _, u := range a.uses {
+			if _, ok := peers[u.name]; !ok && !extActs[u.name] {
+				panic(&Error{fname, u.pos, fmt.Sprintf("uses %s: no such actor (declare it, or `extern actor %s` for Go-provided ones)", u.name, u.name)})
+			}
+			uses[u.name] = true
+		}
+		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs,
+			self: a, uses: uses, peers: peers, extActs: extActs, refs: map[*identExpr]bool{}}
 
 		var order []string
 		if a.init != nil {
@@ -527,7 +573,7 @@ func check(fname string, f *file, pp *protoPkg) (res map[*actor]*checked, err er
 				c.fail(a.init.pos, "cannot infer the type of %s: it is never used with a key or element", name)
 			}
 		}
-		res[a] = &checked{state: c.state, order: dedupe(order), types: c.types}
+		res[a] = &checked{refs: c.refs, state: c.state, order: dedupe(order), types: c.types}
 	}
 	return res, nil
 }
@@ -545,6 +591,7 @@ func dedupe(s []string) []string {
 }
 
 type checked struct {
+	refs  map[*identExpr]bool
 	state map[string]*typ
 	order []string // state names in declaration order
 	types map[expr]*typ

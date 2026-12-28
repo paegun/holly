@@ -17,7 +17,7 @@ Tags: **Established** (built and tested), **Hypothesis**, **Open question**.
 | Timers (ping) | language (`cue d { ! Msg }`, mailbox timeout queue) | Established | Delayed message, virtual-time testable. No timer actor needed |
 | Waiting for a reply | language (`stash`/`unstash`) | Hypothesis | Candidate to be replaced by statem `postpone` (see archetypes) |
 | Configuration | spawn environment (`(env : Init)`) | Established | Twelve-factor style; defaults live in the Go caller |
-| Actor addresses | `extern xAddr()` Go functions | Awkward | See awkward-cases. Holly has no way to name a singleton |
+| Actor addresses | language (`uses`, `extern actor`) | Established | Was an extern; moved into holly after M7 |
 | Rate limiting | not needed yet | n/a | Not exercised in the subset |
 | Sockets | driver | Established | `SocketClosed`, `SendRejected` are ordinary messages |
 

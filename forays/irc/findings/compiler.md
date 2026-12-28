@@ -133,3 +133,20 @@ What the grammar needed:
   the stash as is for now.
 - **Inference order, again.** An unresolved `id:` value is left unresolved (it may be a
   list) rather than defaulted to string.
+
+## uses: addressing at the holly layer
+Decided with the user: addressing collaborators is a key holly feature and belongs in holly,
+not in Go externs.
+- `uses Codec` in an actor, then `Codec ! Reply{...}` or `next: Driver`. An actor's address is
+  its name (`runtime.Addr("Codec")`); the Go side spawns at those names. The seven
+  `xAddr()` externs and their Go shims are gone.
+- `extern actor Codec` declares an actor Go provides (the codec, the TCP driver).
+- `hollyc` takes a compile set (`hollyc -d . holly/*.holly`) so actors can name each other
+  across files. Checked: a send needs a `uses` (an actor may name itself freely), a `uses`
+  must name an actor of the set or an `extern actor`, and a send to an actor of the set must
+  be to a message type that actor handles. The last check covers the group expansion.
+- Unchecked still: that a Go-provided actor handles the message; `next` is not checked
+  against what the receiver expects; `uses` that is never used is not reported.
+- Both mutation targets are covered by unit tests (missing `uses`, unhandled message).
+- Cost: a `uses` line per collaborator, and actor names are now a global namespace per
+  compile set. Nested actors (the user's namespacing idea) are not built.

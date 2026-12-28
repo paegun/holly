@@ -9,14 +9,14 @@ import (
 
 // Addresses of the singleton actors.
 const (
-	DriverAddr   runtime.Addr = "tcp"
-	CodecAddr    runtime.Addr = "codec"
-	NicksAddr    runtime.Addr = "nicks"
-	ChannelsAddr runtime.Addr = "channels"
+	DriverAddr   runtime.Addr = "Driver"
+	CodecAddr    runtime.Addr = "Codec"
+	NicksAddr    runtime.Addr = "NickRegistry"
+	ChannelsAddr runtime.Addr = "Channels"
 	// ConnsAddr is the Connection actor: the driver publishes its events here, keyed by connection id.
-	ConnsAddr runtime.Addr = "conns"
+	ConnsAddr runtime.Addr = "Connection"
 	// CloserAddr is the CloseArbiter.
-	CloserAddr runtime.Addr = "closer"
+	CloserAddr runtime.Addr = "CloseArbiter"
 )
 
 // Options tunes the server. Zero values mean the defaults.
