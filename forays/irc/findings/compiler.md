@@ -308,7 +308,7 @@ creates it), `Deciding` (causes recorded until the queued `Decide` runs) and `Cl
      its `creates` messages and who triggers its end. Report a creator that nothing orders
      before the ender. Per-pair FIFO is the only ordering available, so most reports would be
      warnings; the cheap, certain part is listing every creator of an instance that can end.
-  3. *Dead-letter assertion.* Make the property tests fail on any dead letter the scenario
+  3. *Dead-letter assertion* (**built**, see "Leg 4: the dead-letter assertion"). Make the property tests fail on any dead letter the scenario
      does not expect; here the `Close` to a dead connection was a visible symptom.
 
 ## Leg 4: the exhaustive explorer
@@ -380,3 +380,28 @@ actor which can end, sent by an actor with no order against that end.
   nothing that ends one (it is ended by Connection)`. Restored and regenerated.
 - **Not covered.** Sends from Go; creators that are the instance itself; ending by a handler
   reached only through another handler's self-send (the ending message is what counts).
+
+## Leg 4: the dead-letter assertion
+
+The no-orphans tests (the explorer scenarios and the two seeded property tests) now also fail
+on a dead letter they do not expect. `noUnexpectedDead` (`examples/irc/explore_test.go`) checks
+each dead letter, by receiving actor and message type, against `allowedDead`, a table with a
+reason per entry.
+
+- **Found by it.** `Connection`'s `Close` sent `ReleaseNick` for the placeholder nick `*` when
+  no nick had been claimed: a message to an instance that never existed. Harmless, and only
+  visible as a dead letter. `Close` now has a guarded first handler (`when nick = "*"`) that
+  leaves it out. Without the guard the explorer fails on the first scenario
+  (`unexpected dead letters: [*ircv1.ReleaseNick -> NickRegistry]`, with the choices) and so do
+  the property tests.
+- **Allowed, and why.** A command (`CmdNick`, `CmdUser`, `CmdQuit`) reaching a `Connection` that
+  has closed: frames go through `Codec`, `SocketClosed` goes straight to the connection, so the
+  close can overtake the last commands (a known gap). A `PingDue` for a `Keepalive` that has
+  ended. Driver events (`SocketClosed`, `SendQBytes`) after the server closed the socket. A
+  `Raw` notice to a channel peer whose connection has ended.
+- **What it does not say.** The table is exact about the message and the receiver, not about
+  when. A command overtaken by a close is allowed on any path, not only after a close.
+  Messages sent from Go and to Go-provided actors are still unchecked.
+- **Flake, not caused by this.** `TestS7SlowConsumerIsDroppedWhileOthersAreNeverBlocked` fails
+  without `-race` (`pending ... exceeds SendQ limit ... by more than a frame`), also at the
+  previous commit; with `-race` it passes.

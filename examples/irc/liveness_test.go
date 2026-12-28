@@ -309,6 +309,9 @@ func TestNoConnectionActorOutlivesItsConnectionOnAnyClosePath(t *testing.T) {
 			if got := s.instances(); len(got) != 0 {
 				t.Fatalf("%s seed %d: orphaned actors after close: %v", name, seed, got)
 			}
+			if err := noUnexpectedDead(s.sim.Sys); err != nil {
+				t.Fatalf("%s seed %d: %v", name, seed, err)
+			}
 		}
 	}
 }
@@ -349,6 +352,9 @@ func TestNoNickChannelOrDepartureActorOutlivesTheClients(t *testing.T) {
 		s.settle(t)
 		if got := s.instances(); len(got) != 0 {
 			t.Fatalf("seed %d: actors outlived every client: %v", seed, got)
+		}
+		if err := noUnexpectedDead(s.sim.Sys); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
 		}
 	}
 }

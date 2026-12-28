@@ -66,6 +66,41 @@ func noInstances(s *runtime.Sim) error {
 	return nil
 }
 
+// allowedDead are the dead letters the protocol lets happen, by receiving actor and message.
+// Anything else sent to an actor that does not exist is a bug: a creation that was lost, a
+// release for something never held, a reply to a peer that is gone.
+var allowedDead = map[string]string{
+	// A frame goes through Codec, while the SocketClosed after it goes straight to the
+	// connection, so the close can overtake the last commands.
+	"Connection ircv1.CmdNick": "a command racing the close of its connection",
+	"Connection ircv1.CmdUser": "a command racing the close of its connection",
+	"Connection ircv1.CmdQuit": "a command racing the close of its connection",
+	// The driver reports on a socket the server itself just closed.
+	"Keepalive ircv1.SocketClosed": "a socket event after its connection ended",
+	"Keepalive ircv1.SendQBytes":   "a socket event after its connection ended",
+	// A channel member told of a peer leaving may itself be leaving.
+	"Connection ircv1.Raw": "a notice to a peer whose connection has ended",
+	// The Keepalive that ends cannot take back a cue already due.
+	"Keepalive ircv1.PingDue": "a ping falling due as its connection closes",
+}
+
+// noUnexpectedDead fails on a dead letter that allowedDead does not name.
+func noUnexpectedDead(sys *runtime.System) error {
+	var bad []string
+	for _, d := range sys.DeadLetters() {
+		who, _, _ := strings.Cut(string(d.Receiver), "#")
+		key := fmt.Sprintf("%s %T", who, d.Payload)
+		key = strings.Replace(key, "*", "", 1)
+		if _, ok := allowedDead[key]; !ok {
+			bad = append(bad, fmt.Sprintf("%s -> %s", fmt.Sprintf("%T", d.Payload), d.Receiver))
+		}
+	}
+	if len(bad) != 0 {
+		return fmt.Errorf("unexpected dead letters: %v", bad)
+	}
+	return nil
+}
+
 // Every schedule, including a timer firing at any point of the close, ends with no
 // instance of any actor left. This is the exhaustive form of the seeded no-orphans tests.
 func TestExploreNoInstanceOutlivesItsConnectionUnderEverySchedule(t *testing.T) {
@@ -82,8 +117,13 @@ func TestExploreNoInstanceOutlivesItsConnectionUnderEverySchedule(t *testing.T) 
 	}
 	for _, sc := range scenarios {
 		res := runtime.Explore{
-			Setup:    ircScenario(sc.conns, sc.closed...),
-			Check:    noInstances,
+			Setup: ircScenario(sc.conns, sc.closed...),
+			Check: func(s *runtime.Sim) error {
+				if err := noInstances(s); err != nil {
+					return err
+				}
+				return noUnexpectedDead(s.Sys)
+			},
 			MaxRuns:  200000,
 			MaxSteps: 500,
 		}.Run()
