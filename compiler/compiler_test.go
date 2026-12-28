@@ -198,3 +198,57 @@ func TestUsesNamesCollaboratorsAndChecksSends(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedActorsAreNamespacedAndPrivate(t *testing.T) {
+	const owner = `actor Channels {
+    uses ./Delivery
+    (m : CmdNick) { Delivery ! CmdQuit{ id: [m.id] } }
+    internal actor Delivery {
+        (m : CmdQuit) {}
+    }
+}
+`
+	// A top level Delivery coexists with the nested one: nesting is the namespace.
+	other := Source{"o.holly", header + "actor Delivery {\n(m : CmdQuit) {}\n}"}
+	out, err := CompileAll([]Source{{"a.holly", header + owner}, other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`hctx.Spawn("Channels/Delivery", Channels_Delivery())`,
+		`hctx.Send(runtime.Addr("Channels/Delivery"),`,
+		"func Channels_Delivery() runtime.Actor",
+	} {
+		if !strings.Contains(string(out["a.holly"]), want) {
+			t.Errorf("output lacks %q:\n%s", want, out["a.holly"])
+		}
+	}
+
+	cases := []struct{ name, body, want string }{
+		{"private to its owner", "actor Spy {\nuses Channels/Delivery\n}", "Channels/Delivery is private to actor Channels"},
+		{"path send from outside", "actor Spy {\n(m : CmdNick) { Channels/Delivery ! CmdQuit{} }\n}", "Channels/Delivery is private to actor Channels"},
+		{"no such nested actor", "actor Spy {\nuses Channels/Nope\n}", "no such actor"},
+		{"top level internal", "internal actor Lost {\n}", "must be nested"},
+		{"duplicate nested", "actor P {\ninternal actor X {\n}\ninternal actor X {\n}\n}", "already has a nested actor X"},
+	}
+	for _, c := range cases {
+		_, err := CompileAll([]Source{{"a.holly", header + owner}, {"s.holly", header + c.body}})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+
+	// A nested actor reaches its siblings and its owner's other nested actors by bare name.
+	_, err = CompileAll([]Source{{"b.holly", header + `actor P {
+    internal actor A {
+        uses B
+        (m : CmdNick) { B ! CmdQuit{} }
+    }
+    internal actor B {
+        (m : CmdQuit) {}
+    }
+}`}})
+	if err != nil {
+		t.Errorf("sibling reference: %v", err)
+	}
+}

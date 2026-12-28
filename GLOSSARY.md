@@ -85,7 +85,7 @@ conflicts with this premise.)
   and communicate with it, so `uses` gives the runtime the caller-to-callee graph.
 - A nested `internal actor` is private to its enclosing actor, and nesting does not
   waive `uses`: an actor that sends to a nested actor declares it explicitly
-  (e.g. `uses ./NewUserMsgToSimple`). A reply through `next` goes to an address the
+  (e.g. `uses ./NewUserMsgToSimple`). Implemented references: `./X` (nested in the naming actor), `A/X` (path from the top level) and a bare `X`, found lexically as in nested classes: the actor's own nested actors, then its parent's, outward to the top level. A reply through `next` goes to an address the
   sender was handed, not one it named, so the replier (a provisioner) declares no
   `uses` for it.
 
@@ -131,7 +131,7 @@ Open: starvation if timeouts are continuously due.
 | `stash` / `unstash` | **[interim]** Defer the current message and replay deferred messages at the head of the mailbox in order (Akka-style). Expected to be superseded by first-class states with `gen_statem`-style postpone. |
 | `x = copy m` | Copies a message so fields (e.g. `next`) can be changed without altering `m`. **[inferred]** |
 | `(a, b) \in list { ... }` | Iterates a list of tuples, destructuring each. **[inferred]** |
-| `internal actor` nested in an actor | Private helper actor of the enclosing actor (e.g. `AckTracker`, mappers). Mappers are same-type projections that may drop fields. |
+| `internal actor` nested in an actor | Private helper actor of the enclosing actor (e.g. `AckTracker`, mappers, IRC's `Delivery` inside `Channels`). Its address is its path (`Channels/Delivery`); the owner spawns it from its own Init, so it lives and dies with the owner. Only the owner and the owner's other nested actors may name it. Implemented in `hollyc`; a top level `internal actor` is rejected for now. |
 
 Non-internal actors join the guild: one-size-fits-all supervision, distributed by
 configuration and by message `identifiers`.

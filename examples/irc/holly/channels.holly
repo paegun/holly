@@ -10,7 +10,7 @@ messages irc.v1
 // follows from another is a message to self, and a decision about one recipient (skip the
 // sender, omit an empty reason, tell a peer once) is a guard in Delivery.
 actor Channels : Coordinator {
-    uses Delivery
+    uses ./Delivery
     uses Connection
 
     (_ : Init) {
@@ -90,37 +90,37 @@ actor Channels : Coordinator {
         nick_of -= m.conn_id
         Delivery ! QuitDone{ gone: m.conn_id }
     }
-}
 
-// Delivery turns a notice into a Raw for one connection.
-actor Delivery : Coordinator {
-    uses Connection
+    // Delivery turns a notice into a Raw for one connection.
+    internal actor Delivery : Coordinator {
+        uses Connection
 
-    (_ : Init) {
-        told = #[] // departing connection to the peers already told, until QuitDone
-    }
+        (_ : Init) {
+            told = #[] // departing connection to the peers already told, until QuitDone
+        }
 
-    (m : Deliver) when m.to = m.except {
-    }
-    (m : Deliver) {
-        Connection ! Raw{ id: m.to, prefix: m.prefix, verb: m.verb, params: m.params }
-    }
+        (m : Deliver) when m.to = m.except {
+        }
+        (m : Deliver) {
+            Connection ! Raw{ id: m.to, prefix: m.prefix, verb: m.verb, params: m.params }
+        }
 
-    (m : PartNotice) when m.reason = "" {
-        Connection ! Raw{ id: m.to, prefix: m.nick, verb: "PART", params: [m.channel] }
-    }
-    (m : PartNotice) {
-        Connection ! Raw{ id: m.to, prefix: m.nick, verb: "PART", params: [m.channel, m.reason] }
-    }
+        (m : PartNotice) when m.reason = "" {
+            Connection ! Raw{ id: m.to, prefix: m.nick, verb: "PART", params: [m.channel] }
+        }
+        (m : PartNotice) {
+            Connection ! Raw{ id: m.to, prefix: m.nick, verb: "PART", params: [m.channel, m.reason] }
+        }
 
-    // A peer sharing several channels with the departing connection hears one QUIT.
-    (m : QuitNotice) when m.to \in told[m.gone] {
-    }
-    (m : QuitNotice) {
-        told[m.gone] += m.to
-        Connection ! Raw{ id: m.to, prefix: m.nick, verb: "QUIT", params: [m.reason] }
-    }
-    (m : QuitDone) {
-        told -= m.gone
+        // A peer sharing several channels with the departing connection hears one QUIT.
+        (m : QuitNotice) when m.to \in told[m.gone] {
+        }
+        (m : QuitNotice) {
+            told[m.gone] += m.to
+            Connection ! Raw{ id: m.to, prefix: m.nick, verb: "QUIT", params: [m.reason] }
+        }
+        (m : QuitDone) {
+            told -= m.gone
+        }
     }
 }

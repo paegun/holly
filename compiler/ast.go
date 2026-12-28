@@ -6,7 +6,8 @@ type file struct {
 	externs      []*externDecl
 	externActors []externActor       // actors provided in Go, which may be named in uses
 	groups       map[string][]string // group name to member message (or group) names
-	actors       []*actor
+	actors       []*actor            // top level actors
+	all          []*actor            // every actor, nested ones after their parent
 }
 
 // externDecl declares a Go function in the output package that holly may call.
@@ -25,6 +26,9 @@ type externActor struct {
 
 type actor struct {
 	name      string
+	path      string // Name, or Parent/Name when nested
+	parent    *actor
+	children  []*actor // nested `internal actor`s, private to this actor and its descendants
 	archetype string
 	uses      []usesDecl
 	init      *handler

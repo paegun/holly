@@ -55,7 +55,6 @@ func StartWith(sys *runtime.System, opts Options) error {
 		{CodecAddr, Codec(), nil},
 		{NicksAddr, NickRegistry(), nil},
 		{ChannelsAddr, Channels(), nil},
-		{DeliveryAddr, Delivery(), nil},
 		{CloserAddr, CloseArbiter(), nil},
 		{ConnsAddr, Connection(), opts.env()},
 	} {

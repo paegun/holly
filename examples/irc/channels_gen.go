@@ -16,6 +16,9 @@ func Channels() runtime.Actor {
 	)
 	return runtime.Actor{
 		Init: func(hctx *runtime.Ctx, henv runtime.Env) {
+			if err := hctx.Spawn("Channels/Delivery", Channels_Delivery()); err != nil {
+				panic(err)
+			}
 			members = map[string][]string{}
 			shown = map[string]string{}
 			nick_of = map[string]string{}
@@ -49,14 +52,14 @@ func Channels() runtime.Actor {
 			}, func(hctx *runtime.Ctx, m *ircv1.Part, henv runtime.Envelope) {
 			}),
 			runtime.On(func(m *ircv1.Part, henv runtime.Envelope) bool { return (len(members[henv.ID()]) == 1) }, func(hctx *runtime.Ctx, m *ircv1.Part, henv runtime.Envelope) {
-				hctx.Send(runtime.Addr("Delivery"), &ircv1.PartNotice{To: m.ConnId, Nick: m.Nick, Channel: shown[henv.ID()], Reason: m.Reason})
+				hctx.Send(runtime.Addr("Channels/Delivery"), &ircv1.PartNotice{To: m.ConnId, Nick: m.Nick, Channel: shown[henv.ID()], Reason: m.Reason})
 				delete(members, henv.ID())
 				delete(shown, henv.ID())
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Part, henv runtime.Envelope) {
 				for _, c := range members[henv.ID()] {
 					_ = c
-					hctx.Send(runtime.Addr("Delivery"), &ircv1.PartNotice{To: c, Nick: m.Nick, Channel: shown[henv.ID()], Reason: m.Reason})
+					hctx.Send(runtime.Addr("Channels/Delivery"), &ircv1.PartNotice{To: c, Nick: m.Nick, Channel: shown[henv.ID()], Reason: m.Reason})
 				}
 				members[henv.ID()] = runtime.Remove(members[henv.ID()], m.ConnId)
 			}),
@@ -69,7 +72,7 @@ func Channels() runtime.Actor {
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Say, henv runtime.Envelope) {
 				for _, c := range members[henv.ID()] {
 					_ = c
-					hctx.Send(runtime.Addr("Delivery"), &ircv1.Deliver{To: c, Except: m.ConnId, Prefix: m.Nick, Verb: "PRIVMSG", Params: []string{shown[henv.ID()], m.Text}})
+					hctx.Send(runtime.Addr("Channels/Delivery"), &ircv1.Deliver{To: c, Except: m.ConnId, Prefix: m.Nick, Verb: "PRIVMSG", Params: []string{shown[henv.ID()], m.Text}})
 				}
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Departed, henv runtime.Envelope) {
@@ -91,19 +94,19 @@ func Channels() runtime.Actor {
 				members[henv.ID()] = runtime.Remove(members[henv.ID()], m.ConnId)
 				for _, c := range members[henv.ID()] {
 					_ = c
-					hctx.Send(runtime.Addr("Delivery"), &ircv1.QuitNotice{To: c, Gone: m.ConnId, Nick: m.Nick, Reason: m.Reason})
+					hctx.Send(runtime.Addr("Channels/Delivery"), &ircv1.QuitNotice{To: c, Gone: m.ConnId, Nick: m.Nick, Reason: m.Reason})
 				}
 			}),
 			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Finished, henv runtime.Envelope) {
 				delete(nick_of, m.ConnId)
-				hctx.Send(runtime.Addr("Delivery"), &ircv1.QuitDone{Gone: m.ConnId})
+				hctx.Send(runtime.Addr("Channels/Delivery"), &ircv1.QuitDone{Gone: m.ConnId})
 			}),
 		},
 	}
 }
 
-// Delivery is compiled from channels.holly.
-func Delivery() runtime.Actor {
+// Channels_Delivery is compiled from channels.holly.
+func Channels_Delivery() runtime.Actor {
 	var (
 		told map[string][]string
 	)

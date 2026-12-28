@@ -68,5 +68,5 @@ Tags: **Established** unless marked.
   needs. Open, to be tested in leg 4.
 
 ## Known gaps (not fixed in leg 3)
-`msg.id` arity and `next` unchecked (`uses` is now checked, see `compiler.md`); no string interpolation; single-goroutine
+`msg.id` arity and `next` unchecked; nested actors are in (`Channels/Delivery`) (`uses` is now checked, see `compiler.md`); no string interpolation; single-goroutine
 `Runner`; driver has one subscriber; flush deadline; unbounded stash and `closed` sets.

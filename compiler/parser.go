@@ -133,12 +133,23 @@ func (p *parser) file_() *file {
 		if p.isWord("group") {
 			p.group(f)
 		} else {
-			f.actors = append(f.actors, p.actor())
+			if p.isWord("internal") {
+				p.fail(p.cur(), "internal actors must be nested in the actor that owns them")
+			}
+			f.actors = append(f.actors, p.actor(nil))
 		}
 		p.skipNLs()
 	}
-	for _, a := range f.actors {
+	var walk func(a *actor)
+	walk = func(a *actor) {
+		f.all = append(f.all, a)
 		a.handlers = p.expandGroups(f, a.handlers)
+		for _, c := range a.children {
+			walk(c)
+		}
+	}
+	for _, a := range f.actors {
+		walk(a)
 	}
 	return f
 }
@@ -210,10 +221,19 @@ func (p *parser) extern() *externDecl {
 	return d
 }
 
-func (p *parser) actor() *actor {
+func (p *parser) actor(parent *actor) *actor {
 	kw := p.expectWord("actor")
-	a := &actor{pos: kw.pos}
+	a := &actor{pos: kw.pos, parent: parent}
 	a.name = p.ident("actor name").text
+	a.path = a.name
+	if parent != nil {
+		a.path = parent.path + "/" + a.name
+		for _, sib := range parent.children {
+			if sib.name == a.name {
+				p.fail(kw, "actor %s already has a nested actor %s", parent.name, a.name)
+			}
+		}
+	}
 	if p.acceptSym(":") {
 		a.archetype = p.ident("archetype").text
 	}
@@ -223,8 +243,11 @@ func (p *parser) actor() *actor {
 		switch {
 		case p.isWord("uses"):
 			p.next()
-			n := p.ident("actor name")
-			a.uses = append(a.uses, usesDecl{name: n.text, pos: n.pos})
+			pos := p.cur().pos
+			a.uses = append(a.uses, usesDecl{name: p.actorRef(), pos: pos})
+		case p.isWord("internal"):
+			p.next()
+			a.children = append(a.children, p.actor(a))
 		case p.isSym("("):
 			h := p.handler()
 			if h.msg == "Init" {
@@ -242,6 +265,23 @@ func (p *parser) actor() *actor {
 	}
 	p.expectSym("}")
 	return a
+}
+
+// actorRef := ["./"] Name {"/" Name}: a bare name, a path from the top level, or a nested
+// actor relative to the actor naming it.
+func (p *parser) actorRef() string {
+	ref := ""
+	if p.isSym(".") && p.toks[p.i+1].kind == tkSym && p.toks[p.i+1].text == "/" {
+		p.next()
+		p.next()
+		ref = "./"
+	}
+	ref += p.ident("actor name").text
+	for p.isSym("/") {
+		p.next()
+		ref += "/" + p.ident("actor name").text
+	}
+	return ref
 }
 
 func (p *parser) handler() *handler {
@@ -488,9 +528,17 @@ func (p *parser) primary() expr {
 		if isUpper(t.text) && p.isSym("{") {
 			return p.msgBody(t)
 		}
+		if isUpper(t.text) && p.isSym("/") {
+			p.i--
+			return &identExpr{name: p.actorRef(), p: t.pos}
+		}
 		return &identExpr{name: t.text, p: t.pos}
 	case tkSym:
 		switch t.text {
+		case ".":
+			if n := p.toks[p.i+1]; n.kind == tkSym && n.text == "/" {
+				return &identExpr{name: p.actorRef(), p: t.pos}
+			}
 		case "{":
 			p.next()
 			p.expectSym("}")

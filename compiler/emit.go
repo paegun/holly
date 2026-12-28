@@ -83,8 +83,8 @@ func (e *emitter) expr(x expr) string {
 		}
 		return x.val
 	case *identExpr:
-		if e.ck.refs[x] {
-			return "runtime.Addr(" + strconv.Quote(x.name) + ")"
+		if path := e.ck.refs[x]; path != "" {
+			return "runtime.Addr(" + strconv.Quote(path) + ")"
 		}
 		if x.name == e.h.varName {
 			if e.h.msg == "Init" {
@@ -268,8 +268,12 @@ func (e *emitter) withs(h *handler) string {
 	return b.String()
 }
 
+// goName is the constructor of the actor at path: Parent_Child for a nested actor.
+func goName(path string) string { return strings.ReplaceAll(path, "/", "_") }
+
 func (e *emitter) actor(a *actor) {
-	e.p("// %s is compiled from %s.\nfunc %s() runtime.Actor {\n", a.name, e.src, a.name)
+	fn := goName(a.path)
+	e.p("// %s is compiled from %s.\nfunc %s() runtime.Actor {\n", fn, e.src, fn)
 	if len(e.ck.order) > 0 {
 		e.p("var (\n")
 		for _, name := range e.ck.order {
@@ -278,11 +282,17 @@ func (e *emitter) actor(a *actor) {
 		e.p(")\n")
 	}
 	e.p("return runtime.Actor{\n")
-	if a.init != nil {
-		e.h = a.init
+	if a.init != nil || len(a.children) > 0 {
 		e.p("Init: func(hctx *runtime.Ctx, henv runtime.Env) {\n")
-		for _, s := range a.init.body {
-			e.stmt(s)
+		// Nested actors live and die with their owner: it spawns them.
+		for _, c := range a.children {
+			e.p("if err := hctx.Spawn(%q, %s()); err != nil {\npanic(err)\n}\n", c.path, goName(c.path))
+		}
+		if a.init != nil {
+			e.h = a.init
+			for _, s := range a.init.body {
+				e.stmt(s)
+			}
 		}
 		e.p("},\n")
 	}
@@ -326,11 +336,11 @@ func CompileAll(srcs []Source) (map[string][]byte, error) {
 			return nil, err
 		}
 		files[i] = f
-		for _, a := range f.actors {
-			if _, dup := peers[a.name]; dup {
-				return nil, &Error{File: s.Name, Pos: a.pos, Msg: "actor " + a.name + " is declared twice in the compile set"}
+		for _, a := range f.all {
+			if _, dup := peers[a.path]; dup {
+				return nil, &Error{File: s.Name, Pos: a.pos, Msg: "actor " + a.path + " is declared twice in the compile set"}
 			}
-			peers[a.name] = a
+			peers[a.path] = a
 		}
 	}
 	out := map[string][]byte{}
@@ -354,7 +364,7 @@ func compileFile(name string, f *file, peers map[string]*actor) ([]byte, error) 
 		return nil, err
 	}
 	e := &emitter{src: name, pp: pp}
-	for _, a := range f.actors {
+	for _, a := range f.all {
 		e.ck = cks[a]
 		e.actor(a)
 	}

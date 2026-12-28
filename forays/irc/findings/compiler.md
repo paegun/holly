@@ -150,3 +150,21 @@ not in Go externs.
 - Both mutation targets are covered by unit tests (missing `uses`, unhandled message).
 - Cost: a `uses` line per collaborator, and actor names are now a global namespace per
   compile set. Nested actors (the user's namespacing idea) are not built.
+
+## Nested actors: namespacing
+Decided with the user, who named `Channels`/`Delivery` as the example: a global actor name
+`Delivery` would collide later, so a helper belongs inside its owner.
+- `internal actor Delivery { ... }` inside `actor Channels { ... }`. Its path, and its
+  runtime address, is `Channels/Delivery`; the Go constructor is `Channels_Delivery`.
+- References: `./Delivery`, `Channels/Delivery` and a bare `Delivery`, found lexically (own
+  nested actors, then the parent's, outward). `uses` is still required; `./X`, a path or a
+  bare name all resolve to the same path.
+- Private: only the owner and the owner's other nested actors may name it, checked for both
+  `uses` and sends. A test shows a top level `Delivery` and `Channels/Delivery` coexisting.
+- The owner spawns its nested actors in its generated Init, so `Start` no longer lists
+  `Delivery` and a nested actor cannot outlive its owner. The spawn panics on failure.
+- A top level `internal actor` (as the premise sketches for provisioners) is rejected: it
+  has no owner to enforce privacy, and the premise's nodes-and-guild meaning of `internal`
+  (no cross-node mailbox) is not built. **Open question** for leg 8.
+- Not built: nested actors more than one level deep are parsed and resolved but untested
+  beyond siblings; nested actors with their own Init environment (they get none).

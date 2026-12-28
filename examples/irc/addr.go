@@ -4,8 +4,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/paegun/holly/runtime"
 )
 
 // These are the externs of the compiled actors: Go functions that holly may call.
@@ -37,6 +35,3 @@ func firstWord(line string) string {
 	w, _, _ := strings.Cut(line, " ")
 	return w
 }
-
-// DeliveryAddr is the Delivery actor of channels.holly.
-const DeliveryAddr runtime.Addr = "Delivery"

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -86,15 +87,44 @@ type checker struct {
 
 	self    *actor
 	uses    map[string]bool
-	peers   map[string]*actor   // every actor of the compile set
-	extActs map[string]bool     // actors declared `extern actor`
-	refs    map[*identExpr]bool // identifiers that name an actor
+	peers   map[string]*actor     // every actor of the compile set
+	extActs map[string]bool       // actors declared `extern actor`
+	refs    map[*identExpr]string // identifiers that name an actor, with its path
 }
 
-// actorName reports whether name is an actor this checker can address.
-func (c *checker) actorName(name string) bool {
-	_, ok := c.peers[name]
-	return ok || c.extActs[name]
+// resolve finds the actor a reference names: `./X` is nested in the current actor, `A/X`
+// is a path from the top level, and a bare `X` is found lexically, as in nested classes:
+// the current actor's nested actors, then its parent's, outward to the top level.
+func (c *checker) resolve(ref string) (string, bool) {
+	has := func(p string) bool { _, ok := c.peers[p]; return ok || c.extActs[p] }
+	switch {
+	case strings.HasPrefix(ref, "./"):
+		p := c.self.path + "/" + ref[2:]
+		return p, has(p)
+	case strings.Contains(ref, "/"):
+		return ref, has(ref)
+	}
+	for s := c.self; s != nil; s = s.parent {
+		if p := s.path + "/" + ref; has(p) {
+			return p, true
+		}
+	}
+	return ref, has(ref)
+}
+
+// visible reports whether the current actor may address path. A nested actor is private to
+// the actor that owns it and to that actor's other nested actors.
+func (c *checker) visible(path string) bool {
+	a := c.peers[path]
+	if a == nil || a.parent == nil {
+		return true
+	}
+	for s := c.self; s != nil; s = s.parent {
+		if s == a.parent {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *checker) fail(p pos, format string, args ...any) {
@@ -203,11 +233,14 @@ func (c *checker) expr(e expr) *typ {
 		if t, ok := c.lookup(e.name); ok {
 			return c.record(e, t)
 		}
-		if c.actorName(e.name) {
-			if e.name != c.self.name && !c.uses[e.name] {
-				c.fail(e.p, "%s is not in the uses of actor %s", e.name, c.self.name)
+		if path, ok := c.resolve(e.name); ok {
+			if !c.visible(path) {
+				c.fail(e.p, "%s is private to actor %s", path, c.peers[path].parent.path)
 			}
-			c.refs[e] = true
+			if path != c.self.path && !c.uses[path] {
+				c.fail(e.p, "%s is not in the uses of actor %s", path, c.self.path)
+			}
+			c.refs[e] = path
 			return c.record(e, tAddr)
 		}
 		c.fail(e.p, "undefined name %s (state is declared in Init)", e.name)
@@ -382,9 +415,9 @@ func (c *checker) stmt(s stmt) {
 			c.unify(s.target.position(), c.expr(s.target), tAddr, "send target")
 		}
 		c.msgLit(s.msg)
-		if id, ok := s.target.(*identExpr); ok && c.refs[id] {
-			if peer, ok := c.peers[id.name]; ok && !handles(peer, s.msg.name) {
-				c.fail(s.msg.p, "actor %s has no handler for %s", id.name, s.msg.name)
+		if id, ok := s.target.(*identExpr); ok && c.refs[id] != "" {
+			if peer, ok := c.peers[c.refs[id]]; ok && !handles(peer, s.msg.name) {
+				c.fail(s.msg.p, "actor %s has no handler for %s", peer.path, s.msg.name)
 			}
 		}
 	case *cueStmt:
@@ -535,16 +568,19 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 	for _, x := range f.externActors {
 		extActs[x.name] = true
 	}
-	for _, a := range f.actors {
-		uses := map[string]bool{}
-		for _, u := range a.uses {
-			if _, ok := peers[u.name]; !ok && !extActs[u.name] {
-				panic(&Error{fname, u.pos, fmt.Sprintf("uses %s: no such actor (declare it, or `extern actor %s` for Go-provided ones)", u.name, u.name)})
-			}
-			uses[u.name] = true
-		}
+	for _, a := range f.all {
 		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs,
-			self: a, uses: uses, peers: peers, extActs: extActs, refs: map[*identExpr]bool{}}
+			self: a, uses: map[string]bool{}, peers: peers, extActs: extActs, refs: map[*identExpr]string{}}
+		for _, u := range a.uses {
+			path, ok := c.resolve(u.name)
+			if !ok {
+				c.fail(u.pos, "uses %s: no such actor (declare it, or `extern actor %s` for Go-provided ones)", u.name, u.name)
+			}
+			if !c.visible(path) {
+				c.fail(u.pos, "uses %s: %s is private to actor %s", u.name, path, peers[path].parent.path)
+			}
+			c.uses[path] = true
+		}
 
 		var order []string
 		if a.init != nil {
@@ -591,7 +627,7 @@ func dedupe(s []string) []string {
 }
 
 type checked struct {
-	refs  map[*identExpr]bool
+	refs  map[*identExpr]string
 	state map[string]*typ
 	order []string // state names in declaration order
 	types map[expr]*typ
