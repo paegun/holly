@@ -222,6 +222,14 @@ func TestP11ConcurrentCausesYieldExactlyOneCloseNamingTheHighestPriorityCause(t 
 				t.Fatal(err)
 			}
 			recorder(sim.Sys, "rec", got)
+			// the arbiter ends with the Keepalive it monitors, so one must exist
+			if err := sim.Sys.SpawnKeyed(irc.ConnsAddr, runtime.Keyed{
+				New:     func() runtime.Actor { return runtime.Actor{} },
+				Creates: runtime.Is[*ircv1.ConnOpened],
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sim.Sys.Send(runtime.Envelope{Receiver: irc.ConnsAddr, Identifiers: []string{"c1"}, Payload: &ircv1.ConnOpened{}})
 			want := ""
 			for i, c := range causes {
 				if subset&(1<<i) != 0 {

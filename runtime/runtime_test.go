@@ -541,3 +541,70 @@ func TestACrashInInitFailsSpawnAndLeavesNothingBehind(t *testing.T) {
 		t.Fatalf("the address should be free again: %v", err)
 	}
 }
+
+func TestMonitorTellsTheWatcherWhenTheTargetStopsOrCrashesAndOnlyThen(t *testing.T) {
+	sim := NewSim(nil)
+	var told []string
+	watcher := func(name string, target Addr) {
+		if err := sim.Sys.Spawn(Addr(name), Actor{
+			Init: func(c *Ctx, _ Env) { c.Monitor(target, &ircv1.Say{Text: name + " saw " + string(target) + " end"}) },
+			Handlers: []Handler{On(nil, func(_ *Ctx, m *ircv1.Say, env Envelope) {
+				told = append(told, m.Text+" from "+string(env.Sender))
+			})},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spawn := func(n Addr, h func(*Ctx, *ircv1.Say, Envelope)) {
+		if err := sim.Sys.Spawn(n, Actor{Handlers: []Handler{On(nil, h)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spawn("quiet", func(c *Ctx, _ *ircv1.Say, _ Envelope) { c.Stop() })
+	spawn("bomb", func(*Ctx, *ircv1.Say, Envelope) { panic("boom") })
+	spawn("steady", func(*Ctx, *ircv1.Say, Envelope) {})
+	watcher("w1", "quiet")
+	watcher("w2", "bomb")
+	watcher("w3", "steady")
+	watcher("w4", "nobody") // not there: told at once
+	sim.RunUntilIdle()
+	if want := []string{"w4 saw nobody end from nobody"}; !reflect.DeepEqual(told, want) {
+		t.Fatalf("before anything ends: %q, want %q", told, want)
+	}
+	for _, to := range []Addr{"quiet", "bomb", "steady"} {
+		sim.Sys.Send(Envelope{Receiver: to, Payload: &ircv1.Say{}})
+	}
+	sim.RunUntilIdle()
+	want := []string{"w4 saw nobody end from nobody", "w1 saw quiet end from quiet", "w2 saw bomb end from bomb"}
+	if !reflect.DeepEqual(told, want) {
+		t.Fatalf("got %q, want %q: told for a stop and a crash, not for an actor that is still there", told, want)
+	}
+	if dead := sim.Sys.DeadLetters(); len(dead) != 0 {
+		t.Fatalf("dead letters = %v", dead)
+	}
+}
+
+func TestAMonitorEndsWithItsWatcher(t *testing.T) {
+	sim := NewSim(nil)
+	var told int
+	must := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(sim.Sys.Spawn("target", Actor{Handlers: []Handler{On(nil, func(c *Ctx, _ *ircv1.Say, _ Envelope) { c.Stop() })}}))
+	must(sim.Sys.Spawn("watcher", Actor{
+		Init: func(c *Ctx, _ Env) { c.Monitor("target", &ircv1.Say{}) },
+		Handlers: []Handler{
+			On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) { told++ }),
+			On(nil, func(c *Ctx, _ *ircv1.Decide, _ Envelope) { c.Stop() }),
+		},
+	}))
+	sim.Sys.Send(Envelope{Receiver: "watcher", Payload: &ircv1.Decide{}})
+	sim.RunUntilIdle()
+	sim.Sys.Send(Envelope{Receiver: "target", Payload: &ircv1.Say{}})
+	sim.RunUntilIdle()
+	if told != 0 || len(sim.Sys.DeadLetters()) != 0 {
+		t.Fatalf("told %d, dead %v: a watcher that has ended is not told, and nothing is sent to it", told, sim.Sys.DeadLetters())
+	}
+}

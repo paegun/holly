@@ -24,6 +24,7 @@ func NickRegistry() runtime.Keyed {
 				Handlers: []runtime.Handler{
 					runtime.On(func(m *ircv1.ClaimNick, henv runtime.Envelope) bool { return hstate == "Free" }, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
 						owner = m.ConnId
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("Connection"))+"#"+m.ConnId), &ircv1.OwnerDown{}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(henv.Next, &ircv1.NickClaimed{}, runtime.WithIdentifiers(m.ConnId))
 						if hstate != "Held" {
 							hstate = "Held"
@@ -41,12 +42,7 @@ func NickRegistry() runtime.Keyed {
 					runtime.On(func(m *ircv1.ClaimNick, henv runtime.Envelope) bool { return hstate == "Held" }, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
 						hctx.Send(henv.Next, &ircv1.NickClaimed{}, runtime.WithIdentifiers(m.ConnId))
 					}),
-					runtime.On(func(m *ircv1.ReleaseNick, henv runtime.Envelope) bool {
-						if hstate != "Held" {
-							return false
-						}
-						return (owner == m.ConnId)
-					}, func(hctx *runtime.Ctx, m *ircv1.ReleaseNick, henv runtime.Envelope) {
+					runtime.On(func(m *ircv1.OwnerDown, henv runtime.Envelope) bool { return hstate == "Held" }, func(hctx *runtime.Ctx, m *ircv1.OwnerDown, henv runtime.Envelope) {
 						hctx.Stop()
 					}),
 				},

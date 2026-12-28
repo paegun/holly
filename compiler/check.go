@@ -465,6 +465,8 @@ func (c *checker) stmt(s stmt) {
 		for _, b := range s.body {
 			c.stmt(b)
 		}
+	case *monitorStmt:
+		c.monitor(s)
 	case *gotoStmt:
 		c.statemOnly(s.p, "goto")
 		if !slices.Contains(c.self.states, s.state) {
@@ -489,6 +491,33 @@ func (c *checker) stmt(s stmt) {
 			c.stmt(b)
 		}
 		delete(c.locals, s.varName)
+	}
+}
+
+// monitor checks `monitor Target(key) { ! Msg{...} }`: the target is an actor this one may
+// address, a keyed target has a string key and others have none, and what it sends itself
+// is something it handles, or the notice would be a dead letter.
+func (c *checker) monitor(s *monitorStmt) {
+	id := s.target.(*identExpr)
+	c.unify(id.p, c.expr(id), tAddr, "monitor target")
+	path := c.refs[id]
+	if path == "" {
+		c.fail(id.p, "monitor target %s must be an actor", id.name)
+	}
+	keyed := c.peers[path] != nil && c.peers[path].archetype == "Statem"
+	switch {
+	case keyed && s.key == nil:
+		c.fail(id.p, "%s is keyed: monitor %s(key) names the instance", path, id.name)
+	case !keyed && s.key != nil:
+		c.fail(id.p, "%s is not keyed, so it has no instance to name", path)
+	case keyed:
+		c.unify(s.key.position(), c.expr(s.key), tString, "monitor key")
+	}
+	for _, b := range s.body {
+		if !handles(c.self, b.msg.name) {
+			c.fail(b.msg.p, "actor %s has no handler for %s, which its monitor sends it", c.self.path, b.msg.name)
+		}
+		c.stmt(b)
 	}
 }
 

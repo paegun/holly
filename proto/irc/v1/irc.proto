@@ -98,10 +98,6 @@ message NickClaimed {}
 
 message NickTaken {}
 
-message ReleaseNick {
-  string conn_id = 1;
-}
-
 // Connection <-> Channel (identifiers: [foldedChannel])
 message Join {
   string conn_id = 1;
@@ -187,8 +183,21 @@ message QuitCause {
 
 message Decide {}
 
-// Keepalive to CloseArbiter when the connection has closed: no cause can follow.
+// To CloseArbiter, from its monitor of the connection's Keepalive, when Keepalive has ended:
+// no cause can follow.
 message Done {}
+
+// Monitor notices (identifiers: [connId], or [foldedNick] for OwnerDown), each sent by the
+// runtime to the watcher when the watched actor ends, by stop or by a crash.
+// Connection to Keepalive once the connection exists, so Keepalive can monitor it.
+message Attached {}
+
+message KeepaliveDown {}
+
+message ConnectionDown {}
+
+// To a NickRegistry instance when the connection that holds the nick has ended.
+message OwnerDown {}
 
 // Connection timer (identifiers: [connId]); cued to itself once per ping period
 message PingDue {}

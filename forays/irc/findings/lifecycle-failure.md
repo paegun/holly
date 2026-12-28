@@ -6,7 +6,7 @@ and its evidence are in leg 4 below. See [index](index.md).
 ## Exercised in leg 3 (**Established**, by test)
 - **Abrupt disconnect** (`SocketClosed`): departs every channel once, releases the nick,
   announces one `QUIT` to each peer exactly once even across shared channels.
-- **Nick reuse after disconnect**: `ReleaseNick` then `NickRegistry` frees the folded nick.
+- **Nick reuse after disconnect**: the connection ending frees the folded nick: `NickRegistry` monitors its owner (leg 4; it was a `ReleaseNick`).
 - **Liveness**: `PingDue` cue per period, `missed` counted, close at the limit. A frame
   or `FrameTooLong` resets it.
 - **Slow consumer (S7)**: driver bounds the queue and reports `SendQExceeded`; the arbiter
@@ -74,3 +74,51 @@ and its evidence are in leg 4 below. See [index](index.md).
 - **Not covered.** Crashes of `Channels`, and two crashes in one run; a crash part-way
   through a handler; crashes injected into Go-provided actors beyond `Codec`; and recovery
   expectations for singletons (a crashed `Codec` stays gone).
+
+## Leg 4: monitors (**Proposed**, built as a slice; the user chose monitors, not links)
+
+- **What a monitor is.** `monitor Target(key) { ! Notice{...} }` (`monitor Target { ... }`
+  for a non-keyed target) says: when that actor ends, by `stop` or by a crash, the runtime
+  delivers the notice to me, from the target. It is one-way and carries no hierarchy: the
+  target does not know, the watcher is not told of anything else, and nobody restarts
+  anyone. It ends with its watcher. The body holds self-sends only, and the checker
+  requires the monitoring actor to handle the notice. `Ctx.Monitor` is the runtime form.
+- **No lost race.** A monitor of an actor that does not exist (ended, or not yet created)
+  notifies at once. So a requester cannot monitor an instance it is about to create; the
+  created one monitors its creator, or the creator is told once the instance exists
+  (`Attached`).
+- **Order.** What the target sent the watcher before it ended arrives before the notice
+  (per-pair FIFO). That is what lets `CloseArbiter` end on the notice for `Keepalive`
+  without a cause arriving after it.
+- **Applied to IRC.** `Done`, `ReleaseNick` and `Keepalive`'s `Close` are gone as
+  protocol; the ends are monitors:
+  - `CloseArbiter` monitors `Keepalive` (set in each creating handler), and `Done` is its notice.
+  - `Keepalive` monitors `Connection` (after `Connection` sends `Attached`) and stops on it.
+  - `Connection` monitors `Keepalive` and, if it ends while the connection is live, sends
+    itself `Close` ("Internal error").
+  - A `NickRegistry` instance monitors the connection that holds its nick and stops on it.
+- **Lifecycle check.** An actor that a keyed actor monitors, with a notice that leads it to
+  end, is ordered against that end, so `Keepalive` creating `CloseArbiter` no longer warns
+  and `Keepalive` creating `Connection` is covered too. One warning is left, `Connection`
+  creating `CloseArbiter`, which is ordered by the protocol and pinned by a test.
+- **Footprint.** A monitor and the end of its target conflict for the explorer; nothing else
+  does. Cost: quit is still exhausted with the same scenarios.
+- **What it did to the crash table** (`TestExploreWhatACrashLeavesBehind`):
+
+  | actor that crashes | before | with monitors |
+  |---|---|---|
+  | `Keepalive` | `CloseArbiter#c1` | none, exhausted (248,173 runs, one nick, closed) |
+  | `Connection` | `Keepalive#c1`, `CloseArbiter#c1`, `NickRegistry#a` | `Keepalive#c1`, `CloseArbiter#c1`, and only when it crashes in its creating `ConnOpened`: it dies before it can send `Attached`, so nothing monitors it. The `NickRegistry#a` orphan is gone. |
+  | `CloseArbiter` | `Connection#c1`, `Keepalive#c1`, `NickRegistry#a` | unchanged: nobody monitors the arbiter, and it may not exist when someone could |
+  | `NickRegistry` | `Connection#c1`, `Keepalive#c1`, `CloseArbiter#c1` | unchanged: `Connection` waits in `Claiming` for a reply that never comes; it would have to monitor the registry instance it is claiming, which it is creating |
+  | `Codec`, `Departure` | none | none |
+
+- **Mutation evidence.** Removing the arbiter's monitor of `Keepalive` fails the exhaustive
+  no-orphans scenario in the first run: `instances outlived every connection: [CloseArbiter#c1]`.
+- **Still open.** The creation race (a creator cannot monitor what it creates; the
+  creating handler's crash is a hole); `CloseArbiter` and `NickRegistry` crashes (`Connection`
+  could monitor the arbiter after it exists, and the registry after the claim is made, but a
+  reply that never comes is a timeout question, not a monitor one); channel membership and
+  the peers' `QUIT` after a `Connection` crash, since `Departure` is only told by `Connection`'s
+  `Close` (a monitor of `Connection` by `Departure` would need the nick and channels, which
+  died with it).

@@ -24,8 +24,15 @@ type System struct {
 	order   []Addr
 	dead    []Envelope
 	crashed []Crash
+	watch   []monitor     // who is told when an actor ends
 	wake    chan struct{} // signalled on every delivery, for the Runner
 	fp      *footprint    // when set, records what the running step does (see Explore)
+}
+
+// monitor is a request to be sent notify when target ends.
+type monitor struct {
+	target, by Addr
+	notify     Envelope
 }
 
 // Crash records an actor that panicked. It is not restarted and no other actor is told: it
@@ -330,6 +337,21 @@ func (s *System) remove(addr Addr, redeliver bool) {
 		s.fp.time = true // removing an actor drops its cues, which a jump would have fired
 	}
 	delete(s.actors, addr)
+	var told []Envelope
+	kept := s.watch[:0:0]
+	for _, m := range s.watch {
+		switch {
+		case m.by == addr: // the watcher ended: it no longer wants to know
+		case m.target == addr:
+			told = append(told, m.notify)
+		default:
+			kept = append(kept, m)
+		}
+	}
+	s.watch = kept
+	if s.fp != nil {
+		s.fp.send("monitor:" + addr) // only a Monitor of this actor conflicts with its ending
+	}
 	for i, a := range s.order {
 		if a == addr {
 			s.order = append(s.order[:i:i], s.order[i+1:]...)
@@ -348,4 +370,24 @@ func (s *System) remove(addr Addr, redeliver bool) {
 	for _, env := range again {
 		s.deliver(env)
 	}
+	for _, env := range told {
+		s.deliver(env)
+	}
+}
+
+// monitor registers by's interest in the end of target. When target stops or crashes, notify
+// is sent to by, from target. If target does not exist now (it has ended, or never started),
+// notify is sent at once, so a monitor cannot be lost to the race it exists to cover.
+func (s *System) monitor(by, target Addr, notify Envelope) {
+	s.mu.Lock()
+	if s.fp != nil {
+		s.fp.send("monitor:" + target)
+	}
+	if _, ok := s.actors[target]; ok {
+		s.watch = append(s.watch, monitor{target: target, by: by, notify: notify})
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.deliver(notify)
 }

@@ -151,6 +151,13 @@ actor Connection : Statem {
 
     // Keepalive is the entry point for the driver's events and forwards them here.
     (m : ConnOpened) creates {
+        monitor Keepalive(m.id) { ! KeepaliveDown{ id: m.id } }
+        Keepalive ! Attached{ id: m.id }
+    }
+
+    // Keepalive ended while the connection was live, so it crashed: close the connection.
+    (m : KeepaliveDown) {
+        ! Close{ id: m.id, reason: "Internal error" }
     }
 
     (m : FrameTooLong) {
@@ -169,14 +176,11 @@ actor Connection : Statem {
     (m : Close) when nick = "*" {
         Departure ! Depart{ id: m.id, nick: nick, reason: m.reason, channels: joined }
         Driver ! CloseSocket{ id: m.id }
-        Keepalive ! Close{ id: m.id, reason: m.reason }
         stop
     }
     (m : Close) {
         Departure ! Depart{ id: m.id, nick: nick, reason: m.reason, channels: joined }
-        NickRegistry ! ReleaseNick{ id: fold(nick), conn_id: m.id }
         Driver ! CloseSocket{ id: m.id }
-        Keepalive ! Close{ id: m.id, reason: m.reason }
         stop
     }
 

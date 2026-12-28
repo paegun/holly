@@ -247,6 +247,11 @@ func Connection() runtime.Keyed {
 						hctx.Send(runtime.Addr("Channels"), &ircv1.Say{ConnId: henv.ID(), Nick: nick, Text: m.Text}, runtime.WithIdentifiers(fold(m.Target)))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnOpened, henv runtime.Envelope) {
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("Keepalive"))+"#"+henv.ID()), &ircv1.KeepaliveDown{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(runtime.Addr("Keepalive"), &ircv1.Attached{}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.KeepaliveDown, henv runtime.Envelope) {
+						hctx.SendSelf(&ircv1.Close{Reason: "Internal error"}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.FrameTooLong, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "417", Params: []string{nick, "Input line was too long"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
@@ -260,14 +265,11 @@ func Connection() runtime.Keyed {
 					runtime.On(func(m *ircv1.Close, henv runtime.Envelope) bool { return (nick == "*") }, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Departure"), &ircv1.Depart{Nick: nick, Reason: m.Reason, Channels: joined}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Driver"), &ircv1.CloseSocket{}, runtime.WithIdentifiers(henv.ID()))
-						hctx.Send(runtime.Addr("Keepalive"), &ircv1.Close{Reason: m.Reason}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Stop()
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Departure"), &ircv1.Depart{Nick: nick, Reason: m.Reason, Channels: joined}, runtime.WithIdentifiers(henv.ID()))
-						hctx.Send(runtime.Addr("NickRegistry"), &ircv1.ReleaseNick{ConnId: henv.ID()}, runtime.WithIdentifiers(fold(nick)))
 						hctx.Send(runtime.Addr("Driver"), &ircv1.CloseSocket{}, runtime.WithIdentifiers(henv.ID()))
-						hctx.Send(runtime.Addr("Keepalive"), &ircv1.Close{Reason: m.Reason}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Stop()
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Reply, henv runtime.Envelope) {

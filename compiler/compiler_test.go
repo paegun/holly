@@ -457,9 +457,62 @@ func TestLifecycleReportsOnlyTheIRCCreationsTheProtocolOrders(t *testing.T) {
 	}
 	want := []string{
 		"Connection sends QuitCause, SendQCause, SocketCause, which creates an instance of CloseArbiter",
-		"Keepalive sends ConnOpened, which creates an instance of Connection",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+const monitorActors = `
+extern actor Codec
+actor K : Statem {
+    initial S
+    state S { (m : Close) { stop } }
+    (m : CmdNick) creates { }
+}
+`
+
+func TestMonitorCompilesToCtxMonitor(t *testing.T) {
+	src := header + monitorActors + `
+actor A : Coordinator {
+    uses K
+    uses Codec
+    (m : CmdNick) {
+        monitor K(m.id) { ! Close{ reason: "down" } }
+        monitor Codec { ! Close{} }
+    }
+    (m : Close) { }
+}`
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`hctx.Monitor(runtime.Addr(string(runtime.Addr("K"))+"#"+henv.ID()), &ircv1.Close{Reason: "down"})`, `hctx.Monitor(runtime.Addr("Codec"), &ircv1.Close{})`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestMonitorRejections(t *testing.T) {
+	cases := []struct{ name, body, want string }{
+		{"keyed without a key", `monitor K { ! Close{} }`, "is keyed"},
+		{"key on a plain actor", `monitor Codec(m.id) { ! Close{} }`, "is not keyed"},
+		{"non-self-send", `monitor K(m.id) { m.next ! Close{} }`, "only self-sends"},
+		{"nobody handles the notice", `monitor K(m.id) { ! PingDue{ id: m.id } }`, "no handler for PingDue"},
+		{"target not in uses", `monitor Z(m.id) { ! Close{} }`, "Z"},
+	}
+	for _, c := range cases {
+		src := header + monitorActors + `
+actor A : Coordinator {
+    uses K
+    uses Codec
+    (m : CmdNick) { ` + c.body + ` }
+    (m : Close) { }
+}`
+		_, err := Compile("a.holly", src)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
 	}
 }

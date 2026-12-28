@@ -61,11 +61,13 @@ actor Keepalive : Statem {
         Connection ! SocketClosed{ id: m.id, reason: m.reason }
     }
 
-    // The connection has closed. Keepalive is the last actor that can still hand the arbiter
-    // a cause (a PingCause), and what it sent before this Close reaches the arbiter before
-    // this Done, so the arbiter ends only once no cause can follow.
-    (m : Close) {
-        CloseArbiter ! Done{ id: m.id }
+    // Keepalive ends with its connection, however that ends. What it sent the arbiter before
+    // this reaches the arbiter before the arbiter's monitor of Keepalive fires.
+    (m : ConnectionDown) {
         stop
+    }
+
+    (m : Attached) {
+        monitor Connection(m.id) { ! ConnectionDown{ id: m.id } }
     }
 }

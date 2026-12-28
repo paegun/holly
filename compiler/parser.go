@@ -389,6 +389,24 @@ func (p *parser) cue(start token) stmt {
 	return s
 }
 
+// monitor parses `monitor Target { ! Msg{...} }` and `monitor Target(key) { ! Msg{...} }`.
+func (p *parser) monitor(start token) stmt {
+	name := p.ident("actor name")
+	s := &monitorStmt{target: &identExpr{name: name.text, p: name.pos}, p: start.pos}
+	if p.acceptSym("(") {
+		s.key = p.expr()
+		p.expectSym(")")
+	}
+	for _, b := range p.block() {
+		send, ok := b.(*sendStmt)
+		if !ok || send.target != nil {
+			p.fail(start, "a monitor body holds only self-sends (! Msg{...})")
+		}
+		s.body = append(s.body, send)
+	}
+	return s
+}
+
 func (p *parser) stmt() stmt {
 	start := p.cur()
 	if p.isSym("!") {
@@ -399,6 +417,10 @@ func (p *parser) stmt() stmt {
 	if p.isWord("cue") {
 		p.next()
 		return p.cue(start)
+	}
+	if p.isWord("monitor") && p.toks[p.i+1].kind == tkIdent {
+		p.next()
+		return p.monitor(start)
 	}
 	if p.isWord("postpone") && p.endsStmt(p.i+1) {
 		p.next()

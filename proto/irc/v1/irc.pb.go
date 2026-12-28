@@ -1054,50 +1054,6 @@ func (*NickTaken) Descriptor() ([]byte, []int) {
 	return file_irc_v1_irc_proto_rawDescGZIP(), []int{22}
 }
 
-type ReleaseNick struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ConnId        string                 `protobuf:"bytes,1,opt,name=conn_id,json=connId,proto3" json:"conn_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReleaseNick) Reset() {
-	*x = ReleaseNick{}
-	mi := &file_irc_v1_irc_proto_msgTypes[23]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReleaseNick) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReleaseNick) ProtoMessage() {}
-
-func (x *ReleaseNick) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[23]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReleaseNick.ProtoReflect.Descriptor instead.
-func (*ReleaseNick) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{23}
-}
-
-func (x *ReleaseNick) GetConnId() string {
-	if x != nil {
-		return x.ConnId
-	}
-	return ""
-}
-
 // Connection <-> Channel (identifiers: [foldedChannel])
 type Join struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1110,7 +1066,7 @@ type Join struct {
 
 func (x *Join) Reset() {
 	*x = Join{}
-	mi := &file_irc_v1_irc_proto_msgTypes[24]
+	mi := &file_irc_v1_irc_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1122,7 +1078,7 @@ func (x *Join) String() string {
 func (*Join) ProtoMessage() {}
 
 func (x *Join) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[24]
+	mi := &file_irc_v1_irc_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1135,7 +1091,7 @@ func (x *Join) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Join.ProtoReflect.Descriptor instead.
 func (*Join) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{24}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Join) GetConnId() string {
@@ -1170,7 +1126,7 @@ type Joined struct {
 
 func (x *Joined) Reset() {
 	*x = Joined{}
-	mi := &file_irc_v1_irc_proto_msgTypes[25]
+	mi := &file_irc_v1_irc_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1182,7 +1138,7 @@ func (x *Joined) String() string {
 func (*Joined) ProtoMessage() {}
 
 func (x *Joined) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[25]
+	mi := &file_irc_v1_irc_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1195,7 +1151,7 @@ func (x *Joined) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Joined.ProtoReflect.Descriptor instead.
 func (*Joined) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{25}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Joined) GetMembers() []string {
@@ -1223,7 +1179,7 @@ type Part struct {
 
 func (x *Part) Reset() {
 	*x = Part{}
-	mi := &file_irc_v1_irc_proto_msgTypes[26]
+	mi := &file_irc_v1_irc_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1235,7 +1191,7 @@ func (x *Part) String() string {
 func (*Part) ProtoMessage() {}
 
 func (x *Part) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[26]
+	mi := &file_irc_v1_irc_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1248,7 +1204,7 @@ func (x *Part) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Part.ProtoReflect.Descriptor instead.
 func (*Part) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{26}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Part) GetConnId() string {
@@ -1283,7 +1239,7 @@ type Say struct {
 
 func (x *Say) Reset() {
 	*x = Say{}
-	mi := &file_irc_v1_irc_proto_msgTypes[27]
+	mi := &file_irc_v1_irc_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1295,7 +1251,7 @@ func (x *Say) String() string {
 func (*Say) ProtoMessage() {}
 
 func (x *Say) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[27]
+	mi := &file_irc_v1_irc_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1308,7 +1264,7 @@ func (x *Say) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Say.ProtoReflect.Descriptor instead.
 func (*Say) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{27}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Say) GetConnId() string {
@@ -1347,7 +1303,7 @@ type Deliver struct {
 
 func (x *Deliver) Reset() {
 	*x = Deliver{}
-	mi := &file_irc_v1_irc_proto_msgTypes[28]
+	mi := &file_irc_v1_irc_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1359,7 +1315,7 @@ func (x *Deliver) String() string {
 func (*Deliver) ProtoMessage() {}
 
 func (x *Deliver) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[28]
+	mi := &file_irc_v1_irc_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1372,7 +1328,7 @@ func (x *Deliver) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Deliver.ProtoReflect.Descriptor instead.
 func (*Deliver) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{28}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Deliver) GetTo() string {
@@ -1422,7 +1378,7 @@ type PartNotice struct {
 
 func (x *PartNotice) Reset() {
 	*x = PartNotice{}
-	mi := &file_irc_v1_irc_proto_msgTypes[29]
+	mi := &file_irc_v1_irc_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1434,7 +1390,7 @@ func (x *PartNotice) String() string {
 func (*PartNotice) ProtoMessage() {}
 
 func (x *PartNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[29]
+	mi := &file_irc_v1_irc_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1447,7 +1403,7 @@ func (x *PartNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PartNotice.ProtoReflect.Descriptor instead.
 func (*PartNotice) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{29}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *PartNotice) GetTo() string {
@@ -1490,7 +1446,7 @@ type QuitNotice struct {
 
 func (x *QuitNotice) Reset() {
 	*x = QuitNotice{}
-	mi := &file_irc_v1_irc_proto_msgTypes[30]
+	mi := &file_irc_v1_irc_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1502,7 +1458,7 @@ func (x *QuitNotice) String() string {
 func (*QuitNotice) ProtoMessage() {}
 
 func (x *QuitNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[30]
+	mi := &file_irc_v1_irc_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1515,7 +1471,7 @@ func (x *QuitNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuitNotice.ProtoReflect.Descriptor instead.
 func (*QuitNotice) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{30}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *QuitNotice) GetTo() string {
@@ -1556,7 +1512,7 @@ type Left struct {
 
 func (x *Left) Reset() {
 	*x = Left{}
-	mi := &file_irc_v1_irc_proto_msgTypes[31]
+	mi := &file_irc_v1_irc_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1568,7 +1524,7 @@ func (x *Left) String() string {
 func (*Left) ProtoMessage() {}
 
 func (x *Left) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[31]
+	mi := &file_irc_v1_irc_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1581,7 +1537,7 @@ func (x *Left) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Left.ProtoReflect.Descriptor instead.
 func (*Left) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{31}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Left) GetConnId() string {
@@ -1601,7 +1557,7 @@ type Peers struct {
 
 func (x *Peers) Reset() {
 	*x = Peers{}
-	mi := &file_irc_v1_irc_proto_msgTypes[32]
+	mi := &file_irc_v1_irc_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1613,7 +1569,7 @@ func (x *Peers) String() string {
 func (*Peers) ProtoMessage() {}
 
 func (x *Peers) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[32]
+	mi := &file_irc_v1_irc_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1626,7 +1582,7 @@ func (x *Peers) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Peers.ProtoReflect.Descriptor instead.
 func (*Peers) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{32}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Peers) GetPeers() []string {
@@ -1649,7 +1605,7 @@ type Depart struct {
 
 func (x *Depart) Reset() {
 	*x = Depart{}
-	mi := &file_irc_v1_irc_proto_msgTypes[33]
+	mi := &file_irc_v1_irc_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1661,7 +1617,7 @@ func (x *Depart) String() string {
 func (*Depart) ProtoMessage() {}
 
 func (x *Depart) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[33]
+	mi := &file_irc_v1_irc_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1674,7 +1630,7 @@ func (x *Depart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Depart.ProtoReflect.Descriptor instead.
 func (*Depart) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{33}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Depart) GetNick() string {
@@ -1707,7 +1663,7 @@ type Finished struct {
 
 func (x *Finished) Reset() {
 	*x = Finished{}
-	mi := &file_irc_v1_irc_proto_msgTypes[34]
+	mi := &file_irc_v1_irc_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1719,7 +1675,7 @@ func (x *Finished) String() string {
 func (*Finished) ProtoMessage() {}
 
 func (x *Finished) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[34]
+	mi := &file_irc_v1_irc_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1732,7 +1688,7 @@ func (x *Finished) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Finished.ProtoReflect.Descriptor instead.
 func (*Finished) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{34}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{33}
 }
 
 // Close arbitration (identifiers: [connId])
@@ -1744,7 +1700,7 @@ type SendQCause struct {
 
 func (x *SendQCause) Reset() {
 	*x = SendQCause{}
-	mi := &file_irc_v1_irc_proto_msgTypes[35]
+	mi := &file_irc_v1_irc_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +1712,7 @@ func (x *SendQCause) String() string {
 func (*SendQCause) ProtoMessage() {}
 
 func (x *SendQCause) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[35]
+	mi := &file_irc_v1_irc_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +1725,7 @@ func (x *SendQCause) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendQCause.ProtoReflect.Descriptor instead.
 func (*SendQCause) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{35}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{34}
 }
 
 type PingCause struct {
@@ -1780,7 +1736,7 @@ type PingCause struct {
 
 func (x *PingCause) Reset() {
 	*x = PingCause{}
-	mi := &file_irc_v1_irc_proto_msgTypes[36]
+	mi := &file_irc_v1_irc_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1792,7 +1748,7 @@ func (x *PingCause) String() string {
 func (*PingCause) ProtoMessage() {}
 
 func (x *PingCause) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[36]
+	mi := &file_irc_v1_irc_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1805,7 +1761,7 @@ func (x *PingCause) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingCause.ProtoReflect.Descriptor instead.
 func (*PingCause) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{36}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{35}
 }
 
 type SocketCause struct {
@@ -1817,7 +1773,7 @@ type SocketCause struct {
 
 func (x *SocketCause) Reset() {
 	*x = SocketCause{}
-	mi := &file_irc_v1_irc_proto_msgTypes[37]
+	mi := &file_irc_v1_irc_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1829,7 +1785,7 @@ func (x *SocketCause) String() string {
 func (*SocketCause) ProtoMessage() {}
 
 func (x *SocketCause) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[37]
+	mi := &file_irc_v1_irc_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1842,7 +1798,7 @@ func (x *SocketCause) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SocketCause.ProtoReflect.Descriptor instead.
 func (*SocketCause) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{37}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *SocketCause) GetReason() string {
@@ -1861,7 +1817,7 @@ type QuitCause struct {
 
 func (x *QuitCause) Reset() {
 	*x = QuitCause{}
-	mi := &file_irc_v1_irc_proto_msgTypes[38]
+	mi := &file_irc_v1_irc_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1873,7 +1829,7 @@ func (x *QuitCause) String() string {
 func (*QuitCause) ProtoMessage() {}
 
 func (x *QuitCause) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[38]
+	mi := &file_irc_v1_irc_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1886,7 +1842,7 @@ func (x *QuitCause) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuitCause.ProtoReflect.Descriptor instead.
 func (*QuitCause) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{38}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *QuitCause) GetReason() string {
@@ -1904,7 +1860,7 @@ type Decide struct {
 
 func (x *Decide) Reset() {
 	*x = Decide{}
-	mi := &file_irc_v1_irc_proto_msgTypes[39]
+	mi := &file_irc_v1_irc_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1916,7 +1872,7 @@ func (x *Decide) String() string {
 func (*Decide) ProtoMessage() {}
 
 func (x *Decide) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[39]
+	mi := &file_irc_v1_irc_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1929,10 +1885,11 @@ func (x *Decide) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Decide.ProtoReflect.Descriptor instead.
 func (*Decide) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{39}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{38}
 }
 
-// Keepalive to CloseArbiter when the connection has closed: no cause can follow.
+// To CloseArbiter, from its monitor of the connection's Keepalive, when Keepalive has ended:
+// no cause can follow.
 type Done struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1941,7 +1898,7 @@ type Done struct {
 
 func (x *Done) Reset() {
 	*x = Done{}
-	mi := &file_irc_v1_irc_proto_msgTypes[40]
+	mi := &file_irc_v1_irc_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1953,7 +1910,7 @@ func (x *Done) String() string {
 func (*Done) ProtoMessage() {}
 
 func (x *Done) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[40]
+	mi := &file_irc_v1_irc_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1966,7 +1923,155 @@ func (x *Done) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Done.ProtoReflect.Descriptor instead.
 func (*Done) Descriptor() ([]byte, []int) {
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{39}
+}
+
+// Monitor notices (identifiers: [connId], or [foldedNick] for OwnerDown), each sent by the
+// runtime to the watcher when the watched actor ends, by stop or by a crash.
+// Connection to Keepalive once the connection exists, so Keepalive can monitor it.
+type Attached struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Attached) Reset() {
+	*x = Attached{}
+	mi := &file_irc_v1_irc_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Attached) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Attached) ProtoMessage() {}
+
+func (x *Attached) ProtoReflect() protoreflect.Message {
+	mi := &file_irc_v1_irc_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Attached.ProtoReflect.Descriptor instead.
+func (*Attached) Descriptor() ([]byte, []int) {
 	return file_irc_v1_irc_proto_rawDescGZIP(), []int{40}
+}
+
+type KeepaliveDown struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeepaliveDown) Reset() {
+	*x = KeepaliveDown{}
+	mi := &file_irc_v1_irc_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeepaliveDown) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeepaliveDown) ProtoMessage() {}
+
+func (x *KeepaliveDown) ProtoReflect() protoreflect.Message {
+	mi := &file_irc_v1_irc_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeepaliveDown.ProtoReflect.Descriptor instead.
+func (*KeepaliveDown) Descriptor() ([]byte, []int) {
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{41}
+}
+
+type ConnectionDown struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConnectionDown) Reset() {
+	*x = ConnectionDown{}
+	mi := &file_irc_v1_irc_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectionDown) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectionDown) ProtoMessage() {}
+
+func (x *ConnectionDown) ProtoReflect() protoreflect.Message {
+	mi := &file_irc_v1_irc_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectionDown.ProtoReflect.Descriptor instead.
+func (*ConnectionDown) Descriptor() ([]byte, []int) {
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{42}
+}
+
+// To a NickRegistry instance when the connection that holds the nick has ended.
+type OwnerDown struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnerDown) Reset() {
+	*x = OwnerDown{}
+	mi := &file_irc_v1_irc_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnerDown) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnerDown) ProtoMessage() {}
+
+func (x *OwnerDown) ProtoReflect() protoreflect.Message {
+	mi := &file_irc_v1_irc_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnerDown.ProtoReflect.Descriptor instead.
+func (*OwnerDown) Descriptor() ([]byte, []int) {
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{43}
 }
 
 // Connection timer (identifiers: [connId]); cued to itself once per ping period
@@ -1978,7 +2083,7 @@ type PingDue struct {
 
 func (x *PingDue) Reset() {
 	*x = PingDue{}
-	mi := &file_irc_v1_irc_proto_msgTypes[41]
+	mi := &file_irc_v1_irc_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1990,7 +2095,7 @@ func (x *PingDue) String() string {
 func (*PingDue) ProtoMessage() {}
 
 func (x *PingDue) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[41]
+	mi := &file_irc_v1_irc_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2003,7 +2108,7 @@ func (x *PingDue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingDue.ProtoReflect.Descriptor instead.
 func (*PingDue) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{41}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{44}
 }
 
 type Close struct {
@@ -2015,7 +2120,7 @@ type Close struct {
 
 func (x *Close) Reset() {
 	*x = Close{}
-	mi := &file_irc_v1_irc_proto_msgTypes[42]
+	mi := &file_irc_v1_irc_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2027,7 +2132,7 @@ func (x *Close) String() string {
 func (*Close) ProtoMessage() {}
 
 func (x *Close) ProtoReflect() protoreflect.Message {
-	mi := &file_irc_v1_irc_proto_msgTypes[42]
+	mi := &file_irc_v1_irc_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2040,7 +2145,7 @@ func (x *Close) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Close.ProtoReflect.Descriptor instead.
 func (*Close) Descriptor() ([]byte, []int) {
-	return file_irc_v1_irc_proto_rawDescGZIP(), []int{42}
+	return file_irc_v1_irc_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *Close) GetReason() string {
@@ -2106,9 +2211,7 @@ const file_irc_v1_irc_proto_rawDesc = "" +
 	"\tClaimNick\x12\x17\n" +
 	"\aconn_id\x18\x01 \x01(\tR\x06connId\"\r\n" +
 	"\vNickClaimed\"\v\n" +
-	"\tNickTaken\"&\n" +
-	"\vReleaseNick\x12\x17\n" +
-	"\aconn_id\x18\x01 \x01(\tR\x06connId\"M\n" +
+	"\tNickTaken\"M\n" +
 	"\x04Join\x12\x17\n" +
 	"\aconn_id\x18\x01 \x01(\tR\x06connId\x12\x12\n" +
 	"\x04nick\x18\x02 \x01(\tR\x04nick\x12\x18\n" +
@@ -2160,7 +2263,12 @@ const file_irc_v1_irc_proto_rawDesc = "" +
 	"\tQuitCause\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\b\n" +
 	"\x06Decide\"\x06\n" +
-	"\x04Done\"\t\n" +
+	"\x04Done\"\n" +
+	"\n" +
+	"\bAttached\"\x0f\n" +
+	"\rKeepaliveDown\"\x10\n" +
+	"\x0eConnectionDown\"\v\n" +
+	"\tOwnerDown\"\t\n" +
 	"\aPingDue\"\x1f\n" +
 	"\x05Close\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reasonB,Z*github.com/paegun/holly/proto/irc/v1;ircv1b\x06proto3"
@@ -2177,51 +2285,54 @@ func file_irc_v1_irc_proto_rawDescGZIP() []byte {
 	return file_irc_v1_irc_proto_rawDescData
 }
 
-var file_irc_v1_irc_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_irc_v1_irc_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
 var file_irc_v1_irc_proto_goTypes = []any{
-	(*ConnOpened)(nil),    // 0: irc.v1.ConnOpened
-	(*FrameReceived)(nil), // 1: irc.v1.FrameReceived
-	(*SendFrame)(nil),     // 2: irc.v1.SendFrame
-	(*SendQBytes)(nil),    // 3: irc.v1.SendQBytes
-	(*SendQExceeded)(nil), // 4: irc.v1.SendQExceeded
-	(*SendRejected)(nil),  // 5: irc.v1.SendRejected
-	(*FrameTooLong)(nil),  // 6: irc.v1.FrameTooLong
-	(*SocketClosed)(nil),  // 7: irc.v1.SocketClosed
-	(*CloseSocket)(nil),   // 8: irc.v1.CloseSocket
-	(*CmdNick)(nil),       // 9: irc.v1.CmdNick
-	(*CmdUser)(nil),       // 10: irc.v1.CmdUser
-	(*CmdJoin)(nil),       // 11: irc.v1.CmdJoin
-	(*CmdPart)(nil),       // 12: irc.v1.CmdPart
-	(*CmdPrivmsg)(nil),    // 13: irc.v1.CmdPrivmsg
-	(*CmdQuit)(nil),       // 14: irc.v1.CmdQuit
-	(*CmdPing)(nil),       // 15: irc.v1.CmdPing
-	(*CmdPong)(nil),       // 16: irc.v1.CmdPong
-	(*CmdUnknown)(nil),    // 17: irc.v1.CmdUnknown
-	(*Reply)(nil),         // 18: irc.v1.Reply
-	(*Raw)(nil),           // 19: irc.v1.Raw
-	(*ClaimNick)(nil),     // 20: irc.v1.ClaimNick
-	(*NickClaimed)(nil),   // 21: irc.v1.NickClaimed
-	(*NickTaken)(nil),     // 22: irc.v1.NickTaken
-	(*ReleaseNick)(nil),   // 23: irc.v1.ReleaseNick
-	(*Join)(nil),          // 24: irc.v1.Join
-	(*Joined)(nil),        // 25: irc.v1.Joined
-	(*Part)(nil),          // 26: irc.v1.Part
-	(*Say)(nil),           // 27: irc.v1.Say
-	(*Deliver)(nil),       // 28: irc.v1.Deliver
-	(*PartNotice)(nil),    // 29: irc.v1.PartNotice
-	(*QuitNotice)(nil),    // 30: irc.v1.QuitNotice
-	(*Left)(nil),          // 31: irc.v1.Left
-	(*Peers)(nil),         // 32: irc.v1.Peers
-	(*Depart)(nil),        // 33: irc.v1.Depart
-	(*Finished)(nil),      // 34: irc.v1.Finished
-	(*SendQCause)(nil),    // 35: irc.v1.SendQCause
-	(*PingCause)(nil),     // 36: irc.v1.PingCause
-	(*SocketCause)(nil),   // 37: irc.v1.SocketCause
-	(*QuitCause)(nil),     // 38: irc.v1.QuitCause
-	(*Decide)(nil),        // 39: irc.v1.Decide
-	(*Done)(nil),          // 40: irc.v1.Done
-	(*PingDue)(nil),       // 41: irc.v1.PingDue
-	(*Close)(nil),         // 42: irc.v1.Close
+	(*ConnOpened)(nil),     // 0: irc.v1.ConnOpened
+	(*FrameReceived)(nil),  // 1: irc.v1.FrameReceived
+	(*SendFrame)(nil),      // 2: irc.v1.SendFrame
+	(*SendQBytes)(nil),     // 3: irc.v1.SendQBytes
+	(*SendQExceeded)(nil),  // 4: irc.v1.SendQExceeded
+	(*SendRejected)(nil),   // 5: irc.v1.SendRejected
+	(*FrameTooLong)(nil),   // 6: irc.v1.FrameTooLong
+	(*SocketClosed)(nil),   // 7: irc.v1.SocketClosed
+	(*CloseSocket)(nil),    // 8: irc.v1.CloseSocket
+	(*CmdNick)(nil),        // 9: irc.v1.CmdNick
+	(*CmdUser)(nil),        // 10: irc.v1.CmdUser
+	(*CmdJoin)(nil),        // 11: irc.v1.CmdJoin
+	(*CmdPart)(nil),        // 12: irc.v1.CmdPart
+	(*CmdPrivmsg)(nil),     // 13: irc.v1.CmdPrivmsg
+	(*CmdQuit)(nil),        // 14: irc.v1.CmdQuit
+	(*CmdPing)(nil),        // 15: irc.v1.CmdPing
+	(*CmdPong)(nil),        // 16: irc.v1.CmdPong
+	(*CmdUnknown)(nil),     // 17: irc.v1.CmdUnknown
+	(*Reply)(nil),          // 18: irc.v1.Reply
+	(*Raw)(nil),            // 19: irc.v1.Raw
+	(*ClaimNick)(nil),      // 20: irc.v1.ClaimNick
+	(*NickClaimed)(nil),    // 21: irc.v1.NickClaimed
+	(*NickTaken)(nil),      // 22: irc.v1.NickTaken
+	(*Join)(nil),           // 23: irc.v1.Join
+	(*Joined)(nil),         // 24: irc.v1.Joined
+	(*Part)(nil),           // 25: irc.v1.Part
+	(*Say)(nil),            // 26: irc.v1.Say
+	(*Deliver)(nil),        // 27: irc.v1.Deliver
+	(*PartNotice)(nil),     // 28: irc.v1.PartNotice
+	(*QuitNotice)(nil),     // 29: irc.v1.QuitNotice
+	(*Left)(nil),           // 30: irc.v1.Left
+	(*Peers)(nil),          // 31: irc.v1.Peers
+	(*Depart)(nil),         // 32: irc.v1.Depart
+	(*Finished)(nil),       // 33: irc.v1.Finished
+	(*SendQCause)(nil),     // 34: irc.v1.SendQCause
+	(*PingCause)(nil),      // 35: irc.v1.PingCause
+	(*SocketCause)(nil),    // 36: irc.v1.SocketCause
+	(*QuitCause)(nil),      // 37: irc.v1.QuitCause
+	(*Decide)(nil),         // 38: irc.v1.Decide
+	(*Done)(nil),           // 39: irc.v1.Done
+	(*Attached)(nil),       // 40: irc.v1.Attached
+	(*KeepaliveDown)(nil),  // 41: irc.v1.KeepaliveDown
+	(*ConnectionDown)(nil), // 42: irc.v1.ConnectionDown
+	(*OwnerDown)(nil),      // 43: irc.v1.OwnerDown
+	(*PingDue)(nil),        // 44: irc.v1.PingDue
+	(*Close)(nil),          // 45: irc.v1.Close
 }
 var file_irc_v1_irc_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -2242,7 +2353,7 @@ func file_irc_v1_irc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_irc_v1_irc_proto_rawDesc), len(file_irc_v1_irc_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   43,
+			NumMessages:   46,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -117,6 +117,18 @@ func (c *Ctx) clockDue(d time.Duration) time.Time {
 	return c.sys.clock.Now().Add(d)
 }
 
+// Monitor is `monitor target { ! notify }`: when target ends, by Stop or by a crash, notify
+// is delivered to this actor, from target. Monitoring is one way and gives the monitor no
+// say over target, and no part in its end. If target does not exist, notify is delivered
+// at once. The monitor is dropped when this actor ends.
+func (c *Ctx) Monitor(target Addr, notify proto.Message, opts ...SendOption) {
+	env := Envelope{Sender: target, Receiver: c.self, Attempt: c.cur.Attempt, Payload: notify}
+	for _, o := range opts {
+		o(&env)
+	}
+	c.sys.monitor(c.self, target, env)
+}
+
 // Spawn creates another actor, for example one per connection.
 func (c *Ctx) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
 	return c.sys.Spawn(addr, a, opts...)

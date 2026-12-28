@@ -152,7 +152,7 @@ func TestExploreWhatACrashLeavesBehind(t *testing.T) {
 		conns  map[string][]string
 		orphan string // an instance the first failing schedule leaves, or "" if none can be left
 	}{
-		{"Keepalive", quit, "CloseArbiter#c1"},
+		{"Keepalive", map[string][]string{"c1": {"NICK a"}}, ""},
 		{"Connection", quit, "Keepalive#c1"},
 		{"CloseArbiter", quit, "Connection#c1"},
 		{"NickRegistry", quit, "Connection#c1"},
@@ -181,6 +181,17 @@ func TestExploreWhatACrashLeavesBehind(t *testing.T) {
 			}
 			if !crashed {
 				t.Errorf("%s: the failing schedule has no crash", c.who)
+			}
+			// Connection's first handler runs before it can send Attached, so Keepalive has
+			// no monitor to hear of it by.
+			if c.who == "Connection" {
+				for _, d := range res.Failure.Trace {
+					if d.Crashed {
+						if _, ok := d.Env.Payload.(*ircv1.ConnOpened); !ok {
+							t.Errorf("Connection: crashed on %T, want the creating ConnOpened", d.Env.Payload)
+						}
+					}
+				}
 			}
 		}
 	}

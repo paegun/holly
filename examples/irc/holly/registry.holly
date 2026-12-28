@@ -5,6 +5,8 @@ messages irc.v1
 // [foldedNick]). An instance exists only while the nick is held: the first claim creates it
 // and the owner's release ends it, so a free nick costs nothing and is not remembered.
 actor NickRegistry : Statem {
+    uses Connection
+
     initial Free
 
     (_ : Init) {
@@ -14,6 +16,7 @@ actor NickRegistry : Statem {
     state Free {
         (m : ClaimNick) creates {
             owner = m.conn_id
+            monitor Connection(m.conn_id) { ! OwnerDown{ id: m.id } }
             m.next ! NickClaimed{ id: m.conn_id }
             goto Held
         }
@@ -26,7 +29,8 @@ actor NickRegistry : Statem {
         (m : ClaimNick) {
             m.next ! NickClaimed{ id: m.conn_id }
         }
-        (m : ReleaseNick) when owner = m.conn_id {
+        // The nick is held until its owner ends, by Close or by a crash.
+        (m : OwnerDown) {
             stop
         }
     }

@@ -41,6 +41,44 @@ func candidates(s *sendSite, peers map[string]*actor, handlers map[string][]*act
 	return nil
 }
 
+// monitoredWhileEnding is the actors that k monitors with a notice that leads k to end: its
+// handler stops, or self-sends a message that does. What such an actor sent k before it ended
+// reaches k before the notice, per-pair FIFO again, so a creation by it is ordered before
+// the end, and one made after it ended is turned into an immediate notice.
+func monitoredWhileEnding(k *actor, ends map[string]bool) map[string]bool {
+	ending := map[string]bool{}
+	for m := range ends {
+		ending[m] = true
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, h := range k.handlers {
+			if ending[h.msg] {
+				continue
+			}
+			for _, st := range h.body {
+				if sd, ok := st.(*sendStmt); ok && sd.target == nil && ending[sd.msg.name] {
+					ending[h.msg] = true
+					changed = true
+				}
+			}
+		}
+	}
+	out := map[string]bool{}
+	for _, h := range k.handlers {
+		for _, st := range h.body {
+			if m, ok := st.(*monitorStmt); ok {
+				for _, b := range m.body {
+					if ending[b.msg.name] {
+						out[m.target.(*identExpr).name] = true
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // lifecycle looks for a creation after the end. A keyed actor with a handler that stops has
 // instances that end; a message that creates one, sent after the end, starts a new instance
 // that nothing ends (the arbiter leak). Statically the only order available is per-pair
@@ -81,6 +119,7 @@ func lifecycle(order []*checkedFile, peers map[string]*actor) []Warning {
 		if len(ends) == 0 {
 			continue
 		}
+		monitored := monitoredWhileEnding(k, ends)
 		enders := map[*actor]*sendSite{} // actors that can send an ending message, with one site
 		for _, s := range sends {
 			if !ends[s.lit.name] {
@@ -99,7 +138,7 @@ func lifecycle(order []*checkedFile, peers map[string]*actor) []Warning {
 		unordered := map[*actor]*group{}
 		var from []*actor
 		for _, s := range sends {
-			if s.self || s.actor == k || !creates[s.lit.name] || enders[s.actor] != nil {
+			if s.self || s.actor == k || !creates[s.lit.name] || enders[s.actor] != nil || monitored[s.actor.path] {
 				continue
 			}
 			for _, a := range candidates(s, peers, handlers) {

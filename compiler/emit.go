@@ -220,6 +220,15 @@ func (e *emitter) stmt(s stmt) {
 			lit, opts := e.msgLit(b.msg)
 			e.p("hctx.CueSelf(%s, %s)\n", e.expr(s.after), strings.Join(append([]string{lit}, opts...), ", "))
 		}
+	case *monitorStmt:
+		target := e.expr(s.target)
+		if s.key != nil {
+			target = "runtime.Addr(string(" + target + ") + \"#\" + " + e.expr(s.key) + ")"
+		}
+		for _, b := range s.body {
+			lit, opts := e.msgLit(b.msg)
+			e.p("hctx.Monitor(%s, %s)\n", target, strings.Join(append([]string{lit}, opts...), ", "))
+		}
 	case *gotoStmt:
 		e.p("if hstate != %q {\nhstate = %q\nhctx.RetryPostponed()\n}\n", s.state, s.state)
 	case *postponeStmt:

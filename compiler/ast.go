@@ -163,6 +163,15 @@ type (
 		body  []*sendStmt
 		p     pos
 	}
+	// monitorStmt is `monitor Target { ! Msg{...} }` or, for a keyed Target, `monitor
+	// Target(key) { ! Msg{...} }`: when that actor ends, by stop or by a crash, the self-sends
+	// in the body are delivered. It is how an actor finds out, without any link or hierarchy.
+	monitorStmt struct {
+		target expr // the actor, an identExpr
+		key    expr // the instance key of a keyed target, or nil
+		body   []*sendStmt
+		p      pos
+	}
 	// gotoStmt is `goto State`: the state changes once the handler ends.
 	gotoStmt struct {
 		state string
@@ -181,3 +190,4 @@ func (s *gotoStmt) position() pos     { return s.p }
 func (s *postponeStmt) position() pos { return s.p }
 func (s *stopStmt) position() pos     { return s.p }
 func (s *cueStmt) position() pos      { return s.p }
+func (s *monitorStmt) position() pos  { return s.p }

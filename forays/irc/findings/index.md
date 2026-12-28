@@ -24,7 +24,7 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [leg4-inputs.md](leg4-inputs.md) | 3 to 4 | M7 synthesis |
 | [archetypes.md](archetypes.md) | 4 | M3 to M5 notes |
 | [testing.md](testing.md) | 5 | M1 to M5 notes |
-| [lifecycle-failure.md](lifecycle-failure.md) | 6 | M7 review; crash model and orphan evidence (leg 4) |
+| [lifecycle-failure.md](lifecycle-failure.md) | 6 | M7 review; crash model, orphan evidence and monitors (leg 4) |
 | [boundaries.md](boundaries.md) | 7 | M7 review |
 | [distribution.md](distribution.md) | 8 | M7 hypotheses only |
 | [awkward-cases.md](awkward-cases.md) | all | M7 review |
