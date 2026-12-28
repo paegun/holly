@@ -168,7 +168,11 @@ Decided with the user, who named `Channels`/`Delivery` as the example: a global 
   `Delivery` and a nested actor cannot outlive its owner. The spawn panics on failure.
 - A top level `internal actor` (as the premise sketches for provisioners) is rejected: it
   has no owner to enforce privacy, and the premise's nodes-and-guild meaning of `internal`
-  (no cross-node mailbox) is not built. **Open question** for leg 8.
+  (no cross-node mailbox) is not built. **Decided (user, leg 4):** `internal` is visibility.
+  A top level `internal actor` is allowed in principle and is process-private; actors that
+  are not `internal`, top level or nested, are visible to other processes. An actor may send
+  to what it can see, and reply via `next` to what it was handed. It stays rejected until
+  multi-process holly (leg 8) gives the rule something to enforce. See `GLOSSARY.md`.
 - Not built: nested actors more than one level deep are parsed and resolved but untested
   beyond siblings; nested actors with their own Init environment (they get none).
 

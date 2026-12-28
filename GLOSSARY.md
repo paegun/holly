@@ -123,7 +123,7 @@ Open: starvation if timeouts are continuously due.
 | Form | Meaning |
 |---|---|
 | `actor Name : Archetype { }` | Actor playing an archetype (Coordinator, Projector, Statem, Saga, Fulfiller, ...). |
-| `internal actor` | No cross-node mailbox; only actors that `uses` it can message it. Manages its own state, optionally per user. |
+| `internal actor` | Visibility, not a kind of actor: an `internal` actor is not visible outside its scope. In a multi-process holly the scope is the process (see below); a nested one is also private to its owner. Only actors that `uses` it, and can see it, may message it directly; others reach it through `next`. Manages its own state, optionally per user. |
 | `uses X` | Declares that this actor may send to X, by name: `X ! Msg{...}`, or `next: X`. Required, and checked: X must be an actor of the compile set (or `extern actor X`), and a send to a compile-set actor must be to a message it handles. An actor's address is its name. |
 | `extern actor X` | X is an actor the Go side spawns (a driver, a codec); `uses X` may name it. Its messages are not checked. |
 | `(_ : Init) { }` | State initialisation handler. |
@@ -138,7 +138,18 @@ Open: starvation if timeouts are continuously due.
 | `stop` | End this instance. Messages still queued for it become dead letters, so no `closed` set is needed. |
 | `x = copy m` | Copies a message so fields (e.g. `next`) can be changed without altering `m`. **[inferred]** |
 | `(a, b) \in list { ... }` | Iterates a list of tuples, destructuring each. **[inferred]** |
-| `internal actor` nested in an actor | Private helper actor of the enclosing actor (e.g. `AckTracker`, mappers, IRC's `Delivery` inside `Channels`). Its address is its path (`Channels/Delivery`); a plain owner spawns it from its own Init, so it lives and dies with the owner; a keyed `Statem` owner spawns it once with the actor, and every instance shares it. Only the owner and the owner's other nested actors may name it. Implemented in `hollyc`; a top level `internal actor` is rejected for now. |
+| `internal actor` nested in an actor | Private helper actor of the enclosing actor (e.g. `AckTracker`, mappers, IRC's `Delivery` inside `Channels`). Its address is its path (`Channels/Delivery`); a plain owner spawns it from its own Init, so it lives and dies with the owner; a keyed `Statem` owner spawns it once with the actor, and every instance shares it. Only the owner and the owner's other nested actors may name it. Implemented in `hollyc`. |
+
+**Decision: a top level `internal actor` is allowed, and means process-private.** `internal`
+limits who can see an actor. An actor may send to an actor it can see, and may reply to an
+address it was handed (`next`) without seeing it. In a multi-process holly, top-level
+actors and nested actors that are not `internal` are visible to other processes; an
+`internal` actor, top level or nested, is not. Nested `internal` additionally restricts
+visibility to the owner and its other nested actors, which is what `hollyc` enforces today.
+A top level `internal actor` needs no owner for this: its scope is the process. Single
+process holly cannot tell the difference, so `hollyc` keeps rejecting it until the
+multi-process work (leg 8) gives the rule something to enforce. The premise's "no cross-node
+mailbox" is a consequence of this rule, not a separate one.
 
 Non-internal actors join the guild: one-size-fits-all supervision, distributed by
 configuration and by message `identifiers`.
