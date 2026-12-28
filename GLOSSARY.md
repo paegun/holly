@@ -91,7 +91,9 @@ conflicts with this premise.)
 
 ## Time
 
-`cue N unit { ... }` schedules the block. When the time elapses, the block's send
+`cue N unit { ... }` schedules the block, where `N unit` is a count and unit (`5 seconds`,
+`250 milliseconds`) or any `duration` value (`cue ping_period { ... }`). The body holds only
+self-sends. `cue` is the only delayed-send form, by design: one way to say it. When the time elapses, the block's send
 delivers an ordinary message (e.g. `Timeout`) to the actor, but through a separate
 queue: see Mailbox. There is no timer cancellation: a stale `Timeout` is consumed with
 no effect when its guard fails.
@@ -121,14 +123,35 @@ Open: starvation if timeouts are continuously due.
 | `internal actor` | No cross-node mailbox; only actors that `uses` it can message it. Manages its own state, optionally per user. |
 | `uses X` | Declares use of an internal actor, granting mailbox access. |
 | `(_ : Init) { }` | State initialisation handler. |
+| `(env : Init) { }` | Init that reads its configuration: `env` is a `map[string]string` given at spawn, like twelve-factor environment variables (`env["PING_PERIOD"]`). Richer only if proven necessary. |
 | `(m : T) when guard { }` | Handler with guard; first match wins. |
-| `(m : T) with x = expr when guard { }` | Binds `x` for the guard and body. **[inferred]** |
+| `(m : T) with x = expr when guard { }` | Binds `x` for the guard and body. Re-evaluated for every message in both, so it must be side-effect free. Confirmed. |
+| `(m : Group) { }` | **[interim]** `group G = A \| B` expands to one handler per member. An artifact of a singleton keyed by id; not expected to survive. |
+| `stash` / `unstash` | **[interim]** Defer the current message and replay deferred messages at the head of the mailbox in order (Akka-style). Expected to be superseded by first-class states with `gen_statem`-style postpone. |
 | `x = copy m` | Copies a message so fields (e.g. `next`) can be changed without altering `m`. **[inferred]** |
 | `(a, b) \in list { ... }` | Iterates a list of tuples, destructuring each. **[inferred]** |
 | `internal actor` nested in an actor | Private helper actor of the enclosing actor (e.g. `AckTracker`, mappers). Mappers are same-type projections that may drop fields. |
 
 Non-internal actors join the guild: one-size-fits-all supervision, distributed by
 configuration and by message `identifiers`.
+
+## Interop boundary
+
+`extern name(types) ret` declares a Go function that holly may call. It is the interop
+boundary: string handling and parsing that holly does not provide (for example `fold`,
+`parseDuration`) live in Go behind it. Types are `string`, `bool`, `int`, `address`,
+`duration`, `bytes` and `strings` (a list of string). Externs should not carry protocol
+structure, and addressing collaborators is meant to move out of externs into `uses`.
+
+## Lists, durations and operators
+
+- Lists: `[a, b]`, `L += e` (append), `L -= e` (first match), `#L`, `e \in L`, and the loop
+  `x \in L { ... }`.
+- **Enumeration order is a design requirement.** Replay must be deterministic, so iterating
+  a set or map directly is rejected today. Holly will need a deterministic enumerator, as
+  TLA+ has `DOMAIN` for the keys of a function. Not yet designed.
+- `duration` and `bytes` are types, used for externs, `cue` and message fields.
+- `+` (ints and strings), `-`, `<`, `>`, `<=`, `>=`.
 
 ## Sets and state (TLA+-inspired)
 

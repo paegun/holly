@@ -73,7 +73,8 @@ actor A : Coordinator {
     (m : CmdNick) when n[m.id] + 1 >= limit { unstash }
     (m : CmdNick) {
         n[m.id] += 1
-        ! PingDue{ id: m.id } after period
+        cue period { ! PingDue{ id: m.id } }
+        cue 2 seconds { ! PingDue{ id: m.id } }
         m.next ! Raw{ id: [m.id], verb: "N" + m.nick }
     }
 }`
@@ -89,6 +90,7 @@ actor A : Coordinator {
 		"hctx.UnstashAll()",
 		"((n[henv.ID()] + 1) >= limit)",
 		"hctx.CueSelf(period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))",
+		"hctx.CueSelf((2)*time.Second, &ircv1.PingDue{}",
 		"runtime.WithIdentifiers([]string{henv.ID()}...)",
 	} {
 		if !strings.Contains(string(out), want) {
@@ -106,6 +108,8 @@ func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 		{"guard not boolean", `(m : CmdNick) when m.nick {}`, "guard: string does not match bool"},
 		{"membership on a string", `(m : CmdNick) when m.nick \in m.nick {}`, `\in needs a set, a map or a list`},
 		{"literal with an unknown field", `(m : CmdQuit) { m.next ! Close{ nope: "x" } }`, "message Close has no field nope"},
+		{"cue with a non-self-send", `(m : CmdQuit) { cue 1 second { m.next ! Close{} } }`, "a cue body holds only self-sends"},
+		{"cue with a non-duration", `(m : CmdQuit) { cue "x" { ! Close{} } }`, "string does not match duration"},
 		{"uninferrable state", "(_ : Init) { s = {} }\n(m : CmdQuit) {}", "cannot infer the type of s"},
 		{"interpolation", `(m : CmdQuit) { m.next ! Close{ reason: "bye ${m.reason}" } }`, "interpolation is not supported yet"},
 		{"bad statement", `(m : CmdQuit) { 1 }`, "expected a send (!) or an assignment"},

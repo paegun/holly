@@ -67,6 +67,12 @@ type (
 		l, r expr
 		p    pos
 	}
+	// unitExpr is a count with a time unit, as in `5 seconds`.
+	unitExpr struct {
+		x    expr
+		unit string
+		p    pos
+	}
 	cardExpr struct {
 		x expr
 		p pos
@@ -101,6 +107,7 @@ func (e *fieldExpr) position() pos    { return e.p }
 func (e *indexExpr) position() pos    { return e.p }
 func (e *binaryExpr) position() pos   { return e.p }
 func (e *cardExpr) position() pos     { return e.p }
+func (e *unitExpr) position() pos     { return e.p }
 func (e *listExpr) position() pos     { return e.p }
 func (e *callExpr) position() pos     { return e.p }
 func (e *emptySetExpr) position() pos { return e.p }
@@ -126,8 +133,14 @@ type (
 	sendStmt struct {
 		target expr
 		msg    *msgLit
-		after  expr // self-send only: deliver after this duration
 		p      pos
+	}
+	// cueStmt is `cue d { ! Msg{...} }`: the self-sends in the body are delivered after d,
+	// through the timeout queue.
+	cueStmt struct {
+		after expr
+		body  []*sendStmt
+		p     pos
 	}
 	// stashStmt is `stash` or `unstash`.
 	stashStmt struct {
@@ -140,3 +153,4 @@ func (s *assignStmt) position() pos { return s.p }
 func (s *sendStmt) position() pos   { return s.p }
 func (s *forStmt) position() pos    { return s.p }
 func (s *stashStmt) position() pos  { return s.p }
+func (s *cueStmt) position() pos    { return s.p }

@@ -106,6 +106,9 @@ func (e *emitter) expr(x expr) string {
 			args[i] = e.expr(a)
 		}
 		return x.name + "(" + strings.Join(args, ", ") + ")"
+	case *unitExpr:
+		e.usesTime = true
+		return "(" + e.expr(x.x) + ") * time." + x.unit
 	case *cardExpr:
 		return "len(" + e.expr(x.x) + ")"
 	case *emptySetExpr, *emptyMapExpr:
@@ -202,14 +205,15 @@ func (e *emitter) stmt(s stmt) {
 		lit, opts := e.msgLit(s.msg)
 		args := append([]string{lit}, opts...)
 		if s.target == nil {
-			if s.after != nil {
-				e.p("hctx.CueSelf(%s, %s)\n", e.expr(s.after), strings.Join(args, ", "))
-				return
-			}
 			e.p("hctx.SendSelf(%s)\n", strings.Join(args, ", "))
 			return
 		}
 		e.p("hctx.Send(%s, %s)\n", e.expr(s.target), strings.Join(args, ", "))
+	case *cueStmt:
+		for _, b := range s.body {
+			lit, opts := e.msgLit(b.msg)
+			e.p("hctx.CueSelf(%s, %s)\n", e.expr(s.after), strings.Join(append([]string{lit}, opts...), ", "))
+		}
 	case *stashStmt:
 		if s.unstash {
 			e.p("hctx.UnstashAll()\n")

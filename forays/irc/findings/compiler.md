@@ -92,8 +92,11 @@ What the grammar needed:
   to `conns` with `id: connId`). State is deleted on close except the `closed` set, which
   grows one entry per connection, like the arbiter's.
 - **`stash` / `unstash` statements**, mapping to `Ctx.Stash` / `UnstashAll`.
-- **`! Msg{..} after d`** is a timer cue to self (`CueSelf`). `duration` is a type, usable
-  only as an extern result or the `after` operand.
+- **`cue d { ! Msg{..} }`** is a timer cue to self (`CueSelf`); `d` is a `duration` or a
+  count and unit (`5 seconds`). I first built a trailing `! Msg{..} after d` and the user
+  removed it: two spellings of one thing hurt comprehension, and `cue` marks the delay at
+  the head of the statement. `duration` is a type, usable only as an extern result or a
+  `cue` operand.
 - **Configuration is the Init message's environment.** `(env : Init)` receives `env`, a
   string-to-string map like the environment of a twelve-factor app, passed at spawn
   (`runtime.WithEnv`). `Connection` reads `PING_PERIOD` and `MAX_MISSED` and keeps them in

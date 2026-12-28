@@ -51,7 +51,7 @@ actor Connection : Coordinator {
     (m : ConnOpened) {
         nick[m.id] = "*"
         missed[m.id] = 0
-        ! PingDue{ id: m.id } after ping_period
+        cue ping_period { ! PingDue{ id: m.id } }
     }
 
     // Any inbound frame proves liveness, including PONG.
@@ -78,7 +78,7 @@ actor Connection : Coordinator {
     (m : PingDue) {
         missed[m.id] += 1
         codecAddr() ! Raw{ id: m.id, next: driverAddr(), verb: "PING", params: [serverHost()] }
-        ! PingDue{ id: m.id } after ping_period
+        cue ping_period { ! PingDue{ id: m.id } }
     }
     (m : Close) {
         channelsAddr() ! Departed{ id: joined[m.id], conn_id: m.id, nick: nick[m.id], reason: m.reason }

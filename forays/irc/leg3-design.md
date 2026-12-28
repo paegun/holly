@@ -230,8 +230,8 @@ what to emit. It is not a decision to skip the compiler.
 | M3 ✅ | Hand-written `Codec`, `NickRegistry`, `Channel`, `Connection` on runtime + driver | S2 to S4 in-memory integration tests |
 | M4 ✅ | End-to-end over real TCP, two clients | exit criterion passes |
 | M5 ✅ | `CloseArbiter`, ping and SendQ paths | S6, S7, P11 tests |
-| M6 ✅ | Compiler for the subset, regenerate M3/M5 actors. Staged: 6a `CloseArbiter` + `NickRegistry` ✅, 6b `Channels` ✅, 6c `Connection` ✅ (singleton with per-id maps, `stash`/`unstash`, `after`, the Init environment, groups, `extern`). See `findings/compiler.md` | same tests pass on compiled output |
-| M7 | Findings review, feed leg 4 | findings files updated |
+| M6 ✅ | Compiler for the subset, regenerate M3/M5 actors. Staged: 6a `CloseArbiter` + `NickRegistry` ✅, 6b `Channels` ✅, 6c `Connection` ✅ (singleton with per-id maps, `stash`/`unstash`, `cue`, the Init environment, groups, `extern`). See `findings/compiler.md` | same tests pass on compiled output |
+| M7 ✅ | Findings review, feed leg 4 | findings files updated (`findings/leg4-inputs.md`, boundaries, lifecycle, awkward cases, distribution, index) |
 
 M6 comes after M4 on purpose (integrate first). If the compiler cannot reproduce M3/M5
 behavior, that is a finding.

@@ -276,16 +276,42 @@ func (p *parser) block() []stmt {
 	return out
 }
 
+var timeUnits = map[string]string{
+	"nanoseconds": "Nanosecond", "microseconds": "Microsecond", "milliseconds": "Millisecond",
+	"seconds": "Second", "minutes": "Minute", "hours": "Hour",
+	"nanosecond": "Nanosecond", "microsecond": "Microsecond", "millisecond": "Millisecond",
+	"second": "Second", "minute": "Minute", "hour": "Hour",
+}
+
+// cue parses `cue <duration> { ! Msg{...} }`, where the duration is a duration value or a
+// count and unit such as `5 seconds`.
+func (p *parser) cue(start token) stmt {
+	d := p.expr()
+	if t := p.cur(); t.kind == tkIdent && timeUnits[t.text] != "" {
+		p.next()
+		d = &unitExpr{x: d, unit: timeUnits[t.text], p: t.pos}
+	}
+	s := &cueStmt{after: d, p: start.pos}
+	for _, b := range p.block() {
+		send, ok := b.(*sendStmt)
+		if !ok || send.target != nil {
+			p.fail(start, "a cue body holds only self-sends (! Msg{...})")
+		}
+		s.body = append(s.body, send)
+	}
+	return s
+}
+
 func (p *parser) stmt() stmt {
 	start := p.cur()
 	if p.isSym("!") {
 		p.next()
 		s := &sendStmt{msg: p.msgLiteral(), p: start.pos}
-		if p.isWord("after") {
-			p.next()
-			s.after = p.expr()
-		}
 		return s
+	}
+	if p.isWord("cue") {
+		p.next()
+		return p.cue(start)
 	}
 	if (p.isWord("stash") || p.isWord("unstash")) && p.endsStmt(p.i+1) {
 		p.next()

@@ -202,6 +202,9 @@ func (c *checker) expr(e expr) *typ {
 		}
 		c.unify(e.key.position(), xt.a, kt, "map key")
 		return c.record(e, xt.b)
+	case *unitExpr:
+		c.unify(e.x.position(), c.expr(e.x), tInt, "a count of "+e.unit)
+		return c.record(e, tDur)
 	case *cardExpr:
 		xt := c.expr(e.x).find()
 		if xt.k != kSet && xt.k != kMap && xt.k != kList {
@@ -360,8 +363,10 @@ func (c *checker) stmt(s stmt) {
 			c.unify(s.target.position(), c.expr(s.target), tAddr, "send target")
 		}
 		c.msgLit(s.msg)
-		if s.after != nil {
-			c.unify(s.after.position(), c.expr(s.after), tDur, "after")
+	case *cueStmt:
+		c.unify(s.after.position(), c.expr(s.after), tDur, "cue")
+		for _, b := range s.body {
+			c.stmt(b)
 		}
 	case *stashStmt:
 	case *assignStmt:

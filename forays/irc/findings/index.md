@@ -20,10 +20,12 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [survey-erlirc.md](survey-erlirc.md) | 1 | surveyed |
 | [scenarios.md](scenarios.md) | 2 | reviewed |
 | [tcpsentinel-driver.md](tcpsentinel-driver.md) | 3 | M2 notes |
-| [archetypes.md](archetypes.md) | 4 | M3 notes |
-| [testing.md](testing.md) | 5 | M1 to M3 notes |
-| [lifecycle-failure.md](lifecycle-failure.md) | 6 | not started |
-| [boundaries.md](boundaries.md) | 7 | not started |
-| [distribution.md](distribution.md) | 8 | not started |
-| [awkward-cases.md](awkward-cases.md) | all | not started |
+| [compiler.md](compiler.md) | 3 | M6 notes |
+| [leg4-inputs.md](leg4-inputs.md) | 3 to 4 | M7 synthesis |
+| [archetypes.md](archetypes.md) | 4 | M3 to M5 notes |
+| [testing.md](testing.md) | 5 | M1 to M5 notes |
+| [lifecycle-failure.md](lifecycle-failure.md) | 6 | M7 review; crashes untested |
+| [boundaries.md](boundaries.md) | 7 | M7 review |
+| [distribution.md](distribution.md) | 8 | M7 hypotheses only |
+| [awkward-cases.md](awkward-cases.md) | all | M7 review |
 | [retrospective.md](retrospective.md) | 9 | not started |
