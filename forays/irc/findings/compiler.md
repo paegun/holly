@@ -91,7 +91,7 @@ What the grammar needed:
   `conn_id`; `Joined` gained `channel` and `id` = conn id; `Channels` and `Delivery` send
   to `conns` with `id: connId`). State is deleted on close except the `closed` set, which
   grows one entry per connection, like the arbiter's.
-- **`stash` / `unstash` statements**, mapping to `Ctx.Stash` / `UnstashAll`.
+- **`stash` / `unstash` statements**, mapping to `Ctx.Stash` / `UnstashAll`. *Removed by the first-class statem work below.*
 - **`cue d { ! Msg{..} }`** is a timer cue to self (`CueSelf`); `d` is a `duration` or a
   count and unit (`5 seconds`). I first built a trailing `! Msg{..} after d` and the user
   removed it: two spellings of one thing hurt comprehension, and `cue` marks the delay at
@@ -168,3 +168,30 @@ Decided with the user, who named `Channels`/`Delivery` as the example: a global 
   (no cross-node mailbox) is not built. **Open question** for leg 8.
 - Not built: nested actors more than one level deep are parsed and resolved but untested
   beyond siblings; nested actors with their own Init environment (they get none).
+
+## Leg 4: first-class statems (keyed instances)
+`Connection` is now `actor Connection : Statem` with states `Unregistered`, `Claiming` and
+`Registered`, and `stash`/`unstash` are gone from the compiler, the runtime and the glossary.
+- **Runtime.** `System.SpawnKeyed(addr, Keyed{New, Creates})`. A message to a keyed address
+  with exactly one identifier goes to the instance `addr#key`. A message for which `Creates`
+  is true starts the instance (its `Init` runs with the spawn env before it is scheduled);
+  any other message for a missing key, or one without exactly one identifier, is a dead
+  letter. `Ctx.Postpone`/`RetryPostponed`/`Stop` replace `Stash`/`UnstashAll`. A stopped
+  instance's queued messages and timers become dead letters. Instances are ordinary entries
+  in the runnable list, so `Sim`, the chooser, the trace and `Runner` needed no change.
+- **Compiler.** `initial`, `state`, `creates`, `goto`, `postpone`, `stop`. Checked: states,
+  `initial`, a `creates` handler and the statem statements only in a `: Statem` actor; the
+  initial state and `goto` targets exist; no duplicate states; no nested actors in a Statem.
+  Emission is flat: a state handler gets a guard on a `hstate` closure variable, state
+  handlers precede shared ones, and `goto` retries postponed mail only when the state differs.
+  The constructor returns `runtime.Keyed`, and `New` re-declares the variables, so state is
+  per key.
+- **Effect on `Connection`.** The id-keyed maps and sets (`nick`, `pending`, `claimed`,
+  `has_user`, `registered`, `joined`, `missed`, `closed`) are plain variables; "registered"
+  is a state, not a set; the stash is per instance (the O(pending) replay is gone); `closed`
+  and its unbounded growth are gone because late messages are dead letters.
+- **Evidence.** All tests pass with `-race`, `-count=15` on `examples/irc`; replacing the
+  `Claiming` postpone with a no-op fails the pipelining and e2e tests.
+- **Not built.** `Closing` as a state (`stop` suffices), per-state `Init`/enter actions,
+  postpone limits, and applying the form to `NickRegistry`/`Channels` (they are keyed by a
+  name rather than an instance lifecycle).

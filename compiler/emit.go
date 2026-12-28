@@ -25,7 +25,7 @@ func (e *emitter) p(format string, args ...any) { fmt.Fprintf(&e.b, format, args
 // ident makes a Go identifier from a holly name, avoiding Go keywords and names the
 // generated code uses itself.
 func ident(name string) string {
-	if gotoken.IsKeyword(name) || name == "hctx" || name == "henv" || name == "m" || name == "runtime" || name == "len" || name == "delete" {
+	if gotoken.IsKeyword(name) || name == "hstate" || name == "hctx" || name == "henv" || name == "m" || name == "runtime" || name == "len" || name == "delete" {
 		return name + "_"
 	}
 	return name
@@ -217,12 +217,12 @@ func (e *emitter) stmt(s stmt) {
 			lit, opts := e.msgLit(b.msg)
 			e.p("hctx.CueSelf(%s, %s)\n", e.expr(s.after), strings.Join(append([]string{lit}, opts...), ", "))
 		}
-	case *stashStmt:
-		if s.unstash {
-			e.p("hctx.UnstashAll()\n")
-		} else {
-			e.p("hctx.Stash()\n")
-		}
+	case *gotoStmt:
+		e.p("if hstate != %q {\nhstate = %q\nhctx.RetryPostponed()\n}\n", s.state, s.state)
+	case *postponeStmt:
+		e.p("hctx.Postpone()\n")
+	case *stopStmt:
+		e.p("hctx.Stop()\n")
 	case *assignStmt:
 		e.assign(s)
 	case *forStmt:
@@ -273,7 +273,20 @@ func goName(path string) string { return strings.ReplaceAll(path, "/", "_") }
 
 func (e *emitter) actor(a *actor) {
 	fn := goName(a.path)
-	e.p("// %s is compiled from %s.\nfunc %s() runtime.Actor {\n", fn, e.src, fn)
+	statem := a.archetype == "Statem"
+	if statem {
+		var creates []string
+		for _, h := range a.handlers {
+			if h.creates {
+				creates = append(creates, "runtime.Is[*"+e.msgType(h.msg)+"]")
+			}
+		}
+		e.p("// %s is compiled from %s. It has one instance per key.\nfunc %s() runtime.Keyed {\n", fn, e.src, fn)
+		e.p("return runtime.Keyed{\nCreates: runtime.AnyOf(%s),\nNew: func() runtime.Actor {\n", strings.Join(creates, ", "))
+		e.p("hstate := %q\n_ = hstate\n", a.initial)
+	} else {
+		e.p("// %s is compiled from %s.\nfunc %s() runtime.Actor {\n", fn, e.src, fn)
+	}
 	if len(e.ck.order) > 0 {
 		e.p("var (\n")
 		for _, name := range e.ck.order {
@@ -301,7 +314,12 @@ func (e *emitter) actor(a *actor) {
 		e.h = h
 		mt := e.msgType(h.msg)
 		guard := "nil"
-		if h.guard != nil {
+		switch {
+		case h.state != "" && h.guard != nil:
+			guard = fmt.Sprintf("func(m *%s, henv runtime.Envelope) bool { if hstate != %q {\nreturn false\n}\n%sreturn %s }", mt, h.state, e.withs(h), e.expr(h.guard))
+		case h.state != "":
+			guard = fmt.Sprintf("func(m *%s, henv runtime.Envelope) bool { return hstate == %q }", mt, h.state)
+		case h.guard != nil:
 			guard = fmt.Sprintf("func(m *%s, henv runtime.Envelope) bool { %sreturn %s }", mt, e.withs(h), e.expr(h.guard))
 		}
 		e.p("runtime.On(%s, func(hctx *runtime.Ctx, m *%s, henv runtime.Envelope) {\n%s", guard, mt, e.withs(h))
@@ -309,6 +327,10 @@ func (e *emitter) actor(a *actor) {
 			e.stmt(s)
 		}
 		e.p("}),\n")
+	}
+	if statem {
+		e.p("},\n}\n},\n}\n}\n\n")
+		return
 	}
 	e.p("},\n}\n}\n\n")
 }

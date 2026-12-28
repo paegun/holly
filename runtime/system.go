@@ -7,8 +7,9 @@ import (
 )
 
 type entry struct {
-	actor Actor
-	mb    mailbox
+	actor    Actor
+	mb       mailbox
+	starting bool // a keyed instance whose Init has not finished; it is not scheduled yet
 }
 
 // System holds actors and their mailboxes. Delivery into a mailbox is safe for
@@ -19,13 +20,14 @@ type System struct {
 	mu     sync.Mutex
 	clock  Clock
 	actors map[Addr]*entry
+	keyed  map[Addr]keyedEntry
 	order  []Addr
 	dead   []Envelope
 	wake   chan struct{} // signalled on every delivery, for the Runner
 }
 
 func NewSystem(clock Clock) *System {
-	return &System{clock: clock, actors: map[Addr]*entry{}, wake: make(chan struct{}, 1)}
+	return &System{clock: clock, actors: map[Addr]*entry{}, keyed: map[Addr]keyedEntry{}, wake: make(chan struct{}, 1)}
 }
 
 // Spawn registers an actor and runs its Init, giving it the environment from WithEnv.
@@ -48,6 +50,65 @@ func (s *System) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
 	return nil
 }
 
+type keyedEntry struct {
+	k   Keyed
+	env Env
+}
+
+// SpawnKeyed registers a keyed actor at addr, which has no instances until a creating
+// message arrives. An instance lives at addr#key.
+func (s *System) SpawnKeyed(addr Addr, k Keyed, opts ...SpawnOption) error {
+	var cfg spawnConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.actors[addr]; ok {
+		return fmt.Errorf("runtime: actor %q already exists", addr)
+	}
+	if _, ok := s.keyed[addr]; ok {
+		return fmt.Errorf("runtime: actor %q already exists", addr)
+	}
+	s.keyed[addr] = keyedEntry{k: k, env: cfg.env}
+	return nil
+}
+
+// route finds the entry for env, creating a keyed instance if env creates one. It reports
+// the address the message belongs to. s.mu must be held. When it creates an instance, the
+// caller must call start after unlocking.
+func (s *System) route(env Envelope) (addr Addr, e *entry, fresh *keyedEntry) {
+	if e, ok := s.actors[env.Receiver]; ok {
+		return env.Receiver, e, nil
+	}
+	k, ok := s.keyed[env.Receiver]
+	if !ok || len(env.Identifiers) != 1 {
+		return "", nil, nil
+	}
+	inst := Addr(string(env.Receiver) + "#" + env.Identifiers[0])
+	if e, ok := s.actors[inst]; ok {
+		return inst, e, nil
+	}
+	if !k.k.Creates(env.Payload) {
+		return "", nil, nil
+	}
+	e = &entry{actor: k.k.New(), starting: true}
+	s.actors[inst] = e
+	s.order = append(s.order, inst)
+	return inst, e, &k
+}
+
+// start runs the Init of a keyed instance created by route, then lets it be scheduled.
+func (s *System) start(addr Addr, e *entry, k *keyedEntry) {
+	if e.actor.Init != nil {
+		e.actor.Init(&Ctx{sys: s, self: addr}, k.env)
+	}
+	s.mu.Lock()
+	e.starting = false
+	s.signal()
+	s.mu.Unlock()
+}
+
 // Send injects a message from outside any actor, for example from a driver.
 func (s *System) Send(env Envelope) { s.deliver(env) }
 
@@ -60,16 +121,21 @@ func (s *System) DeadLetters() []Envelope {
 
 func (s *System) deliver(env Envelope) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, ok := s.actors[env.Receiver]
-	if !ok {
+	addr, e, fresh := s.route(env)
+	if e == nil {
 		s.dead = append(s.dead, env)
+		s.mu.Unlock()
 		return
 	}
 	e.mb.push(env)
 	s.signal()
+	s.mu.Unlock()
+	if fresh != nil {
+		s.start(addr, e, fresh)
+	}
 }
 
+// deliverTimer queues a cue. A cue is addressed to its own instance, so it never creates one.
 func (s *System) deliverTimer(due time.Time, env Envelope) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -96,7 +162,7 @@ func (s *System) runnable() []Addr {
 	now := s.clock.Now()
 	var out []Addr
 	for _, a := range s.order {
-		if s.actors[a].mb.ready(now) {
+		if e := s.actors[a]; !e.starting && e.mb.ready(now) {
 			out = append(out, a)
 		}
 	}
@@ -109,7 +175,7 @@ func (s *System) nextDue() (time.Time, bool) {
 	var best time.Time
 	found := false
 	for _, a := range s.order {
-		if d, ok := s.actors[a].mb.nextDue(); ok && (!found || d.Before(best)) {
+		if d, ok := s.actors[a].mb.nextDue(); ok && !s.actors[a].starting && (!found || d.Before(best)) {
 			best, found = d, true
 		}
 	}
@@ -132,5 +198,23 @@ func (s *System) step(addr Addr) (Envelope, bool) {
 			break
 		}
 	}
+	if c.stopped {
+		s.remove(addr)
+	}
 	return env, true
+}
+
+// remove drops a stopped actor and turns what was still queued for it into dead letters.
+func (s *System) remove(addr Addr) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.actors[addr]
+	delete(s.actors, addr)
+	for i, a := range s.order {
+		if a == addr {
+			s.order = append(s.order[:i:i], s.order[i+1:]...)
+			break
+		}
+	}
+	s.dead = append(s.dead, e.mb.drain()...)
 }

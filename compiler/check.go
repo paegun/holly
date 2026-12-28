@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -425,7 +426,15 @@ func (c *checker) stmt(s stmt) {
 		for _, b := range s.body {
 			c.stmt(b)
 		}
-	case *stashStmt:
+	case *gotoStmt:
+		c.statemOnly(s.p, "goto")
+		if !slices.Contains(c.self.states, s.state) {
+			c.fail(s.p, "goto %s: actor %s has no such state", s.state, c.self.name)
+		}
+	case *postponeStmt:
+		c.statemOnly(s.p, "postpone")
+	case *stopStmt:
+		c.statemOnly(s.p, "stop")
 	case *assignStmt:
 		c.assign(s)
 	case *forStmt:
@@ -539,6 +548,44 @@ func resolved(t *typ) bool {
 	return true
 }
 
+func (c *checker) statemOnly(p pos, what string) {
+	if c.self.archetype != "Statem" {
+		c.fail(p, "%s is for a Statem actor (declare it `actor %s : Statem`)", what, c.self.name)
+	}
+}
+
+// statem checks the shape of a Statem and that only a Statem uses state forms.
+func statem(fname string, a *actor) {
+	fail := func(p pos, format string, args ...any) {
+		panic(&Error{fname, p, fmt.Sprintf(format, args...)})
+	}
+	creates := false
+	for _, h := range a.handlers {
+		creates = creates || h.creates
+		if h.creates && a.archetype != "Statem" {
+			fail(h.pos, "creates is for a Statem actor, which has one instance per key")
+		}
+	}
+	if a.archetype != "Statem" {
+		if len(a.states) > 0 || a.initial != "" {
+			fail(a.pos, "states are for a Statem actor (declare it `actor %s : Statem`)", a.name)
+		}
+		return
+	}
+	switch {
+	case len(a.states) == 0:
+		fail(a.pos, "Statem %s has no states", a.name)
+	case a.initial == "":
+		fail(a.pos, "Statem %s needs an `initial` state", a.name)
+	case !slices.Contains(a.states, a.initial):
+		fail(a.pos, "Statem %s: initial state %s is not declared", a.name, a.initial)
+	case !creates:
+		fail(a.pos, "Statem %s has no handler marked `creates`, so no instance could ever start", a.name)
+	case len(a.children) > 0:
+		fail(a.pos, "Statem %s cannot own nested actors", a.name)
+	}
+}
+
 // handles reports whether a has a handler for the message type.
 func handles(a *actor, msg string) bool {
 	for _, h := range a.handlers {
@@ -569,6 +616,7 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 		extActs[x.name] = true
 	}
 	for _, a := range f.all {
+		statem(fname, a)
 		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs,
 			self: a, uses: map[string]bool{}, peers: peers, extActs: extActs, refs: map[*identExpr]string{}}
 		for _, u := range a.uses {

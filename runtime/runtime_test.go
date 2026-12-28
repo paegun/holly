@@ -1,11 +1,13 @@
 package runtime
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
 	ircv1 "github.com/paegun/holly/proto/irc/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 var t0 = time.Unix(0, 0).UTC()
@@ -289,7 +291,7 @@ func TestRunnerDeliversMessagesAndFiresCuesOnTheRealClock(t *testing.T) {
 	}
 }
 
-func TestUnstashAllRestoresStashedMessagesInOrderAheadOfLaterArrivals(t *testing.T) {
+func TestRetryPostponedRestoresPostponedMessagesInOrderAheadOfLaterArrivals(t *testing.T) {
 	sim := NewSim(nil)
 	var seen []string
 	waiting := true
@@ -297,11 +299,11 @@ func TestUnstashAllRestoresStashedMessagesInOrderAheadOfLaterArrivals(t *testing
 		On(nil, func(c *Ctx, m *ircv1.Decide, _ Envelope) { // the awaited reply
 			waiting = false
 			seen = append(seen, "decide")
-			c.UnstashAll()
+			c.RetryPostponed()
 		}),
 		func(c *Ctx, env Envelope) bool {
 			if waiting {
-				c.Stash()
+				c.Postpone()
 				return true
 			}
 			seen = append(seen, env.Payload.(*ircv1.Say).Text)
@@ -343,5 +345,81 @@ func TestInitReadsTheSpawnEnvironment(t *testing.T) {
 	}
 	if none["PING_PERIOD"] != "" {
 		t.Errorf("an actor spawned without WithEnv saw %v", none)
+	}
+}
+
+func keyedCounter(seen *[]string) Keyed {
+	return Keyed{
+		Creates: Is[*ircv1.Decide],
+		New: func() Actor {
+			n := 0 // per instance
+			return Actor{Handlers: []Handler{
+				On(nil, func(c *Ctx, _ *ircv1.Decide, env Envelope) {
+					n++
+					*seen = append(*seen, fmt.Sprintf("%s:%d", env.ID(), n))
+				}),
+				On(nil, func(c *Ctx, m *ircv1.Say, env Envelope) {
+					if m.Text == "stop" {
+						c.Stop()
+					}
+				}),
+			}}
+		},
+	}
+}
+
+func TestKeyedActorsHaveOneInstancePerKeyCreatedByAStartMessage(t *testing.T) {
+	sim := NewSim(nil)
+	var seen []string
+	if err := sim.Sys.SpawnKeyed("k", keyedCounter(&seen)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(p proto.Message, id string) {
+		sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{id}, Payload: p})
+	}
+	send(&ircv1.Say{}, "a") // no instance yet, and Say does not create one
+	send(&ircv1.Decide{}, "a")
+	send(&ircv1.Decide{}, "b")
+	send(&ircv1.Decide{}, "a")
+	sim.RunUntilIdle()
+	if want := []string{"a:1", "a:2", "b:1"}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("got %q, want %q: state is per key", seen, want)
+	}
+	if dead := sim.Sys.DeadLetters(); len(dead) != 1 {
+		t.Fatalf("want the one message for a missing instance in dead letters, got %d", len(dead))
+	}
+
+	send(&ircv1.Say{Text: "stop"}, "a")
+	send(&ircv1.Say{Text: "late"}, "a")
+	sim.RunUntilIdle()
+	if dead := sim.Sys.DeadLetters(); len(dead) != 2 {
+		t.Fatalf("a message after stop should be a dead letter, got %d dead", len(dead))
+	}
+	send(&ircv1.Decide{}, "b")
+	send(&ircv1.Decide{}, "a") // a creating message after stop starts a fresh instance
+	sim.RunUntilIdle()
+	if want := []string{"a:1", "a:2", "b:1", "b:2", "a:1"}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("got %q, want %q", seen, want)
+	}
+}
+
+func TestStopSendsQueuedMessagesToDeadLetters(t *testing.T) {
+	sim := NewSim(nil)
+	var seen []string
+	if err := sim.Sys.SpawnKeyed("k", keyedCounter(&seen)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(p proto.Message) {
+		sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Payload: p})
+	}
+	send(&ircv1.Decide{})
+	send(&ircv1.Say{Text: "stop"})
+	send(&ircv1.Decide{}) // queued behind the stop
+	sim.RunUntilIdle()
+	if want := []string{"a:1"}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("got %q, want %q", seen, want)
+	}
+	if dead := sim.Sys.DeadLetters(); len(dead) != 1 {
+		t.Fatalf("want the queued Decide in dead letters, got %d", len(dead))
 	}
 }

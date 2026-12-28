@@ -68,6 +68,8 @@ type Ctx struct {
 	sys  *System
 	self Addr
 	cur  Envelope
+
+	stopped bool
 }
 
 func (c *Ctx) Self() Addr     { return c.self }
@@ -108,23 +110,55 @@ func (c *Ctx) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
 	return c.sys.Spawn(addr, a, opts...)
 }
 
-// Stash sets the message being handled aside, to be handled later by UnstashAll. It is how
-// an actor that is waiting for one particular reply defers everything else without
-// reordering it (Erlang's selective receive, in Akka's form).
-func (c *Ctx) Stash() {
+// Postpone sets the message being handled aside until the actor's state changes, as
+// gen_statem's postpone action does. It is how a state that is waiting for one particular
+// reply defers everything else without reordering it.
+func (c *Ctx) Postpone() {
 	c.sys.mu.Lock()
 	defer c.sys.mu.Unlock()
 	e := c.sys.actors[c.self]
-	e.mb.stash = append(e.mb.stash, c.cur)
+	e.mb.postponed = append(e.mb.postponed, c.cur)
 }
 
-// UnstashAll returns stashed messages to the head of the mailbox in their original order,
-// ahead of messages that arrived meanwhile.
-func (c *Ctx) UnstashAll() {
+// RetryPostponed returns postponed messages to the head of the mailbox in their original
+// order, ahead of messages that arrived meanwhile. Compiled holly calls it when a goto
+// changes the state, and only then.
+func (c *Ctx) RetryPostponed() {
 	c.sys.mu.Lock()
 	defer c.sys.mu.Unlock()
-	c.sys.actors[c.self].mb.unstashAll()
+	c.sys.actors[c.self].mb.retryPostponed()
 	c.sys.signal()
+}
+
+// Stop ends this actor once the current handler returns. Messages still queued for it
+// become dead letters.
+func (c *Ctx) Stop() { c.stopped = true }
+
+// Keyed is an actor with one instance per key, for a state machine per entity. The key is
+// the single identifier of a message sent to Addr. A message for which Creates reports
+// true starts the instance if there is none; any other message for a missing instance is
+// a dead letter. New is called once per instance, so state in its closure is per key.
+type Keyed struct {
+	New     func() Actor
+	Creates func(payload proto.Message) bool
+}
+
+// AnyOf combines tests made with Is.
+func AnyOf(tests ...func(proto.Message) bool) func(proto.Message) bool {
+	return func(p proto.Message) bool {
+		for _, t := range tests {
+			if t(p) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// Is reports whether payload is a T. Compiled holly builds Keyed.Creates from it.
+func Is[T proto.Message](payload proto.Message) bool {
+	_, ok := payload.(T)
+	return ok
 }
 
 // Has reports whether k is a key of m. Compiled holly uses it for `k \in M` and for set

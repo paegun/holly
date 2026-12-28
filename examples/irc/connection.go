@@ -13,7 +13,7 @@ const (
 	CodecAddr    runtime.Addr = "Codec"
 	NicksAddr    runtime.Addr = "NickRegistry"
 	ChannelsAddr runtime.Addr = "Channels"
-	// ConnsAddr is the Connection actor: the driver publishes its events here, keyed by connection id.
+	// ConnsAddr is the Connection actor, one instance per connection id: the driver publishes its events here.
 	ConnsAddr runtime.Addr = "Connection"
 	// CloserAddr is the CloseArbiter.
 	CloserAddr runtime.Addr = "CloseArbiter"
@@ -56,11 +56,10 @@ func StartWith(sys *runtime.System, opts Options) error {
 		{NicksAddr, NickRegistry(), nil},
 		{ChannelsAddr, Channels(), nil},
 		{CloserAddr, CloseArbiter(), nil},
-		{ConnsAddr, Connection(), opts.env()},
 	} {
 		if err := sys.Spawn(sp.addr, sp.a, runtime.WithEnv(sp.env)); err != nil {
 			return err
 		}
 	}
-	return nil
+	return sys.SpawnKeyed(ConnsAddr, Connection(), runtime.WithEnv(opts.env()))
 }

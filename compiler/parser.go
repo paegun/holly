@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -144,6 +145,10 @@ func (p *parser) file_() *file {
 	walk = func(a *actor) {
 		f.all = append(f.all, a)
 		a.handlers = p.expandGroups(f, a.handlers)
+		// A state's own handlers are tried before the ones every state shares.
+		sort.SliceStable(a.handlers, func(i, j int) bool {
+			return a.handlers[i].state != "" && a.handlers[j].state == ""
+		})
 		for _, c := range a.children {
 			walk(c)
 		}
@@ -245,6 +250,36 @@ func (p *parser) actor(parent *actor) *actor {
 			p.next()
 			pos := p.cur().pos
 			a.uses = append(a.uses, usesDecl{name: p.actorRef(), pos: pos})
+		case p.isWord("initial"):
+			p.next()
+			if a.initial != "" {
+				p.fail(p.cur(), "actor %s has two initial states", a.name)
+			}
+			a.initial = p.ident("state name").text
+		case p.isWord("state"):
+			p.next()
+			name := p.ident("state name")
+			for _, s := range a.states {
+				if s == name.text {
+					p.fail(name, "actor %s has two states named %s", a.name, s)
+				}
+			}
+			a.states = append(a.states, name.text)
+			p.expectSym("{")
+			p.skipNLs()
+			for !p.isSym("}") {
+				if !p.isSym("(") {
+					p.fail(p.cur(), "expected a handler in state %s, found %s", name.text, describe(p.cur()))
+				}
+				h := p.handler()
+				if h.msg == "Init" {
+					p.fail(p.cur(), "Init belongs to the actor, not to a state")
+				}
+				h.state = name.text
+				a.handlers = append(a.handlers, h)
+				p.skipNLs()
+			}
+			p.expectSym("}")
 		case p.isWord("internal"):
 			p.next()
 			a.children = append(a.children, p.actor(a))
@@ -291,6 +326,10 @@ func (p *parser) handler() *handler {
 	p.expectSym(":")
 	h.msg = p.ident("message type").text
 	p.expectSym(")")
+	if p.isWord("creates") {
+		p.next()
+		h.creates = true
+	}
 	for p.isWord("with") {
 		w := p.next()
 		name := p.ident("name")
@@ -361,9 +400,17 @@ func (p *parser) stmt() stmt {
 		p.next()
 		return p.cue(start)
 	}
-	if (p.isWord("stash") || p.isWord("unstash")) && p.endsStmt(p.i+1) {
+	if p.isWord("postpone") && p.endsStmt(p.i+1) {
 		p.next()
-		return &stashStmt{unstash: start.text == "unstash", p: start.pos}
+		return &postponeStmt{p: start.pos}
+	}
+	if p.isWord("stop") && p.endsStmt(p.i+1) {
+		p.next()
+		return &stopStmt{p: start.pos}
+	}
+	if p.isWord("goto") {
+		p.next()
+		return &gotoStmt{state: p.ident("state name").text, p: start.pos}
 	}
 	lhs := p.postfix()
 	t := p.cur()

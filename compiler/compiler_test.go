@@ -63,14 +63,14 @@ actor A {
 	}
 }
 
-func TestCompileGroupsEnvStashAndCue(t *testing.T) {
+func TestCompileGroupsEnvAndCue(t *testing.T) {
 	src := header + `extern parseDuration(string) duration
 extern atoi(string) int
 group Held = CmdNick | CmdQuit
 actor A : Coordinator {
-    (env : Init) { wait = {}; n = #[]; period = parseDuration(env["P"]); limit = atoi(env["L"]) }
-    (m : Held) when m.id \in wait { stash }
-    (m : CmdNick) when n[m.id] + 1 >= limit { unstash }
+    (env : Init) { n = #[]; period = parseDuration(env["P"]); limit = atoi(env["L"]) }
+    (m : Held) when n[m.id] + 1 >= limit {
+    }
     (m : CmdNick) {
         n[m.id] += 1
         cue period { ! PingDue{ id: m.id } }
@@ -86,8 +86,6 @@ actor A : Coordinator {
 		"period time.Duration",
 		"period = parseDuration(henv[\"P\"])",
 		"func(hctx *runtime.Ctx, m *ircv1.CmdQuit, henv runtime.Envelope)", // the group's second member
-		"hctx.Stash()",
-		"hctx.UnstashAll()",
 		"((n[henv.ID()] + 1) >= limit)",
 		"hctx.CueSelf(period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))",
 		"hctx.CueSelf((2)*time.Second, &ircv1.PingDue{}",
@@ -95,6 +93,60 @@ actor A : Coordinator {
 	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCompileStatem(t *testing.T) {
+	src := header + `actor S : Statem {
+    initial Idle
+    state Idle {
+        (m : CmdNick) creates { goto Busy }
+    }
+    state Busy {
+        (m : CmdNick) when m.nick = "" { postpone }
+        (m : Close) { goto Idle }
+    }
+    (m : Close) { stop }
+}`
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, want := range []string{
+		"func S() runtime.Keyed",
+		"runtime.AnyOf(runtime.Is[*ircv1.CmdNick])",
+		`hstate := "Idle"`,
+		`hstate != "Busy"`,
+		"hctx.RetryPostponed()",
+		"hctx.Postpone()",
+		"hctx.Stop()",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+	// The state's own Close handler is tried before the shared one.
+	if strings.Index(got, `hstate == "Busy"`) > strings.Index(got, "hctx.Stop()") {
+		t.Errorf("a state's handlers must precede the shared ones:\n%s", got)
+	}
+}
+
+func TestCompileRejectsBadStatems(t *testing.T) {
+	cases := []struct{ name, actor, want string }{
+		{"state outside a Statem", "actor A { state X { (m : Close) {} } }", "states are for a Statem"},
+		{"goto outside a Statem", "actor A { (m : Close) { goto X } }", "goto is for a Statem"},
+		{"no initial", "actor A : Statem { state X { (m : Close) creates {} } }", "needs an `initial` state"},
+		{"undeclared initial", "actor A : Statem { initial Y\n state X { (m : Close) creates {} } }", "initial state Y is not declared"},
+		{"no creates", "actor A : Statem { initial X\n state X { (m : Close) {} } }", "no handler marked `creates`"},
+		{"goto an unknown state", "actor A : Statem { initial X\n state X { (m : Close) creates { goto Z } } }", "no such state"},
+		{"duplicate state", "actor A : Statem { initial X\n state X { }\n state X { } }", "two states named X"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+c.actor)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}
 	}
 }

@@ -13,6 +13,7 @@ Tags: **Established** unless marked.
    for a late higher-priority arriver" and a `Closing` state, neither needed so far.
    See `archetypes.md` M4. **Open question.**
    * First-class states w/ much inspiration from gen_statem is much preferable.
+   * **Done** (`compiler.md`, "Leg 4: first-class statems"): keyed `: Statem` instances with `goto`, `postpone`, `stop`, `creates`; Q2's per-key mailbox and stop primitive came with it.
 2. **Singleton keyed by id vs actor per entity.** The singleton removed the router and
    per-connection actor but made lifetimes manual (`closed` grows, `nick_of` leaks,
    stash is actor-wide). **Open question:** does holly want per-key mailboxes/stashes,
@@ -57,7 +58,7 @@ Tags: **Established** unless marked.
 - `cue` is the one delayed-send form; the trailing `after` was removed.
 - `+ - < > <= >=` stay: they reduce hopping between Go and holly without making holly
   general purpose. `duration` and `bytes` stay as types.
-- `stash`/`unstash` are interim, to be superseded by first-class states. `group` was an
+- `stash`/`unstash` were interim and are superseded by first-class states (done). `group` was an
   artifact of the singleton and is not recorded in the glossary.
 - `extern` is the interop boundary. Addressing collaborators leaves externs: the checked
   `uses` milestone is next.

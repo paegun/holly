@@ -36,21 +36,31 @@ func (h *timerHeap) Pop() any {
 // passed, and then it is dequeued before any normal message (GLOSSARY.md, Mailbox).
 // It is not safe for concurrent use; System serializes access.
 type mailbox struct {
-	normal []Envelope
-	stash  []Envelope // set aside by the actor, see Ctx.Stash
-	timers timerHeap
-	seq    uint64
+	normal    []Envelope
+	postponed []Envelope // set aside by the actor until its state changes, see Ctx.Postpone
+	timers    timerHeap
+	seq       uint64
 }
 
 func (m *mailbox) push(env Envelope) {
 	m.normal = append(m.normal, env)
 }
 
-// unstashAll puts the stashed messages back at the head of the normal queue, in their
-// original order, ahead of anything that arrived since.
-func (m *mailbox) unstashAll() {
-	m.normal = append(append([]Envelope(nil), m.stash...), m.normal...)
-	m.stash = nil
+// retryPostponed puts the postponed messages back at the head of the normal queue, in
+// their original order, ahead of anything that arrived since.
+func (m *mailbox) retryPostponed() {
+	m.normal = append(append([]Envelope(nil), m.postponed...), m.normal...)
+	m.postponed = nil
+}
+
+// drain returns every message still queued, for dead letters when an actor stops.
+func (m *mailbox) drain() []Envelope {
+	out := append(append([]Envelope(nil), m.postponed...), m.normal...)
+	for _, t := range m.timers {
+		out = append(out, t.env)
+	}
+	*m = mailbox{}
+	return out
 }
 
 func (m *mailbox) pushTimer(due time.Time, env Envelope) {

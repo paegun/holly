@@ -30,6 +30,8 @@ type actor struct {
 	parent    *actor
 	children  []*actor // nested `internal actor`s, private to this actor and its descendants
 	archetype string
+	states    []string // a Statem's states, in declaration order
+	initial   string   // a Statem's starting state
 	uses      []usesDecl
 	init      *handler
 	handlers  []*handler
@@ -49,6 +51,8 @@ type handler struct {
 	guard   expr
 	body    []stmt
 	pos     pos
+	state   string // the state block holding the handler, or "" for one that applies in every state
+	creates bool   // a message of this type starts a new instance of a keyed actor
 }
 
 // withBind is `with x = expr`: a handler-scoped value, evaluated afresh for each message.
@@ -159,15 +163,21 @@ type (
 		body  []*sendStmt
 		p     pos
 	}
-	// stashStmt is `stash` or `unstash`.
-	stashStmt struct {
-		unstash bool
-		p       pos
+	// gotoStmt is `goto State`: the state changes once the handler ends.
+	gotoStmt struct {
+		state string
+		p     pos
 	}
+	// postponeStmt is `postpone`: the message is set aside until the state changes.
+	postponeStmt struct{ p pos }
+	// stopStmt is `stop`: the instance ends.
+	stopStmt struct{ p pos }
 )
 
-func (s *assignStmt) position() pos { return s.p }
-func (s *sendStmt) position() pos   { return s.p }
-func (s *forStmt) position() pos    { return s.p }
-func (s *stashStmt) position() pos  { return s.p }
-func (s *cueStmt) position() pos    { return s.p }
+func (s *assignStmt) position() pos   { return s.p }
+func (s *sendStmt) position() pos     { return s.p }
+func (s *forStmt) position() pos      { return s.p }
+func (s *gotoStmt) position() pos     { return s.p }
+func (s *postponeStmt) position() pos { return s.p }
+func (s *stopStmt) position() pos     { return s.p }
+func (s *cueStmt) position() pos      { return s.p }

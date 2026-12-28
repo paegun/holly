@@ -14,86 +14,179 @@ extern atoi(string) int
 
 // Everything a Connection handles except the replies that end a nick claim.
 group Held = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | PingDue | Close | Reply | Raw | Joined
-group Live = Held | NickClaimed | NickTaken | ConnOpened | FrameReceived
 
-// Connection is every client's protocol progress. It is one actor and each connection is a
-// key: identifiers is [connId], and all state below is a map or set keyed by it. State is
-// deleted when the connection closes, except closed, which consumes late messages.
-actor Connection : Coordinator {
+// Connection is every client's protocol progress, one state machine per connection. The
+// connection id is the key: identifiers is [connId], and each instance has its own mailbox,
+// state and variables. The ConnOpened that creates an instance is the first message it
+// handles, and Close ends it.
+actor Connection : Statem {
     uses Codec
     uses Driver
     uses CloseArbiter
     uses NickRegistry
     uses Channels
 
+    initial Unregistered
+
     // The environment holds PING_PERIOD (a Go duration) and MAX_MISSED, as strings.
     (env : Init) {
         ping_period = parseDuration(env["PING_PERIOD"])
         max_missed = atoi(env["MAX_MISSED"])
-        nick = #[]       // "*" until a nick is claimed, so it is always the reply target
-        pending = #[]    // nick being claimed
-        claimed = {}
-        has_user = {}
-        registered = {}
-        closed = {}
-        joined = #[]     // folded channel names, in join order
-        missed = #[]     // ping periods in a row with no inbound traffic
+        nick = "*"       // until a nick is claimed, so it is always the reply target
+        pending = ""     // nick being claimed
+        claimed = false
+        has_user = false
+        joined = []      // folded channel names, in join order
+        missed = 0       // ping periods in a row with no inbound traffic
     }
 
-    // After close nothing more is acted on.
-    (m : Live) when m.id \in closed {
+    // Nick and user may come in either order. Registration completes with the second.
+    state Unregistered {
+        (m : CmdNick) when m.nick = "" {
+            Codec ! Reply{ id: m.id, next: Driver, code: "431", params: [nick, "No nickname given"] }
+        }
+        // Changing a claimed nick is deferred.
+        (m : CmdNick) when claimed {
+        }
+        (m : CmdNick) {
+            pending = m.nick
+            NickRegistry ! ClaimNick{ id: fold(m.nick), conn_id: m.id, next: Connection }
+            goto Claiming
+        }
+        (m : CmdUser) when claimed {
+            has_user = true
+            Codec ! Reply{ id: m.id, next: Driver, code: "001", params: [nick, "Welcome to the holly IRC network, " + nick] }
+            goto Registered
+        }
+        (m : CmdUser) {
+            has_user = true
+        }
+        (m : CmdJoin) {
+            Codec ! Reply{ id: m.id, next: Driver, code: "451", params: [nick, "You have not registered"] }
+        }
+        (m : CmdPart) {
+            Codec ! Reply{ id: m.id, next: Driver, code: "451", params: [nick, "You have not registered"] }
+        }
+        (m : CmdPrivmsg) {
+            Codec ! Reply{ id: m.id, next: Driver, code: "451", params: [nick, "You have not registered"] }
+        }
     }
 
     // While a nick claim is in flight everything else waits. Clients pipeline NICK, USER and
-    // JOIN, and acting on JOIN before the claim returns would wrongly answer 451. The stash
-    // returns to the head of the mailbox in order, as Erlang's selective receive would.
-    (m : Held) when m.id \in pending {
-        stash
+    // JOIN, and acting on JOIN before the claim returns would wrongly answer 451. Postponed
+    // messages return to the head of the mailbox, in order, when the state changes.
+    state Claiming {
+        (m : NickClaimed) when has_user {
+            nick = pending
+            claimed = true
+            Codec ! Reply{ id: m.id, next: Driver, code: "001", params: [nick, "Welcome to the holly IRC network, " + nick] }
+            goto Registered
+        }
+        (m : NickClaimed) {
+            nick = pending
+            claimed = true
+            goto Unregistered
+        }
+        (m : NickTaken) {
+            Codec ! Reply{ id: m.id, next: Driver, code: "433", params: [nick, pending, "Nickname is already in use"] }
+            goto Unregistered
+        }
+        (m : Held) {
+            postpone
+        }
     }
 
-    (m : ConnOpened) {
-        nick[m.id] = "*"
-        missed[m.id] = 0
+    state Registered {
+        (m : CmdNick) when m.nick = "" {
+            Codec ! Reply{ id: m.id, next: Driver, code: "431", params: [nick, "No nickname given"] }
+        }
+        // Nick change after registration is deferred.
+        (m : CmdNick) {
+        }
+        (m : CmdUser) {
+            Codec ! Reply{ id: m.id, next: Driver, code: "462", params: [nick, "You may not reregister"] }
+        }
+        (m : CmdJoin) when m.channel = "" {
+            Codec ! Reply{ id: m.id, next: Driver, code: "461", params: [nick, "JOIN", "Not enough parameters"] }
+        }
+        (m : CmdJoin) when isChannel(m.channel) = false {
+            Codec ! Reply{ id: m.id, next: Driver, code: "403", params: [nick, m.channel, "No such channel"] }
+        }
+        (m : CmdJoin) when fold(m.channel) \in joined {
+        }
+        // Membership is recorded when the join is sent, not when Joined returns, so a quick
+        // PART or a disconnect is ordered behind the join on the channel's mailbox.
+        (m : CmdJoin) {
+            joined += fold(m.channel)
+            Channels ! Join{ id: fold(m.channel), conn_id: m.id, nick: nick, channel: m.channel, next: Connection }
+        }
+        (m : Joined) {
+            Codec ! Reply{ id: m.id, next: Driver, code: "353", params: [nick, "=", m.channel, joinNames(m.members)] }
+            Codec ! Reply{ id: m.id, next: Driver, code: "366", params: [nick, m.channel, "End of NAMES list"] }
+        }
+
+        (m : CmdPart) when m.channel = "" {
+            Codec ! Reply{ id: m.id, next: Driver, code: "461", params: [nick, "PART", "Not enough parameters"] }
+        }
+        (m : CmdPart) when fold(m.channel) \notin joined {
+            Codec ! Reply{ id: m.id, next: Driver, code: "442", params: [nick, m.channel, "You're not on that channel"] }
+        }
+        (m : CmdPart) {
+            joined -= fold(m.channel)
+            Channels ! Part{ id: fold(m.channel), conn_id: m.id, nick: nick, reason: m.reason }
+        }
+
+        (m : CmdPrivmsg) when m.target = "" {
+            Codec ! Reply{ id: m.id, next: Driver, code: "411", params: [nick, "No recipient given"] }
+        }
+        (m : CmdPrivmsg) when m.text = "" {
+            Codec ! Reply{ id: m.id, next: Driver, code: "412", params: [nick, "No text to send"] }
+        }
+        // User-to-user messages are deferred.
+        (m : CmdPrivmsg) when isChannel(m.target) = false {
+            Codec ! Reply{ id: m.id, next: Driver, code: "401", params: [nick, m.target, "No such nick/channel"] }
+        }
+        (m : CmdPrivmsg) {
+            Channels ! Say{ id: fold(m.target), conn_id: m.id, nick: nick, text: m.text }
+        }
+    }
+
+    (m : ConnOpened) creates {
         cue ping_period { ! PingDue{ id: m.id } }
     }
 
     // Any inbound frame proves liveness, including PONG.
     (m : FrameReceived) {
-        missed[m.id] = 0
+        missed = 0
         Codec ! FrameReceived{ id: m.id, next: Connection, frame: m.frame }
     }
     (m : FrameTooLong) {
-        missed[m.id] = 0
-        Codec ! Reply{ id: m.id, next: Driver, code: "417", params: [nick[m.id], "Input line was too long"] }
+        missed = 0
+        Codec ! Reply{ id: m.id, next: Driver, code: "417", params: [nick, "Input line was too long"] }
     }
 
-    // Causes go to the arbiter, never acted on. Close is the only handler that ends the
-    // connection, and it runs once.
+    // Causes go to the arbiter, never acted on.
     (m : SendQExceeded) {
         CloseArbiter ! SendQCause{ id: m.id, next: Connection }
     }
     (m : SocketClosed) {
         CloseArbiter ! SocketCause{ id: m.id, next: Connection, reason: "Connection closed" }
     }
-    (m : PingDue) when missed[m.id] + 1 >= max_missed {
+    (m : PingDue) when missed + 1 >= max_missed {
         CloseArbiter ! PingCause{ id: m.id, next: Connection }
     }
     (m : PingDue) {
-        missed[m.id] += 1
+        missed += 1
         Codec ! Raw{ id: m.id, next: Driver, verb: "PING", params: [serverHost()] }
         cue ping_period { ! PingDue{ id: m.id } }
     }
+    // Close is the only handler that ends the connection, and it runs once: later messages
+    // for the key are dead letters.
     (m : Close) {
-        Channels ! Departed{ id: joined[m.id], conn_id: m.id, nick: nick[m.id], reason: m.reason }
-        NickRegistry ! ReleaseNick{ id: fold(nick[m.id]), conn_id: m.id }
+        Channels ! Departed{ id: joined, conn_id: m.id, nick: nick, reason: m.reason }
+        NickRegistry ! ReleaseNick{ id: fold(nick), conn_id: m.id }
         Driver ! CloseSocket{ id: m.id }
-        closed \/= m.id
-        nick -= m.id
-        claimed -= m.id
-        has_user -= m.id
-        registered -= m.id
-        joined -= m.id
-        missed -= m.id
+        stop
     }
 
     // Output from other actors (channel fan-out and errors) passes to the codec.
@@ -117,104 +210,28 @@ actor Connection : Coordinator {
         CloseArbiter ! QuitCause{ id: m.id, next: Connection, reason: "Quit: " + m.reason }
     }
 
-    (m : CmdNick) when m.nick = "" {
-        Codec ! Reply{ id: m.id, next: Driver, code: "431", params: [nick[m.id], "No nickname given"] }
+    // Output from other actors (channel fan-out and errors) passes to the codec.
+    (m : Reply) {
+        Codec ! Reply{ id: m.id, next: Driver, code: m.code, params: m.params }
     }
-    // Nick change after registration is deferred.
-    (m : CmdNick) when m.id \in claimed or m.id \in pending {
-    }
-    (m : CmdNick) {
-        pending[m.id] = m.nick
-        NickRegistry ! ClaimNick{ id: fold(m.nick), conn_id: m.id, next: Connection }
-    }
-    (m : NickClaimed) when m.id \in has_user {
-        nick[m.id] = pending[m.id]
-        claimed \/= m.id
-        registered \/= m.id
-        Codec ! Reply{ id: m.id, next: Driver, code: "001", params: [nick[m.id], "Welcome to the holly IRC network, " + nick[m.id]] }
-        pending -= m.id
-        unstash
-    }
-    (m : NickClaimed) {
-        nick[m.id] = pending[m.id]
-        claimed \/= m.id
-        pending -= m.id
-        unstash
-    }
-    (m : NickTaken) {
-        Codec ! Reply{ id: m.id, next: Driver, code: "433", params: [nick[m.id], pending[m.id], "Nickname is already in use"] }
-        pending -= m.id
-        unstash
+    (m : Raw) {
+        Codec ! Raw{ id: m.id, next: Driver, prefix: m.prefix, verb: m.verb, params: m.params }
     }
 
-    (m : CmdUser) when m.id \in registered {
-        Codec ! Reply{ id: m.id, next: Driver, code: "462", params: [nick[m.id], "You may not reregister"] }
+    (m : CmdPing) {
+        Codec ! Raw{ id: m.id, next: Driver, verb: "PONG", params: [serverHost(), m.token] }
     }
-    (m : CmdUser) when m.id \in claimed {
-        has_user \/= m.id
-        registered \/= m.id
-        Codec ! Reply{ id: m.id, next: Driver, code: "001", params: [nick[m.id], "Welcome to the holly IRC network, " + nick[m.id]] }
-    }
-    (m : CmdUser) {
-        has_user \/= m.id
+    (m : CmdPong) {
     }
 
-    // Everything below needs a registered client.
-    (m : CmdJoin) when m.id \notin registered {
-        Codec ! Reply{ id: m.id, next: Driver, code: "451", params: [nick[m.id], "You have not registered"] }
+    (m : CmdQuit) when m.reason = "" {
+        CloseArbiter ! QuitCause{ id: m.id, next: Connection, reason: "Quit: Client Quit" }
     }
-    (m : CmdPart) when m.id \notin registered {
-        Codec ! Reply{ id: m.id, next: Driver, code: "451", params: [nick[m.id], "You have not registered"] }
-    }
-    (m : CmdPrivmsg) when m.id \notin registered {
-        Codec ! Reply{ id: m.id, next: Driver, code: "451", params: [nick[m.id], "You have not registered"] }
-    }
-
-    (m : CmdJoin) when m.channel = "" {
-        Codec ! Reply{ id: m.id, next: Driver, code: "461", params: [nick[m.id], "JOIN", "Not enough parameters"] }
-    }
-    (m : CmdJoin) when isChannel(m.channel) = false {
-        Codec ! Reply{ id: m.id, next: Driver, code: "403", params: [nick[m.id], m.channel, "No such channel"] }
-    }
-    (m : CmdJoin) when fold(m.channel) \in joined[m.id] {
-    }
-    // Membership is recorded when the join is sent, not when Joined returns, so a quick
-    // PART or a disconnect is ordered behind the join on the channel's mailbox.
-    (m : CmdJoin) {
-        joined[m.id] += fold(m.channel)
-        Channels ! Join{ id: fold(m.channel), conn_id: m.id, nick: nick[m.id], channel: m.channel, next: Connection }
-    }
-    (m : Joined) {
-        Codec ! Reply{ id: m.id, next: Driver, code: "353", params: [nick[m.id], "=", m.channel, joinNames(m.members)] }
-        Codec ! Reply{ id: m.id, next: Driver, code: "366", params: [nick[m.id], m.channel, "End of NAMES list"] }
-    }
-
-    (m : CmdPart) when m.channel = "" {
-        Codec ! Reply{ id: m.id, next: Driver, code: "461", params: [nick[m.id], "PART", "Not enough parameters"] }
-    }
-    (m : CmdPart) when fold(m.channel) \notin joined[m.id] {
-        Codec ! Reply{ id: m.id, next: Driver, code: "442", params: [nick[m.id], m.channel, "You're not on that channel"] }
-    }
-    (m : CmdPart) {
-        joined[m.id] -= fold(m.channel)
-        Channels ! Part{ id: fold(m.channel), conn_id: m.id, nick: nick[m.id], reason: m.reason }
-    }
-
-    (m : CmdPrivmsg) when m.target = "" {
-        Codec ! Reply{ id: m.id, next: Driver, code: "411", params: [nick[m.id], "No recipient given"] }
-    }
-    (m : CmdPrivmsg) when m.text = "" {
-        Codec ! Reply{ id: m.id, next: Driver, code: "412", params: [nick[m.id], "No text to send"] }
-    }
-    // User-to-user messages are deferred.
-    (m : CmdPrivmsg) when isChannel(m.target) = false {
-        Codec ! Reply{ id: m.id, next: Driver, code: "401", params: [nick[m.id], m.target, "No such nick/channel"] }
-    }
-    (m : CmdPrivmsg) {
-        Channels ! Say{ id: fold(m.target), conn_id: m.id, nick: nick[m.id], text: m.text }
+    (m : CmdQuit) {
+        CloseArbiter ! QuitCause{ id: m.id, next: Connection, reason: "Quit: " + m.reason }
     }
 
     (m : CmdUnknown) {
-        Codec ! Reply{ id: m.id, next: Driver, code: "421", params: [nick[m.id], firstWord(m.line), "Unknown command"] }
+        Codec ! Reply{ id: m.id, next: Driver, code: "421", params: [nick, firstWord(m.line), "Unknown command"] }
     }
 }
