@@ -33,6 +33,14 @@ type Explore struct {
 	MaxRuns       int // runs before giving up; default 100000
 	MaxSteps      int // steps in one run before it is cut short, unchecked; default 2000
 	MaxTimerFires int // times virtual time may jump to a timer in one run; default 3
+
+	// Crashes is the most actors that may crash in one run. When it is above zero, every
+	// step of an actor CanCrash admits (all, if nil) may instead crash: the message is
+	// taken and the actor stops without running a handler, as System.Crashes reports. It
+	// models a crash at the start of a handler only; what a handler sends before failing
+	// is not explored. A crash is dependent on every step, so it costs many more runs.
+	Crashes  int
+	CanCrash func(Addr) bool
 }
 
 // ExploreResult reports an exploration.
@@ -47,7 +55,7 @@ type ExploreResult struct {
 // Failure is a schedule whose terminal state failed Check.
 type Failure struct {
 	Err     error
-	Choices []int      // the choice made at each step: an index into the runnable actors, or past them, a timer jump
+	Choices []int      // the choice made at each step: an index into the runnable actors, then (with Crashes) one to crash each of them, then a timer jump
 	Trace   []Delivery // the steps run, in order; a timer jump is not a step
 }
 
@@ -60,6 +68,7 @@ func (f *Failure) Error() string {
 type fork struct {
 	choice, width int
 	opts          []Addr       // the actors that were runnable and awake, in order
+	crash         []Addr       // those of them that may crash here, offered after the steps
 	fps           []*footprint // by option; filled when the option is taken
 }
 
@@ -148,7 +157,7 @@ const (
 func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err error) {
 	sim = NewSim(nil)
 	e.Setup(sim)
-	fires := 0
+	fires, injected := 0, 0
 	sleep := map[Addr]*footprint{}
 	for step := 0; ; step++ {
 		var opts []Addr
@@ -162,7 +171,15 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 		if due, ok := sim.Sys.nextDue(); ok && fires < e.MaxTimerFires && due.After(sim.Clock.Now()) {
 			jump, canJump = due, true
 		}
-		width := len(opts)
+		var crashOpts []Addr
+		if injected < e.Crashes {
+			for _, a := range opts {
+				if e.CanCrash == nil || e.CanCrash(a) {
+					crashOpts = append(crashOpts, a)
+				}
+			}
+		}
+		width := len(opts) + len(crashOpts)
 		if canJump {
 			width++
 		}
@@ -175,14 +192,23 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 		if len(sim.Trace) >= e.MaxSteps {
 			return sim, forks, cutShort, nil
 		}
-		f := fork{width: width, opts: opts, fps: make([]*footprint, len(opts))}
+		f := fork{width: width, opts: opts, crash: crashOpts, fps: make([]*footprint, len(opts))}
 		if step < len(prefix) {
 			f.choice, f.fps = prefix[step].choice, prefix[step].fps
 		}
 		forks = append(forks, f)
 		var addr Addr
 		var fp *footprint
-		if f.choice >= len(opts) {
+		crashed := f.choice >= len(opts) && f.choice < len(opts)+len(crashOpts)
+		if crashed {
+			injected++
+			addr = crashOpts[f.choice-len(opts)]
+			sim.Sys.fp = &footprint{}
+			env, _ := sim.Sys.run(addr, true)
+			fp = sim.Sys.fp
+			sim.Sys.fp = nil
+			sim.Trace = append(sim.Trace, Delivery{Actor: addr, Env: env, Crashed: true})
+		} else if f.choice >= len(opts) {
 			before := map[Addr]bool{}
 			for _, a := range sim.Sys.runnable() {
 				before[a] = true
@@ -213,7 +239,7 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 				next[a] = afp
 			}
 		}
-		for k := 0; k < f.choice; k++ {
+		for k := 0; k < f.choice && k < len(f.opts); k++ {
 			if independent(f.fps[k], fp, f.opts[k], addr) {
 				next[f.opts[k]] = f.fps[k]
 			}

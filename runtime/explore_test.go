@@ -130,3 +130,44 @@ func TestExploreStopsAtMaxRunsAndCutsRunsAtMaxSteps(t *testing.T) {
 		t.Fatalf("got %+v, want every run cut and none checked", res)
 	}
 }
+
+// A relay passes a message on to a sink. With no crashes every schedule delivers it; with
+// one allowed, the schedule that crashes the relay does not, and Explore finds it.
+func TestExploreInjectsCrashesAndFindsWhatTheyBreak(t *testing.T) {
+	var got []string
+	setup := func(s *Sim) {
+		got = nil
+		must := func(err error) {
+			if err != nil {
+				panic(err)
+			}
+		}
+		must(s.Sys.Spawn("sink", Actor{Handlers: []Handler{
+			On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) { got = append(got, m.Text) }),
+		}}))
+		must(s.Sys.Spawn("relay", Actor{Handlers: []Handler{
+			On(nil, func(c *Ctx, m *ircv1.Say, _ Envelope) { c.Send("sink", m) }),
+		}}))
+		s.Sys.Send(Envelope{Receiver: "relay", Payload: &ircv1.Say{Text: "hi"}})
+	}
+	check := func(*Sim) error {
+		if len(got) != 1 {
+			return errors.New("the message was lost")
+		}
+		return nil
+	}
+	if res := (Explore{Setup: setup, Check: check}).Run(); res.Failure != nil || !res.Exhausted {
+		t.Fatalf("without crashes: %+v", res)
+	}
+	res := Explore{Setup: setup, Check: check, Crashes: 1, CanCrash: func(a Addr) bool { return a == "relay" }}.Run()
+	if res.Failure == nil || res.Failure.Err.Error() != "the message was lost" {
+		t.Fatalf("with a crash allowed: %+v, want the loss found", res)
+	}
+	if tr := res.Failure.Trace; len(tr) != 1 || tr[0].Actor != "relay" || !tr[0].Crashed {
+		t.Fatalf("trace = %+v, want the crash of relay", tr)
+	}
+	only := Explore{Setup: setup, Check: check, Crashes: 1, CanCrash: func(a Addr) bool { return a == "nobody" }}.Run()
+	if only.Failure != nil || !only.Exhausted {
+		t.Fatalf("crashing an actor that never runs: %+v", only)
+	}
+}

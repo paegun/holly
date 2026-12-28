@@ -17,15 +17,29 @@ type entry struct {
 // execution is driven by a scheduler (see Sim), which runs one handler at a time per
 // actor.
 type System struct {
-	mu     sync.Mutex
-	clock  Clock
-	actors map[Addr]*entry
-	keyed  map[Addr]keyedEntry
-	order  []Addr
-	dead   []Envelope
-	wake   chan struct{} // signalled on every delivery, for the Runner
-	fp     *footprint    // when set, records what the running step does (see Explore)
+	mu      sync.Mutex
+	clock   Clock
+	actors  map[Addr]*entry
+	keyed   map[Addr]keyedEntry
+	order   []Addr
+	dead    []Envelope
+	crashed []Crash
+	wake    chan struct{} // signalled on every delivery, for the Runner
+	fp      *footprint    // when set, records what the running step does (see Explore)
 }
+
+// Crash records an actor that panicked. It is not restarted and no other actor is told: it
+// stops, as if by Stop, and the message it was handling is gone (it is neither redelivered
+// nor a dead letter). What it had already sent stays sent.
+type Crash struct {
+	Actor Addr
+	Env   Envelope // the message being handled; zero when Init crashed
+	Init  bool
+	Value any // what was panicked with
+}
+
+// injectedCrash is the Value of a crash made by Explore rather than by the actor.
+const injectedCrash = "injected crash"
 
 // footprint is what one step did to the rest of the system: the mailboxes it appended to
 // (creating or removing an instance is only that: the creating message, or the redelivered
@@ -70,9 +84,46 @@ func (s *System) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
 	}
 	s.mu.Unlock()
 	if a.Init != nil {
-		a.Init(&Ctx{sys: s, self: addr}, cfg.env)
+		if v := s.protect(func() { a.Init(&Ctx{sys: s, self: addr}, cfg.env) }); v != nil {
+			s.crash(addr, Envelope{}, true, v.val)
+			return fmt.Errorf("runtime: actor %q crashed in Init: %v", addr, v.val)
+		}
 	}
 	return nil
+}
+
+// panicked wraps a recovered value so that panic(nil) is still a crash.
+type panicked struct{ val any }
+
+// protect runs f and reports a panic in it.
+func (s *System) protect(f func()) (p *panicked) {
+	defer func() {
+		if r := recover(); r != nil {
+			p = &panicked{r}
+		}
+	}()
+	f()
+	return nil
+}
+
+// crash records a panic and removes the actor. A crash in Init drops everything queued for
+// the actor, since redelivering a creating message would only crash the next instance the
+// same way.
+func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
+	s.mu.Lock()
+	s.crashed = append(s.crashed, Crash{Actor: addr, Env: env, Init: init, Value: v})
+	if s.fp != nil {
+		s.fp.structural = true
+	}
+	s.mu.Unlock()
+	s.remove(addr, !init)
+}
+
+// Crashes returns the actors that panicked, in order.
+func (s *System) Crashes() []Crash {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Crash(nil), s.crashed...)
 }
 
 type keyedEntry struct {
@@ -134,7 +185,10 @@ func (s *System) route(env Envelope) (addr Addr, e *entry, fresh *keyedEntry) {
 // start runs the Init of a keyed instance created by route, then lets it be scheduled.
 func (s *System) start(addr Addr, e *entry, k *keyedEntry) {
 	if e.actor.Init != nil {
-		e.actor.Init(&Ctx{sys: s, self: addr}, k.env)
+		if v := s.protect(func() { e.actor.Init(&Ctx{sys: s, self: addr}, k.env) }); v != nil {
+			s.crash(addr, Envelope{}, true, v.val)
+			return
+		}
 	}
 	s.mu.Lock()
 	e.starting = false
@@ -234,7 +288,10 @@ func (s *System) nextDue() (time.Time, bool) {
 
 // step takes one message for addr and runs the first matching handler. The caller must
 // not run step for the same actor concurrently.
-func (s *System) step(addr Addr) (Envelope, bool) {
+func (s *System) step(addr Addr) (Envelope, bool) { return s.run(addr, false) }
+
+// run is step, or with inject, a step whose handler crashes before doing anything.
+func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 	s.mu.Lock()
 	e := s.actors[addr]
 	env, ok := e.mb.pop(s.clock.Now())
@@ -243,13 +300,21 @@ func (s *System) step(addr Addr) (Envelope, bool) {
 		return Envelope{}, false
 	}
 	c := &Ctx{sys: s, self: addr, cur: env}
-	for _, h := range e.actor.Handlers {
-		if h(c, env) {
-			break
+	if v := s.protect(func() {
+		if inject {
+			panic(injectedCrash)
 		}
+		for _, h := range e.actor.Handlers {
+			if h(c, env) {
+				break
+			}
+		}
+	}); v != nil {
+		s.crash(addr, env, false, v.val)
+		return env, true
 	}
 	if c.stopped {
-		s.remove(addr)
+		s.remove(addr, true)
 	}
 	return env, true
 }
@@ -258,7 +323,7 @@ func (s *System) step(addr Addr) (Envelope, bool) {
 // a message that would create an instance of its keyed actor: that is not meant for the
 // instance that died, so it is delivered again and starts a fresh one. Without this, a
 // claim queued behind a release would be lost.
-func (s *System) remove(addr Addr) {
+func (s *System) remove(addr Addr, redeliver bool) {
 	s.mu.Lock()
 	e := s.actors[addr]
 	if s.fp != nil && len(e.mb.timers) > 0 {
@@ -273,7 +338,7 @@ func (s *System) remove(addr Addr) {
 	}
 	var again []Envelope
 	for _, env := range e.mb.drain() {
-		if k, ok := s.keyed[env.Receiver]; ok && k.k.Creates(env.Payload) {
+		if k, ok := s.keyed[env.Receiver]; ok && redeliver && k.k.Creates(env.Payload) {
 			again = append(again, env)
 		} else {
 			s.dead = append(s.dead, env)

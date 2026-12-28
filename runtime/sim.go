@@ -22,6 +22,8 @@ func SeededChooser(seed uint64) Chooser {
 type Delivery struct {
 	Actor Addr
 	Env   Envelope
+	// Crashed marks a step that Explore made crash instead of run.
+	Crashed bool
 }
 
 // Sim is the deterministic scheduler: a virtual clock, one handler step at a time, a

@@ -3,6 +3,7 @@ package runtime
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -449,5 +450,94 @@ func TestDomainIsSortedForMapsAndSets(t *testing.T) {
 	}
 	if got := Domain(map[int]struct{}{10: {}, 2: {}, 7: {}}); !reflect.DeepEqual(got, []int{2, 7, 10}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestACrashStopsTheActorAloneAndIsRecorded(t *testing.T) {
+	sim := NewSim(nil)
+	var seen []string
+	if err := sim.Sys.SpawnKeyed("k", keyedCounter(&seen)); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := sim.Sys.Spawn("bystander", Actor{Handlers: []Handler{
+		On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) { got = append(got, m.Text) }),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sim.Sys.Spawn("bomb", Actor{Handlers: []Handler{
+		On(nil, func(c *Ctx, m *ircv1.Say, _ Envelope) {
+			c.Send("bystander", &ircv1.Say{Text: "sent before the crash"})
+			panic("boom " + m.Text)
+		}),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	send := func(to Addr, p proto.Message) { sim.Sys.Send(Envelope{Receiver: to, Payload: p}) }
+	send("bomb", &ircv1.Say{Text: "1"})
+	send("bomb", &ircv1.Say{Text: "2"})
+	sim.RunUntilIdle()
+
+	cs := sim.Sys.Crashes()
+	if len(cs) != 1 || cs[0].Actor != "bomb" || cs[0].Value != "boom 1" || cs[0].Init {
+		t.Fatalf("crashes = %+v, want one, of bomb, handling the first message", cs)
+	}
+	if want := []string{"sent before the crash"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("bystander got %q, want %q: sends before the crash stay sent, and the others run on", got, want)
+	}
+	if dead := sim.Sys.DeadLetters(); len(dead) != 1 || dead[0].Payload.(*ircv1.Say).Text != "2" {
+		t.Fatalf("dead letters = %v, want only the message queued behind the crashed one", dead)
+	}
+	for _, a := range sim.Sys.Live() {
+		if a == "bomb" {
+			t.Fatal("a crashed actor is still live")
+		}
+	}
+}
+
+func TestACrashedKeyedInstanceIsRecreatedByTheNextCreatingMessage(t *testing.T) {
+	sim := NewSim(nil)
+	crashes := 0
+	k := Keyed{
+		Creates: Is[*ircv1.Decide],
+		New: func() Actor {
+			return Actor{Handlers: []Handler{
+				On(nil, func(_ *Ctx, _ *ircv1.Decide, _ Envelope) {
+					if crashes++; crashes == 1 {
+						panic("first instance fails")
+					}
+				}),
+			}}
+		},
+	}
+	if err := sim.Sys.SpawnKeyed("k", k); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Payload: &ircv1.Decide{}})
+	}
+	sim.RunUntilIdle()
+	if n := len(sim.Sys.Crashes()); n != 1 {
+		t.Fatalf("crashes = %d, want 1", n)
+	}
+	if live := sim.Sys.Live(); len(live) != 1 || live[0] != "k#a" || crashes != 2 {
+		t.Fatalf("live %v, handled %d: the second creating message should have made a fresh, healthy instance", live, crashes)
+	}
+}
+
+func TestACrashInInitFailsSpawnAndLeavesNothingBehind(t *testing.T) {
+	sim := NewSim(nil)
+	err := sim.Sys.Spawn("x", Actor{Init: func(*Ctx, Env) { panic("bad env") }})
+	if err == nil || !strings.Contains(err.Error(), "bad env") {
+		t.Fatalf("Spawn = %v, want an error naming the panic", err)
+	}
+	if cs := sim.Sys.Crashes(); len(cs) != 1 || !cs[0].Init {
+		t.Fatalf("crashes = %+v, want one in Init", cs)
+	}
+	if live := sim.Sys.Live(); len(live) != 0 {
+		t.Fatalf("live = %v", live)
+	}
+	if err := sim.Sys.Spawn("x", Actor{}); err != nil {
+		t.Fatalf("the address should be free again: %v", err)
 	}
 }

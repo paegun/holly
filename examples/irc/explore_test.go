@@ -139,3 +139,49 @@ func TestExploreNoInstanceOutlivesItsConnectionUnderEverySchedule(t *testing.T) 
 		}
 	}
 }
+
+// With no supervision and no links, a crashed actor just stops, so what its crash leaves
+// behind is the protocol's doing. Each case lets one kind of actor crash at the start of any
+// one of its handlers, under every schedule, and says whether an instance can then outlive
+// the connection. The ones that can are findings, pinned so that a change is noticed, not
+// endorsed: see lifecycle-failure.md.
+func TestExploreWhatACrashLeavesBehind(t *testing.T) {
+	quit := map[string][]string{"c1": {"NICK a", "USER u 0 * :r", "QUIT"}}
+	cases := []struct {
+		who    string
+		conns  map[string][]string
+		orphan string // an instance the first failing schedule leaves, or "" if none can be left
+	}{
+		{"Keepalive", quit, "CloseArbiter#c1"},
+		{"Connection", quit, "Keepalive#c1"},
+		{"CloseArbiter", quit, "Connection#c1"},
+		{"NickRegistry", quit, "Connection#c1"},
+		{"Codec", map[string][]string{"c1": {"NICK a"}}, ""},
+		{"Departure", map[string][]string{"c1": {"NICK a"}}, ""},
+	}
+	for _, c := range cases {
+		res := runtime.Explore{
+			Setup:    ircScenario(c.conns, "c1"),
+			Check:    noInstances,
+			MaxRuns:  300000,
+			MaxSteps: 500,
+			Crashes:  1,
+			CanCrash: func(a runtime.Addr) bool { return strings.SplitN(string(a), "#", 2)[0] == c.who },
+		}.Run()
+		t.Logf("%s: %d runs, exhausted %v, failure %v", c.who, res.Runs, res.Exhausted, res.Failure)
+		switch {
+		case c.orphan == "" && (res.Failure != nil || !res.Exhausted):
+			t.Errorf("%s: a crash should leave nothing behind, got %+v", c.who, res)
+		case c.orphan != "" && (res.Failure == nil || !strings.Contains(res.Failure.Err.Error(), c.orphan)):
+			t.Errorf("%s: want a schedule that leaves %s, got %+v", c.who, c.orphan, res)
+		case c.orphan != "":
+			crashed := false
+			for _, d := range res.Failure.Trace {
+				crashed = crashed || d.Crashed
+			}
+			if !crashed {
+				t.Errorf("%s: the failing schedule has no crash", c.who)
+			}
+		}
+	}
+}
