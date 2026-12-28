@@ -24,6 +24,28 @@ type System struct {
 	order  []Addr
 	dead   []Envelope
 	wake   chan struct{} // signalled on every delivery, for the Runner
+	fp     *footprint    // when set, records what the running step does (see Explore)
+}
+
+// footprint is what one step did to the rest of the system: the mailboxes it appended to
+// (creating or removing an instance is only that: the creating message, or the redelivered
+// ones, are appends), and the clock and spawns it touched. Explore uses it to tell steps whose order
+// cannot matter from those whose order can.
+type footprint struct {
+	sends      map[Addr]bool
+	structural bool // spawned an actor by name
+	time       bool // read the clock, queued a cue, or dropped the cues of a removed actor
+
+	// A jump of the clock is a transition too: it touches the actors whose cues it makes due.
+	jump    bool
+	touches map[Addr]bool
+}
+
+func (f *footprint) send(to Addr) {
+	if f.sends == nil {
+		f.sends = map[Addr]bool{}
+	}
+	f.sends[to] = true
 }
 
 func NewSystem(clock Clock) *System {
@@ -43,6 +65,9 @@ func (s *System) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
 	}
 	s.actors[addr] = &entry{actor: a}
 	s.order = append(s.order, addr)
+	if s.fp != nil {
+		s.fp.structural = true
+	}
 	s.mu.Unlock()
 	if a.Init != nil {
 		a.Init(&Ctx{sys: s, self: addr}, cfg.env)
@@ -139,9 +164,15 @@ func (s *System) deliver(env Envelope) {
 	s.mu.Lock()
 	addr, e, fresh := s.route(env)
 	if e == nil {
+		if s.fp != nil {
+			s.fp.send(env.Receiver)
+		}
 		s.dead = append(s.dead, env)
 		s.mu.Unlock()
 		return
+	}
+	if s.fp != nil {
+		s.fp.send(addr)
 	}
 	e.mb.push(env)
 	s.signal()
@@ -156,6 +187,9 @@ func (s *System) deliverTimer(due time.Time, env Envelope) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.actors[env.Receiver]
+	if s.fp != nil {
+		s.fp.send(env.Receiver)
+	}
 	if !ok {
 		s.dead = append(s.dead, env)
 		return
@@ -227,6 +261,9 @@ func (s *System) step(addr Addr) (Envelope, bool) {
 func (s *System) remove(addr Addr) {
 	s.mu.Lock()
 	e := s.actors[addr]
+	if s.fp != nil && len(e.mb.timers) > 0 {
+		s.fp.time = true // removing an actor drops its cues, which a jump would have fired
+	}
 	delete(s.actors, addr)
 	for i, a := range s.order {
 		if a == addr {

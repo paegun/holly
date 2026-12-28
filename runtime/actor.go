@@ -74,8 +74,13 @@ type Ctx struct {
 	stopped bool
 }
 
-func (c *Ctx) Self() Addr     { return c.self }
-func (c *Ctx) Now() time.Time { return c.sys.clock.Now() }
+func (c *Ctx) Self() Addr { return c.self }
+func (c *Ctx) Now() time.Time {
+	if c.sys.fp != nil {
+		c.sys.fp.time = true
+	}
+	return c.sys.clock.Now()
+}
 
 // SetAttempt is `msg.attempt = n`: messages sent after it carry n.
 func (c *Ctx) SetAttempt(n uint64) { c.cur.Attempt = n }
@@ -105,7 +110,12 @@ func (c *Ctx) CueSelf(d time.Duration, payload proto.Message, opts ...SendOption
 	c.sys.deliverTimer(c.clockDue(d), c.envelope(c.self, payload, opts))
 }
 
-func (c *Ctx) clockDue(d time.Duration) time.Time { return c.sys.clock.Now().Add(d) }
+func (c *Ctx) clockDue(d time.Duration) time.Time {
+	if c.sys.fp != nil {
+		c.sys.fp.time = true
+	}
+	return c.sys.clock.Now().Add(d)
+}
 
 // Spawn creates another actor, for example one per connection.
 func (c *Ctx) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {

@@ -404,7 +404,7 @@ creates it), `Deciding` (causes recorded until the queued `Decide` runs) and `Cl
   keyed. Deleting the `Done` send fails both no-orphans property tests
   (`orphaned actors after close: [CloseArbiter#c1]`).
 - **Candidates for catching this class without a clever reader** (not built):
-  1. *Bounded exhaustive exploration.* A `Sim` chooser that enumerates every choice of
+  1. *Bounded exhaustive exploration* (**built**, see "Leg 4: the exhaustive explorer"). A `Sim` chooser that enumerates every choice of
      runnable actor (and every point at which a timer fires) for a small scenario, checking
      "no keyed instance remains" at each quiescent state. It subsumes the seeds and the hand
      sweep. State explosion is the cost, so it is for small scenarios, as in TLA+.
@@ -414,3 +414,45 @@ creates it), `Deciding` (causes recorded until the queued `Decide` runs) and `Cl
      warnings; the cheap, certain part is listing every creator of an instance that can end.
   3. *Dead-letter assertion.* Make the property tests fail on any dead letter the scenario
      does not expect; here the `Close` to a dead connection was a visible symptom.
+
+## Leg 4: the exhaustive explorer
+
+`runtime.Explore` enumerates the schedules of a small scenario instead of sampling them.
+
+- **Shape.** `Explore{Setup, Check, MaxRuns, MaxSteps, MaxTimerFires}`. Depth-first, by
+  re-running `Setup` from scratch with a prefix of choices (no snapshots). At each step the
+  options are every runnable actor, plus a jump of the clock to the next due timer. `Check`
+  runs at each terminal state (nothing runnable, no jump left). A failure carries the error,
+  the choice sequence and the trace. The result says how many runs, how many were cut at
+  `MaxSteps`, and whether the search was exhausted; a test must assert `Exhausted`, or it
+  passes vacuously.
+- **Clock jumps are choices.** A jump is offered wherever a timer is pending, so a timer can
+  fire before or after any other step. This models arbitrarily slow actors, and it is what
+  exposes a `PingCause` arriving after `Done`. It multiplies branching, so fires are bounded
+  by `MaxTimerFires` (default 3).
+- **Sleep-set reduction.** Two steps commute when they are by different actors, append to no
+  common mailbox, and neither spawns by name. A jump commutes with a step that neither reads
+  the clock, queues a cue, nor removes an actor holding cues, and that is not by an actor
+  the jump makes ready. Orderings that only swap commuting steps are skipped.
+- **A too-coarse first cut.** Counting every instance creation or removal as conflicting with
+  everything left the single-connection scenarios at over 200,000 runs, not exhausted.
+  Creation is only an append to a mailbox (appends are already tracked), so it no longer
+  counts; removal counts only through the cues it drops.
+- **Caveat.** Handlers must keep state to themselves and talk by message. A write to a
+  variable shared by two actors is invisible to the reduction, and orderings may be skipped.
+  (A runtime test hit this with a shared log; it now goes through a logger actor.)
+- **IRC scenarios** (`examples/irc/explore_test.go`; one connection, "no `#` instance
+  remains at any terminal state"), all exhausted with no cut runs in about 3.5 s:
+
+  | scenario | runs |
+  |---|---|
+  | quit | 23,391 |
+  | abrupt close after register | 50,538 |
+  | abrupt close before register | 5,236 |
+  | ping timeout | 2,221 |
+
+- **Mutation evidence.** Moving `Done` back into `Connection`'s `Close` handler (the original
+  leak) fails after 7 runs: `instances outlived every connection: [CloseArbiter#c1]`, with
+  the 34-step choice sequence. No hand-written sweep is involved. Restored and regenerated.
+- **Not covered.** One connection only (two or more multiply the space), no crash model, and
+  sends from Go-provided actors are as visible as any send but their handlers are opaque.
