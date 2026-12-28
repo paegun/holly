@@ -195,3 +195,28 @@ Decided with the user, who named `Channels`/`Delivery` as the example: a global 
 - **Not built.** `Closing` as a state (`stop` suffices), per-state `Init`/enter actions,
   postpone limits, and applying the form to `NickRegistry`/`Channels` (they are keyed by a
   name rather than an instance lifecycle).
+
+## Leg 4: cross-cutting handler, resolved by composition
+The duplicated `missed = 0` (in `FrameReceived` and `FrameTooLong`) was a symptom of two
+roles in one actor, not a missing language form. Liveness is now `Keepalive : Statem`
+(`holly/keepalive.holly`), one instance per connection and the entry point for the driver:
+`Driver -> Keepalive -> Codec -> Connection`.
+- Keepalive owns `missed`, the ping schedule and the env (`PING_PERIOD`, `MAX_MISSED`). The
+  reset is written once, where inbound traffic arrives, and is applied as the event is
+  dequeued, ahead of any `PingDue` behind it, so it is no weaker than before.
+- It forwards `ConnOpened` (creating the `Connection` instance), `FrameTooLong`,
+  `SendQExceeded` and `SocketClosed`. `Connection` has no ping code and no env.
+- Lifetime coupling: `Connection`'s `Close` handler sends `Keepalive ! Close`, which stops
+  the Keepalive; its queued `PingDue` cue becomes a dead letter. **Decision (user): no
+  parent/child links and no supervision.** Orphans are prevented by proving, through
+  model and property tests, that no actor outlives its protocol, not by a runtime link.
+  `TestNoConnectionActorOutlivesItsConnectionOnAnyClosePath` is the first such property:
+  over 25 seeded interleavings of each close path (quit, quit mid-claim, abrupt before and
+  after registration, abrupt at connect, ping timeout) `System.Live()` holds no
+  `Connection#id` or `Keepalive#id` once the connection has closed. Deleting the
+  `Keepalive ! Close` send fails it, naming `Keepalive#c1`.
+- Ordering caveat, unchanged from before: a frame travels via `Codec` while a following
+  `SocketClosed` goes direct, so the close can overtake the last commands.
+- Evidence: all tests pass, `-count=15` on `examples/irc`; dropping the reset in
+  `FrameReceived` fails the S6 liveness tests. No fall-through or `before` form was added;
+  nothing else in the IRC example needs one yet.

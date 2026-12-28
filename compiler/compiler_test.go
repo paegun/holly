@@ -186,7 +186,7 @@ func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 
 func TestCheckedInGeneratedCodeIsCurrent(t *testing.T) {
 	var srcs []Source
-	for _, name := range []string{"closer", "registry", "channels", "connection"} {
+	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive"} {
 		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
 		if err != nil {
 			t.Fatal(err)

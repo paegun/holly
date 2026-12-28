@@ -3,8 +3,6 @@
 package irc
 
 import (
-	"time"
-
 	ircv1 "github.com/paegun/holly/proto/irc/v1"
 	"github.com/paegun/holly/runtime"
 )
@@ -17,25 +15,19 @@ func Connection() runtime.Keyed {
 			hstate := "Unregistered"
 			_ = hstate
 			var (
-				ping_period time.Duration
-				max_missed  int
-				nick        string
-				pending     string
-				claimed     bool
-				has_user    bool
-				joined      []string
-				missed      int
+				nick     string
+				pending  string
+				claimed  bool
+				has_user bool
+				joined   []string
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
-					ping_period = parseDuration(henv["PING_PERIOD"])
-					max_missed = atoi(henv["MAX_MISSED"])
 					nick = "*"
 					pending = ""
 					claimed = false
 					has_user = false
 					joined = []string{}
-					missed = 0
 				},
 				Handlers: []runtime.Handler{
 					runtime.On(func(m *ircv1.CmdNick, henv runtime.Envelope) bool {
@@ -151,9 +143,6 @@ func Connection() runtime.Keyed {
 					runtime.On(func(m *ircv1.SocketClosed, henv runtime.Envelope) bool { return hstate == "Claiming" }, func(hctx *runtime.Ctx, m *ircv1.SocketClosed, henv runtime.Envelope) {
 						hctx.Postpone()
 					}),
-					runtime.On(func(m *ircv1.PingDue, henv runtime.Envelope) bool { return hstate == "Claiming" }, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
-						hctx.Postpone()
-					}),
 					runtime.On(func(m *ircv1.Close, henv runtime.Envelope) bool { return hstate == "Claiming" }, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
 						hctx.Postpone()
 					}),
@@ -258,14 +247,8 @@ func Connection() runtime.Keyed {
 						hctx.Send(runtime.Addr("Channels"), &ircv1.Say{ConnId: henv.ID(), Nick: nick, Text: m.Text}, runtime.WithIdentifiers(fold(m.Target)))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnOpened, henv runtime.Envelope) {
-						hctx.CueSelf(ping_period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))
-					}),
-					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.FrameReceived, henv runtime.Envelope) {
-						missed = 0
-						hctx.Send(runtime.Addr("Codec"), &ircv1.FrameReceived{Frame: m.Frame}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.FrameTooLong, henv runtime.Envelope) {
-						missed = 0
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "417", Params: []string{nick, "Input line was too long"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.SendQExceeded, henv runtime.Envelope) {
@@ -274,18 +257,11 @@ func Connection() runtime.Keyed {
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.SocketClosed, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.SocketCause{Reason: "Connection closed"}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 					}),
-					runtime.On(func(m *ircv1.PingDue, henv runtime.Envelope) bool { return ((missed + 1) >= max_missed) }, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.PingCause{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
-					}),
-					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
-						missed += 1
-						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PING", Params: []string{serverHost()}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
-						hctx.CueSelf(ping_period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))
-					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Channels"), &ircv1.Departed{ConnId: henv.ID(), Nick: nick, Reason: m.Reason}, runtime.WithIdentifiers(joined...))
 						hctx.Send(runtime.Addr("NickRegistry"), &ircv1.ReleaseNick{ConnId: henv.ID()}, runtime.WithIdentifiers(fold(nick)))
 						hctx.Send(runtime.Addr("Driver"), &ircv1.CloseSocket{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(runtime.Addr("Keepalive"), &ircv1.Close{Reason: m.Reason}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Stop()
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Reply, henv runtime.Envelope) {

@@ -242,3 +242,54 @@ func TestP11ConcurrentCausesYieldExactlyOneCloseNamingTheHighestPriorityCause(t 
 		}
 	}
 }
+
+// instances are the live per-connection actors: Connection#id and Keepalive#id.
+func (s *server) instances() []runtime.Addr {
+	var out []runtime.Addr
+	for _, a := range s.sim.Sys.Live() {
+		if strings.Contains(string(a), "#") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Two actors serve each connection and nothing links them, so the protocol itself must
+// guarantee that neither outlives the connection, whichever way and in whatever order it ends.
+func TestNoConnectionActorOutlivesItsConnectionOnAnyClosePath(t *testing.T) {
+	paths := map[string]func(s *server, a *client){
+		"quit":                   func(s *server, a *client) { a.send("NICK a", "USER u 0 * :r", "QUIT") },
+		"quit while claiming":    func(s *server, a *client) { a.send("NICK a", "QUIT") },
+		"abrupt after register":  func(s *server, a *client) { a.register("a"); a.close() },
+		"abrupt before register": func(s *server, a *client) { a.send("NICK a"); a.close() },
+		"abrupt at connect":      func(s *server, a *client) { a.close() },
+		"ping timeout": func(s *server, a *client) {
+			a.register("a")
+			for i := 0; i < 3; i++ {
+				s.tick(t)
+			}
+			if !a.closedSoon() {
+				t.Fatal("socket still open after ping timeout")
+			}
+			s.settle(t)
+		},
+	}
+	for name, end := range paths {
+		for seed := uint64(1); seed <= 25; seed++ {
+			s := newServer(t, runtime.SeededChooser(seed))
+			a := s.dial(t)
+			for deadline := time.Now().Add(5 * time.Second); len(s.instances()) < 2 && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+				s.settle(t)
+			}
+			if got := len(s.instances()); got != 2 {
+				t.Fatalf("%s seed %d: want Connection and Keepalive to exist while open, got %v", name, seed, s.instances())
+			}
+			end(s, a)
+			s.settle(t)
+			if got := s.instances(); len(got) != 0 {
+				t.Fatalf("%s seed %d: orphaned actors after close: %v", name, seed, got)
+			}
+		}
+	}
+}

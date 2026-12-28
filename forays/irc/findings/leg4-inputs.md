@@ -28,7 +28,7 @@ Tags: **Established** unless marked.
    * Repeated bodies can be implemented via self message passing. Since the handling is
    expected to be similar to inline, the self message may be placed at the head of the mailbox
    and near immediately dispatched.
-4. **Cross-cutting handler behavior.** No fall-through means liveness reset is duplicated.
+4. **Cross-cutting handler behavior.** No fall-through means liveness reset is duplicated. **Resolved by composition** (`Keepalive` actor; see `compiler.md`), no new language form.
    Hook, wrapper, or accept.
 5. **Naming peers.** Addresses come from Go externs. A holly-level way to declare
    collaborators (`uses` is parsed but unchecked) would also make topology visible and
@@ -71,3 +71,6 @@ Tags: **Established** unless marked.
 ## Known gaps (not fixed in leg 3)
 `msg.id` arity and `next` unchecked; nested actors are in (`Channels/Delivery`) (`uses` is now checked, see `compiler.md`); no string interpolation; single-goroutine
 `Runner`; driver has one subscriber; flush deadline; unbounded stash and `closed` sets.
+- No parent/child links or supervision (user, leg 4): orphan-freedom is established by
+  property tests over every protocol path (`System.Live()` after close), the same way
+  invariants of the whole protocol are. Revisit only if a property cannot be stated.

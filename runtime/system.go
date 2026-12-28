@@ -119,6 +119,14 @@ func (s *System) DeadLetters() []Envelope {
 	return append([]Envelope(nil), s.dead...)
 }
 
+// Live returns the addresses of the actors that exist, including keyed instances (addr#key),
+// in creation order. Tests use it to check that nothing outlives the protocol.
+func (s *System) Live() []Addr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Addr(nil), s.order...)
+}
+
 func (s *System) deliver(env Envelope) {
 	s.mu.Lock()
 	addr, e, fresh := s.route(env)

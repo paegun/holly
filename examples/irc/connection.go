@@ -13,8 +13,11 @@ const (
 	CodecAddr    runtime.Addr = "Codec"
 	NicksAddr    runtime.Addr = "NickRegistry"
 	ChannelsAddr runtime.Addr = "Channels"
-	// ConnsAddr is the Connection actor, one instance per connection id: the driver publishes its events here.
-	ConnsAddr runtime.Addr = "Connection"
+	// ConnsAddr is where the driver publishes its events: Keepalive, one instance per
+	// connection id, which forwards them to Connection.
+	ConnsAddr runtime.Addr = "Keepalive"
+	// ConnectionAddr is the Connection actor, one instance per connection id.
+	ConnectionAddr runtime.Addr = "Connection"
 	// CloserAddr is the CloseArbiter.
 	CloserAddr runtime.Addr = "CloseArbiter"
 )
@@ -25,7 +28,7 @@ type Options struct {
 	MaxMissed  int           // consecutive silent periods before "Ping timeout", default 3
 }
 
-// env is the configuration Connection's Init reads, with the defaults filled in.
+// env is the configuration Keepalive's Init reads, with the defaults filled in.
 func (o Options) env() runtime.Env {
 	o = o.withDefaults()
 	return runtime.Env{"PING_PERIOD": o.PingPeriod.String(), "MAX_MISSED": strconv.Itoa(o.MaxMissed)}
@@ -61,5 +64,8 @@ func StartWith(sys *runtime.System, opts Options) error {
 			return err
 		}
 	}
-	return sys.SpawnKeyed(ConnsAddr, Connection(), runtime.WithEnv(opts.env()))
+	if err := sys.SpawnKeyed(ConnectionAddr, Connection()); err != nil {
+		return err
+	}
+	return sys.SpawnKeyed(ConnsAddr, Keepalive(), runtime.WithEnv(opts.env()))
 }

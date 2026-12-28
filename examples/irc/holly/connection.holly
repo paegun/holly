@@ -13,7 +13,7 @@ extern parseDuration(string) duration
 extern atoi(string) int
 
 // Everything a Connection handles except the replies that end a nick claim.
-group Held = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | PingDue | Close | Reply | Raw | Joined
+group Held = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | Close | Reply | Raw | Joined
 
 // Connection is every client's protocol progress, one state machine per connection. The
 // connection id is the key: identifiers is [connId], and each instance has its own mailbox,
@@ -25,19 +25,16 @@ actor Connection : Statem {
     uses CloseArbiter
     uses NickRegistry
     uses Channels
+    uses Keepalive
 
     initial Unregistered
 
-    // The environment holds PING_PERIOD (a Go duration) and MAX_MISSED, as strings.
-    (env : Init) {
-        ping_period = parseDuration(env["PING_PERIOD"])
-        max_missed = atoi(env["MAX_MISSED"])
+    (_ : Init) {
         nick = "*"       // until a nick is claimed, so it is always the reply target
         pending = ""     // nick being claimed
         claimed = false
         has_user = false
         joined = []      // folded channel names, in join order
-        missed = 0       // ping periods in a row with no inbound traffic
     }
 
     // Nick and user may come in either order. Registration completes with the second.
@@ -151,17 +148,11 @@ actor Connection : Statem {
         }
     }
 
+    // Keepalive is the entry point for the driver's events and forwards them here.
     (m : ConnOpened) creates {
-        cue ping_period { ! PingDue{ id: m.id } }
     }
 
-    // Any inbound frame proves liveness, including PONG.
-    (m : FrameReceived) {
-        missed = 0
-        Codec ! FrameReceived{ id: m.id, next: Connection, frame: m.frame }
-    }
     (m : FrameTooLong) {
-        missed = 0
         Codec ! Reply{ id: m.id, next: Driver, code: "417", params: [nick, "Input line was too long"] }
     }
 
@@ -172,20 +163,13 @@ actor Connection : Statem {
     (m : SocketClosed) {
         CloseArbiter ! SocketCause{ id: m.id, next: Connection, reason: "Connection closed" }
     }
-    (m : PingDue) when missed + 1 >= max_missed {
-        CloseArbiter ! PingCause{ id: m.id, next: Connection }
-    }
-    (m : PingDue) {
-        missed += 1
-        Codec ! Raw{ id: m.id, next: Driver, verb: "PING", params: [serverHost()] }
-        cue ping_period { ! PingDue{ id: m.id } }
-    }
     // Close is the only handler that ends the connection, and it runs once: later messages
     // for the key are dead letters.
     (m : Close) {
         Channels ! Departed{ id: joined, conn_id: m.id, nick: nick, reason: m.reason }
         NickRegistry ! ReleaseNick{ id: fold(nick), conn_id: m.id }
         Driver ! CloseSocket{ id: m.id }
+        Keepalive ! Close{ id: m.id, reason: m.reason }
         stop
     }
 
