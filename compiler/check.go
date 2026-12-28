@@ -91,6 +91,11 @@ type checker struct {
 	peers   map[string]*actor     // every actor of the compile set
 	extActs map[string]bool       // actors declared `extern actor`
 	refs    map[*identExpr]string // identifiers that name an actor, with its path
+
+	sends     []*sendSite
+	reads     []*readSite
+	seenSends map[*msgLit]bool
+	seenReads map[*fieldExpr]bool
 }
 
 // resolve finds the actor a reference names: `./X` is nested in the current actor, `A/X`
@@ -350,6 +355,10 @@ func (c *checker) field(e *fieldExpr) *typ {
 		c.fail(e.p, "%s has no fields", xt)
 	}
 	if id, ok := e.x.(*identExpr); ok && id.name == c.h.varName {
+		if (e.name == "id" || e.name == "next") && !c.seenReads[e] {
+			c.seenReads[e] = true
+			c.reads = append(c.reads, &readSite{c.file, c.self, c.h.msg, e.name, e.p})
+		}
 		switch e.name {
 		case "id":
 			return tString
@@ -438,6 +447,14 @@ func (c *checker) stmt(s stmt) {
 			c.unify(s.target.position(), c.expr(s.target), tAddr, "send target")
 		}
 		c.msgLit(s.msg)
+		if !c.seenSends[s.msg] {
+			c.seenSends[s.msg] = true
+			site := &sendSite{file: c.file, actor: c.self, lit: s.msg, self: s.target == nil}
+			if id, ok := s.target.(*identExpr); ok {
+				site.target = c.refs[id]
+			}
+			c.sends = append(c.sends, site)
+		}
 		if id, ok := s.target.(*identExpr); ok && c.refs[id] != "" {
 			if peer, ok := c.peers[c.refs[id]]; ok && !handles(peer, s.msg.name) {
 				c.fail(s.msg.p, "actor %s has no handler for %s", peer.path, s.msg.name)
@@ -643,7 +660,8 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 	for _, a := range f.all {
 		statem(fname, a)
 		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs,
-			self: a, uses: map[string]bool{}, peers: peers, extActs: extActs, refs: map[*identExpr]string{}}
+			self: a, uses: map[string]bool{}, peers: peers, extActs: extActs, refs: map[*identExpr]string{},
+			seenSends: map[*msgLit]bool{}, seenReads: map[*fieldExpr]bool{}}
 		for _, u := range a.uses {
 			path, ok := c.resolve(u.name)
 			if !ok {
@@ -682,7 +700,7 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 				c.fail(a.init.pos, "cannot infer the type of %s: it is never used with a key or element", name)
 			}
 		}
-		res[a] = &checked{refs: c.refs, state: c.state, order: dedupe(order), types: c.types}
+		res[a] = &checked{refs: c.refs, state: c.state, order: dedupe(order), types: c.types, sends: c.sends, reads: c.reads}
 	}
 	return res, nil
 }
@@ -704,4 +722,6 @@ type checked struct {
 	state map[string]*typ
 	order []string // state names in declaration order
 	types map[expr]*typ
+	sends []*sendSite
+	reads []*readSite
 }

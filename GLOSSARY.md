@@ -11,15 +11,18 @@ Payloads are protobuf. Two further envelope fields are used by the example:
 - `identifiers` determine distribution and message identity.
 - `msg.id` is a two-way compiler rewrite for a single-element `identifiers`:
   `Ack { id: x }` means `identifiers: [x]`, and `msg.id` reads `identifiers[0]`. It
-  is a compile error on a message whose `identifiers` is not exactly one element
-  (known structurally). Use `msg.identifiers[i]` for multi-identifier messages.
+  is a compile error when a send of that message, in the compile set, omits `id` or gives
+  a list that is not a one-element literal (the proto does not say how many identifiers a
+  message has, so the senders are what is checked). Use `msg.identifiers[i]` for multi-identifier messages.
 - `next` is an optional envelope field naming where a reply goes. It is not a
   forced callback. A receiver replies with `msg.next ! X`. Each hop sets `next` for
   the following hop (e.g. a coordinator sets `mapperMsg.next = provisioner`; the
   mapper sets `next: UserOnboarding/AckTracker`). `next` is never defaulted: a
   receiver that reads `msg.next` requires senders to set it explicitly, and a send
-  that omits it is a compile error. **[inferred]** Checked statically from message
-  types and handlers.
+  that omits it is a compile error, reported at the send. **[inferred]** Checked across
+  the compile set: a send is matched to the actor it names, or, when the target is only
+  known at run time (`m.next ! X`), to the one actor of the set that handles `X`. Sends
+  from Go are not seen.
 - `attempt` is an envelope correlation field that lets an actor tell one run for an
   id from an earlier run for the same id. See "Attempts".
 

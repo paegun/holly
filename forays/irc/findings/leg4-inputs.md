@@ -69,7 +69,7 @@ Tags: **Established** unless marked.
   needs. Open, to be tested in leg 4.
 
 ## Known gaps (not fixed in leg 3)
-`msg.id` arity and `next` unchecked; nested actors are in (`Channels/Delivery`) (`uses` is now checked, see `compiler.md`); no string interpolation; single-goroutine
+`msg.id` arity and `next` are checked across the compile set (see `compiler.md`); nested actors are in (`Channels/Delivery`) (`uses` is now checked, see `compiler.md`); no string interpolation; single-goroutine
 `Runner`; driver has one subscriber; flush deadline; unbounded stash and `closed` sets.
 - No parent/child links or supervision (user, leg 4): orphan-freedom is established by
   property tests over every protocol path (`System.Live()` after close), the same way

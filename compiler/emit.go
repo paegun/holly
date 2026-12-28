@@ -385,29 +385,36 @@ func CompileAll(srcs []Source) (map[string][]byte, error) {
 		}
 	}
 	out := map[string][]byte{}
+	var checkedFiles []*checkedFile
 	for i, s := range srcs {
-		g, err := compileFile(s.Name, files[i], peers)
+		g, cf, err := compileFile(s.Name, files[i], peers)
 		if err != nil {
 			return nil, err
 		}
 		out[s.Name] = g
+		checkedFiles = append(checkedFiles, cf)
+	}
+	if err := flow(checkedFiles, peers); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
-func compileFile(name string, f *file, peers map[string]*actor) ([]byte, error) {
+func compileFile(name string, f *file, peers map[string]*actor) ([]byte, *checkedFile, error) {
 	pp, err := loadProtoPkg(f.msgPkg)
 	if err != nil {
-		return nil, &Error{File: name, Pos: pos{1, 1}, Msg: err.Error()}
+		return nil, nil, &Error{File: name, Pos: pos{1, 1}, Msg: err.Error()}
 	}
 	cks, err := check(name, f, pp, peers)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	e := &emitter{src: name, pp: pp}
+	cf := &checkedFile{}
 	for _, a := range f.all {
 		e.ck = cks[a]
 		e.actor(a)
+		cf.cks = append(cf.cks, cks[a])
 	}
 	imports := ""
 	if e.usesTime {
@@ -417,7 +424,7 @@ func compileFile(name string, f *file, peers map[string]*actor) ([]byte, error) 
 		name, f.pkg, imports, pp.goName, pp.goPath, e.b.String())
 	out, err := format.Source([]byte(goSrc))
 	if err != nil {
-		return nil, fmt.Errorf("compiler: generated invalid Go: %w\n%s", err, goSrc)
+		return nil, nil, fmt.Errorf("compiler: generated invalid Go: %w\n%s", err, goSrc)
 	}
-	return out, nil
+	return out, cf, nil
 }

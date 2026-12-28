@@ -26,8 +26,8 @@ elsewhere. All **Awkward case** tags, implementation findings unless noted.
    does not apply. Smell or feature: open.
 8. **Strings through externs.** Five string helpers plus two parsers are Go (see
    `boundaries.md`).
-9. **Compiler gaps hidden by tests passing:** `msg.id` arity, `next` and `uses` are not
-   statically checked; string interpolation is rejected; no `Closing` state.
+9. **Compiler gaps hidden by tests passing:** `msg.id` arity and `next` (now checked, see
+   `compiler.md`) and `uses` were not statically checked; string interpolation is rejected; no `Closing` state.
 10. **Go runtime pull.** The production `Runner` is a single goroutine, so true actor
     concurrency was never exercised. Nothing pushed toward goroutines-as-actors, but the
     question is untested rather than answered.

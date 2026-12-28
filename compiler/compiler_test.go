@@ -357,3 +357,38 @@ func TestNestedActorsAreNamespacedAndPrivate(t *testing.T) {
 		t.Errorf("sibling reference: %v", err)
 	}
 }
+
+func TestFlowChecksNextAndIdAcrossTheCompileSet(t *testing.T) {
+	reader := Source{"b.holly", header + `actor B {
+    (m : CmdNick) { m.next ! Reply{ id: m.id, code: "1" } }
+}
+actor K : Statem {
+    initial S
+    state S {
+        (m : CmdJoin) creates { }
+    }
+}`}
+	compile := func(body string) error {
+		a := Source{"a.holly", header + "actor A {\nuses B\nuses K\n" + body + "\n}"}
+		_, err := CompileAll([]Source{a, reader})
+		return err
+	}
+	if err := compile("(m : CmdQuit) {\nB ! CmdNick{ id: m.id, next: B }\nK ! CmdJoin{ id: [m.id] }\n}"); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, body, want string }{
+		{"next not set", "(m : CmdQuit) { B ! CmdNick{ id: m.id } }", "CmdNick is sent without next:, but actor B reads msg.next (b.holly:4)"},
+		{"id not set", "(m : CmdQuit) { B ! CmdNick{ next: B } }", "CmdNick is sent without id:, but actor B reads msg.id"},
+		{"id list of unknown length", "(m : CmdQuit) { B ! CmdNick{ id: m.identifiers, next: B } }", "not one element long, but actor B reads msg.id"},
+		{"id list of two", "(m : CmdQuit) { B ! CmdNick{ id: [m.id, m.id], next: B } }", "not one element long"},
+		{"keyed actor without id", "(m : CmdQuit) { K ! CmdJoin{} }", "sent without id:, but keyed actor K routes by its identifier"},
+		{"keyed actor with two ids", "(m : CmdQuit) { K ! CmdJoin{ id: [m.id, m.id] } }", "keyed actor K routes by its identifier"},
+		{"receiver only known at run time", "(m : CmdQuit) { m.next ! CmdNick{ id: m.id } }", "CmdNick is sent without next:"},
+	}
+	for _, c := range cases {
+		err := compile(c.body)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}

@@ -25,13 +25,16 @@ Observations:
   statements (the hand-written Go used a `decide` closure). Holly has no handler-local
   helper, so either the language needs one (a function, or a self-sent `Cleanup` message
   with its ordering consequences) or the policy changes so cleanup is not per-cause.
-- **`msg.id` is checked only at runtime.** It panics unless `identifiers` has exactly
-  one element. The glossary wants this static, but the proto does not say how many
-  identifiers a message carries, so the checker has nothing to check against. Needs a
-  declaration in the message definition or an annotation.
-- **`next` presence is not checked** (the glossary says a missing `next` is a compile error
-  when the receiver reads it). That needs the cross-actor message flow, which comes with
-  `uses`.
+- **`msg.id` and `next` are checked across the compile set** (leg 4, `compiler/flow.go`).
+  The proto does not say how many identifiers a message carries, so the senders are
+  checked instead: every send of a message to an actor that reads `msg.id` must give a
+  string `id` or a one-element list literal, and every send to an actor that reads
+  `msg.next` must give `next:`. A send to a keyed actor must carry exactly one id too, or
+  it would be a dead letter. A send to an address known only at run time is checked when a
+  single actor of the set handles the message. Not seen: sends from Go (the Driver's
+  `Cmd*`, say), so the runtime panic in `Envelope.ID` stays as the backstop. The checker
+  found no existing bug in the IRC actors; deleting `next:` from the `ClaimNick` send, or
+  `id:` from the `Join` send, now fails the compile (and the staleness test).
 - **Dedicated lexical decisions:** newline ends a statement except inside `{}` literals,
   `()` and `[]`. An upper-case identifier directly followed by `{` is a message literal,
   so a guard cannot end in one.
@@ -145,8 +148,8 @@ not in Go externs.
   across files. Checked: a send needs a `uses` (an actor may name itself freely), a `uses`
   must name an actor of the set or an `extern actor`, and a send to an actor of the set must
   be to a message type that actor handles. The last check covers the group expansion.
-- Unchecked still: that a Go-provided actor handles the message; `next` is not checked
-  against what the receiver expects; `uses` that is never used is not reported.
+- Unchecked still: that a Go-provided actor handles the message; `uses` that is never used
+  is not reported. `next` and `msg.id` are now checked (below).
 - Both mutation targets are covered by unit tests (missing `uses`, unhandled message).
 - Cost: a `uses` line per collaborator, and actor names are now a global namespace per
   compile set. Nested actors (the user's namespacing idea) are not built.
