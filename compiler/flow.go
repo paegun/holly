@@ -45,21 +45,7 @@ func flow(order []*checkedFile, peers map[string]*actor) error {
 		field string
 	}
 	reads := map[key]*readSite{}
-	handlers := map[string][]*actor{}
-	paths := make([]string, 0, len(peers))
-	for p := range peers {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
-		seen := map[string]bool{}
-		for _, h := range peers[p].handlers {
-			if !seen[h.msg] {
-				seen[h.msg] = true
-				handlers[h.msg] = append(handlers[h.msg], peers[p])
-			}
-		}
-	}
+	handlers := handlersOf(peers)
 	for _, cf := range order {
 		for _, ck := range cf.cks {
 			for _, r := range ck.reads {
@@ -72,17 +58,7 @@ func flow(order []*checkedFile, peers map[string]*actor) error {
 	for _, cf := range order {
 		for _, ck := range cf.cks {
 			for _, s := range ck.sends {
-				var to []*actor
-				switch {
-				case s.self:
-					to = []*actor{s.actor}
-				case s.target != "":
-					if a := peers[s.target]; a != nil {
-						to = []*actor{a}
-					}
-				case len(handlers[s.lit.name]) == 1:
-					to = handlers[s.lit.name]
-				}
+				to := receivers(s, peers, handlers)
 				for _, a := range to {
 					if err := flowSend(s, a, reads[key{a, s.lit.name, "next"}], reads[key{a, s.lit.name, "id"}], ck); err != nil {
 						return err
@@ -122,6 +98,42 @@ func flowSend(s *sendSite, to *actor, readsNext, readsID *readSite, ck *checked)
 		if l, ok := f.value.(*listExpr); !ok || len(l.elems) != 1 {
 			return fail("%s is sent with an id list that is not one element long, but %s (it needs exactly one identifier)", s.lit.name, who)
 		}
+	}
+	return nil
+}
+
+// handlersOf maps each message name to the actors of the set that handle it, in path order.
+func handlersOf(peers map[string]*actor) map[string][]*actor {
+	paths := make([]string, 0, len(peers))
+	for p := range peers {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	handlers := map[string][]*actor{}
+	for _, p := range paths {
+		seen := map[string]bool{}
+		for _, h := range peers[p].handlers {
+			if !seen[h.msg] {
+				seen[h.msg] = true
+				handlers[h.msg] = append(handlers[h.msg], peers[p])
+			}
+		}
+	}
+	return handlers
+}
+
+// receivers is the actor a send is checked against: itself for a self-send, the named
+// actor, or, when the target is only known at run time, the one actor handling the message.
+func receivers(s *sendSite, peers map[string]*actor, handlers map[string][]*actor) []*actor {
+	switch {
+	case s.self:
+		return []*actor{s.actor}
+	case s.target != "":
+		if a := peers[s.target]; a != nil {
+			return []*actor{a}
+		}
+	case len(handlers[s.lit.name]) == 1:
+		return handlers[s.lit.name]
 	}
 	return nil
 }

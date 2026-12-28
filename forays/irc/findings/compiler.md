@@ -304,7 +304,7 @@ creates it), `Deciding` (causes recorded until the queued `Decide` runs) and `Cl
      runnable actor (and every point at which a timer fires) for a small scenario, checking
      "no keyed instance remains" at each quiescent state. It subsumes the seeds and the hand
      sweep. State explosion is the cost, so it is for small scenarios, as in TLA+.
-  2. *A static "creation after end" check.* For a keyed actor with `stop`, list who sends
+  2. *A static "creation after end" check* (**built**, see "Leg 4: the creation-after-end check"). For a keyed actor with `stop`, list who sends
      its `creates` messages and who triggers its end. Report a creator that nothing orders
      before the ender. Per-pair FIFO is the only ordering available, so most reports would be
      warnings; the cheap, certain part is listing every creator of an instance that can end.
@@ -352,3 +352,31 @@ creates it), `Deciding` (causes recorded until the queued `Decide` runs) and `Cl
   the 34-step choice sequence. No hand-written sweep is involved. Restored and regenerated.
 - **Not covered.** One connection only (two or more multiply the space), no crash model, and
   sends from Go-provided actors are as visible as any send but their handlers are opaque.
+
+## Leg 4: the creation-after-end check
+
+`compiler/lifecycle.go` reports, as warnings, a message that creates an instance of a keyed
+actor which can end, sent by an actor with no order against that end.
+
+- **Rule.** A keyed actor "can end" if some handler contains `stop`. For each actor that
+  sends one of its `creates` messages, the check asks whether that same actor also sends a
+  message that ends it. If so, per-pair FIFO orders the two and nothing is said. If not,
+  it warns, naming who does send the end, or saying that only the instance itself (a cue or
+  self-send) or Go code does. A send whose receiver is only known at run time counts for
+  every actor handling the message, so ambiguity widens the sets rather than hiding a send.
+- **Why warnings.** FIFO is the only order a static check can see; the order a protocol
+  really relies on is causal (the arbiter's `Close` provokes the `Done`). So the check
+  cannot say "bug", only "no promised order". `hollyc` prints them to stderr and
+  `CompileAllWarn` returns them; `CompileAll` is unchanged.
+- **On IRC** two remain, both ordered by the protocol and confirmed by the explorer:
+  `Connection` sends the causes to `CloseArbiter`, which `Keepalive` ends (the cause precedes
+  the `Close` that leads to `Done`); `Keepalive` sends `ConnOpened` to `Connection`, which
+  the arbiter's `Close` ends. `TestLifecycleReportsOnlyTheIRCCreationsTheProtocolOrders` pins
+  this exact set, so a new creator of an instance that ends shows up as a test failure to be
+  reasoned about, not a silent addition.
+- **Mutation evidence.** With `Done` moved back into `Connection`'s `Close` handler (the
+  original leak) the `Connection` warning disappears and a new one appears:
+  `Keepalive sends PingCause, which creates an instance of CloseArbiter, but Keepalive sends
+  nothing that ends one (it is ended by Connection)`. Restored and regenerated.
+- **Not covered.** Sends from Go; creators that are the instance itself; ending by a handler
+  reached only through another handler's self-send (the ending message is what counts).

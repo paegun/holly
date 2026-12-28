@@ -369,17 +369,25 @@ type Source struct{ Name, Text string }
 // CompileAll compiles files that name each other's actors in `uses`. The set is the unit
 // of checking: a send to an actor of the set must be to a message that actor handles.
 func CompileAll(srcs []Source) (map[string][]byte, error) {
+	out, _, err := CompileAllWarn(srcs)
+	return out, err
+}
+
+// CompileAllWarn is CompileAll that also returns the warnings of the set: findings that do
+// not stop compilation, such as a message that creates an instance of a keyed actor from an
+// actor with no order against that instance's end.
+func CompileAllWarn(srcs []Source) (map[string][]byte, []Warning, error) {
 	files := make([]*file, len(srcs))
 	peers := map[string]*actor{}
 	for i, s := range srcs {
 		f, err := parse(s.Name, s.Text)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		files[i] = f
 		for _, a := range f.all {
 			if _, dup := peers[a.path]; dup {
-				return nil, &Error{File: s.Name, Pos: a.pos, Msg: "actor " + a.path + " is declared twice in the compile set"}
+				return nil, nil, &Error{File: s.Name, Pos: a.pos, Msg: "actor " + a.path + " is declared twice in the compile set"}
 			}
 			peers[a.path] = a
 		}
@@ -389,15 +397,15 @@ func CompileAll(srcs []Source) (map[string][]byte, error) {
 	for i, s := range srcs {
 		g, cf, err := compileFile(s.Name, files[i], peers)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out[s.Name] = g
 		checkedFiles = append(checkedFiles, cf)
 	}
 	if err := flow(checkedFiles, peers); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, lifecycle(checkedFiles, peers), nil
 }
 
 func compileFile(name string, f *file, peers map[string]*actor) ([]byte, *checkedFile, error) {

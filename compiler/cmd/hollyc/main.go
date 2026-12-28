@@ -34,10 +34,13 @@ func main() {
 		}
 		srcs = append(srcs, compiler.Source{Name: filepath.Base(in), Text: string(b)})
 	}
-	gen, err := compiler.CompileAll(srcs)
+	gen, warns, err := compiler.CompileAllWarn(srcs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	for _, w := range warns {
+		fmt.Fprintln(os.Stderr, w)
 	}
 	for _, s := range srcs {
 		dest := *out

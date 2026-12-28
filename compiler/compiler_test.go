@@ -392,3 +392,74 @@ actor K : Statem {
 		}
 	}
 }
+
+func TestLifecycleWarnsOfCreationsNotOrderedAgainstTheEnd(t *testing.T) {
+	keyed := Source{"k.holly", header + `actor K : Statem {
+    initial S
+    state S {
+        (m : CmdJoin) creates { }
+    }
+    (m : CmdQuit) { stop }
+}`}
+	warnings := func(a string) []Warning {
+		t.Helper()
+		_, w, err := CompileAllWarn([]Source{{"a.holly", header + a}, keyed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	// The creator also sends the ending message: per-pair FIFO orders them.
+	if w := warnings("actor A {\nuses K\n(m : CmdNick) {\nK ! CmdJoin{ id: [m.id] }\nK ! CmdQuit{ id: [m.id] }\n}\n}"); len(w) != 0 {
+		t.Errorf("same sender of both: got %v", w)
+	}
+	// A creator that never sends the end, while another actor does.
+	w := warnings("actor A {\nuses K\n(m : CmdNick) { K ! CmdJoin{ id: [m.id] } }\n}\nactor E {\nuses K\n(m : CmdUser) { K ! CmdQuit{ id: [m.id] } }\n}")
+	if len(w) != 1 || !strings.Contains(w[0].String(), "a.holly:") ||
+		!strings.Contains(w[0].Msg, "A sends CmdJoin, which creates an instance of K") ||
+		!strings.Contains(w[0].Msg, "it is ended by E") {
+		t.Errorf("creator that does not send the end: got %v", w)
+	}
+	// An end only the instance itself sends orders nothing from outside.
+	keyed.Text = header + `actor K : Statem {
+    initial S
+    state S {
+        (m : CmdJoin) creates { ! CmdQuit{ id: m.id } }
+    }
+    (m : CmdQuit) { stop }
+}`
+	w = warnings("actor A {\nuses K\n(m : CmdNick) { K ! CmdJoin{ id: [m.id] } }\n}")
+	if len(w) != 1 || !strings.Contains(w[0].Msg, "only K itself or the Go code sends") {
+		t.Errorf("self-driven end: got %v", w)
+	}
+}
+
+// The IRC example's creations are ordered by its protocol, not by FIFO alone: Connection's
+// causes reach the arbiter before the Close it provokes, and Keepalive's frames reach
+// Connection before the Close that ends it. The explorer checks those orders; this pins the
+// set the compiler can only report, so a new creator of an instance that ends is seen.
+func TestLifecycleReportsOnlyTheIRCCreationsTheProtocolOrders(t *testing.T) {
+	var srcs []Source
+	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive", "departure"} {
+		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srcs = append(srcs, Source{Name: name + ".holly", Text: string(src)})
+	}
+	_, ws, err := CompileAllWarn(srcs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range ws {
+		got = append(got, w.Msg[:strings.Index(w.Msg, ", but")])
+	}
+	want := []string{
+		"Connection sends QuitCause, SendQCause, SocketCause, which creates an instance of CloseArbiter",
+		"Keepalive sends ConnOpened, which creates an instance of Connection",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
