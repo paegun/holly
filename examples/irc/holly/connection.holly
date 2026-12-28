@@ -26,6 +26,7 @@ actor Connection : Statem {
     uses NickRegistry
     uses Channels
     uses Keepalive
+    uses Departure
 
     initial Unregistered
 
@@ -166,7 +167,7 @@ actor Connection : Statem {
     // Close is the only handler that ends the connection, and it runs once: later messages
     // for the key are dead letters.
     (m : Close) {
-        Channels ! Departed{ id: joined, conn_id: m.id, nick: nick, reason: m.reason }
+        Departure ! Depart{ id: m.id, nick: nick, reason: m.reason, channels: joined }
         NickRegistry ! ReleaseNick{ id: fold(nick), conn_id: m.id }
         Driver ! CloseSocket{ id: m.id }
         Keepalive ! Close{ id: m.id, reason: m.reason }

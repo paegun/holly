@@ -53,7 +53,7 @@ func (m *mailbox) retryPostponed() {
 	m.postponed = nil
 }
 
-// drain returns every message still queued, for dead letters when an actor stops.
+// drain returns every message still queued, for when an actor stops.
 func (m *mailbox) drain() []Envelope {
 	out := append(append([]Envelope(nil), m.postponed...), m.normal...)
 	for _, t := range m.timers {

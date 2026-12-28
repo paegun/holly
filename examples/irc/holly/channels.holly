@@ -1,103 +1,101 @@
 package irc
 messages irc.v1
 
-
-// Channels owns channel membership. identifiers is [foldedChannel], except for Departed,
-// which carries every channel the connection was in. Members are lists in join order:
-// iterating a set or a map would make replay nondeterministic.
+// Channels owns channel membership, one instance per folded channel (identifiers is
+// [foldedChannel]). A channel is Fresh until its first join and exists only while it has
+// members: the last member leaving ends it. Members are lists in join order, because
+// iterating a set or a map directly would make replay nondeterministic.
 //
-// There is no `if`. A case of the protocol is a handler with a guard, a state change that
-// follows from another is a message to self, and a decision about one recipient (skip the
-// sender, omit an empty reason, tell a peer once) is a guard in Delivery.
-actor Channels : Coordinator {
+// A Fresh channel answers anything about a channel that does not exist, then ends, so a
+// caller is never left waiting. There is no `if`. A case of the protocol is a handler with
+// a guard, and a decision about one recipient (skip the sender, omit an empty reason) is a
+// guard in Delivery, which every channel shares.
+actor Channels : Statem {
     uses ./Delivery
     uses Connection
 
+    initial Fresh
+
     (_ : Init) {
-        members = #[] // folded channel to connection ids
-        shown = #[]   // folded channel to display name from the first join
+        members = [] // connection ids, in join order
+        shown = ""   // display name from the first join
         nick_of = #[] // connection id to nick
     }
 
-    (m : Join) when m.id \in members and m.conn_id \in members[m.id] {
-    }
-    // The first join creates the channel; the joiner is the only one to hear it.
-    (m : Join) when m.id \notin members {
-        shown[m.id] = m.channel
-        nick_of[m.conn_id] = m.nick
-        members[m.id] += m.conn_id
-        Connection ! Raw{ id: m.conn_id, prefix: m.nick, verb: "JOIN", params: [m.channel] }
-        m.next ! Joined{ id: m.conn_id, channel: m.id, members: [m.nick] }
-    }
-    (m : Join) with names = [] {
-        nick_of[m.conn_id] = m.nick
-        members[m.id] += m.conn_id
-        c \in members[m.id] {
-            names += nick_of[c]
-            Connection ! Raw{ id: c, prefix: m.nick, verb: "JOIN", params: [shown[m.id]] }
+    state Fresh {
+        // The first join creates the channel; the joiner is the only one to hear it.
+        (m : Join) creates {
+            shown = m.channel
+            nick_of[m.conn_id] = m.nick
+            members += m.conn_id
+            Connection ! Raw{ id: m.conn_id, prefix: m.nick, verb: "JOIN", params: [m.channel] }
+            m.next ! Joined{ id: m.conn_id, channel: m.id, members: [m.nick] }
+            goto Open
         }
-        m.next ! Joined{ id: m.conn_id, channel: m.id, members: names }
-    }
-
-    (m : Part) when m.id \notin members or m.conn_id \notin members[m.id] {
-    }
-    // The last member leaving closes the channel.
-    (m : Part) when #members[m.id] = 1 {
-        Delivery ! PartNotice{ to: m.conn_id, nick: m.nick, channel: shown[m.id], reason: m.reason }
-        members -= m.id
-        shown -= m.id
-    }
-    // The parting member hears its own part, so it is told before it is removed.
-    (m : Part) {
-        c \in members[m.id] {
-            Delivery ! PartNotice{ to: c, nick: m.nick, channel: shown[m.id], reason: m.reason }
+        (m : Say) creates {
+            Connection ! Reply{ id: m.conn_id, code: "403", params: [m.nick, m.id, "No such channel"] }
+            stop
         }
-        members[m.id] -= m.conn_id
-    }
-
-    (m : Say) when m.id \notin members {
-        Connection ! Reply{ id: m.conn_id, code: "403", params: [m.nick, m.id, "No such channel"] }
-    }
-    (m : Say) when m.conn_id \notin members[m.id] {
-        Connection ! Reply{ id: m.conn_id, code: "404", params: [m.nick, shown[m.id], "Cannot send to channel"] }
-    }
-    (m : Say) {
-        c \in members[m.id] {
-            Delivery ! Deliver{ to: c, except: m.conn_id, prefix: m.nick, verb: "PRIVMSG", params: [shown[m.id], m.text] }
+        (m : Left) creates {
+            m.next ! Peers{ id: m.conn_id, peers: [] }
+            stop
         }
     }
 
-    // A departure is one Left per channel, then Finished, which closes the books.
-    (m : Departed) {
-        ch \in m.identifiers {
-            ! Left{ id: ch, conn_id: m.conn_id, nick: m.nick, reason: m.reason }
+    state Open {
+        (m : Join) when m.conn_id \in members {
         }
-        ! Finished{ conn_id: m.conn_id }
-    }
-    (m : Left) when m.id \notin members or m.conn_id \notin members[m.id] {
-    }
-    (m : Left) when #members[m.id] = 1 {
-        members -= m.id
-        shown -= m.id
-    }
-    (m : Left) {
-        members[m.id] -= m.conn_id
-        c \in members[m.id] {
-            Delivery ! QuitNotice{ to: c, gone: m.conn_id, nick: m.nick, reason: m.reason }
+        (m : Join) with names = [] {
+            nick_of[m.conn_id] = m.nick
+            members += m.conn_id
+            c \in members {
+                names += nick_of[c]
+                Connection ! Raw{ id: c, prefix: m.nick, verb: "JOIN", params: [shown] }
+            }
+            m.next ! Joined{ id: m.conn_id, channel: m.id, members: names }
         }
-    }
-    (m : Finished) {
-        nick_of -= m.conn_id
-        Delivery ! QuitDone{ gone: m.conn_id }
+
+        (m : Part) when m.conn_id \notin members {
+        }
+        // The last member leaving closes the channel.
+        (m : Part) when #members = 1 {
+            Delivery ! PartNotice{ to: m.conn_id, nick: m.nick, channel: shown, reason: m.reason }
+            stop
+        }
+        // The parting member hears its own part, so it is told before it is removed.
+        (m : Part) {
+            c \in members {
+                Delivery ! PartNotice{ to: c, nick: m.nick, channel: shown, reason: m.reason }
+            }
+            members -= m.conn_id
+        }
+
+        (m : Say) when m.conn_id \notin members {
+            Connection ! Reply{ id: m.conn_id, code: "404", params: [m.nick, shown, "Cannot send to channel"] }
+        }
+        (m : Say) {
+            c \in members {
+                Delivery ! Deliver{ to: c, except: m.conn_id, prefix: m.nick, verb: "PRIVMSG", params: [shown, m.text] }
+            }
+        }
+
+        // A departing connection is always answered, with who is left to tell.
+        (m : Left) when m.conn_id \notin members {
+            m.next ! Peers{ id: m.conn_id, peers: [] }
+        }
+        (m : Left) when #members = 1 {
+            m.next ! Peers{ id: m.conn_id, peers: [] }
+            stop
+        }
+        (m : Left) {
+            members -= m.conn_id
+            m.next ! Peers{ id: m.conn_id, peers: members }
+        }
     }
 
     // Delivery turns a notice into a Raw for one connection.
     internal actor Delivery : Coordinator {
         uses Connection
-
-        (_ : Init) {
-            told = #[] // departing connection to the peers already told, until QuitDone
-        }
 
         (m : Deliver) when m.to = m.except {
         }
@@ -110,17 +108,6 @@ actor Channels : Coordinator {
         }
         (m : PartNotice) {
             Connection ! Raw{ id: m.to, prefix: m.nick, verb: "PART", params: [m.channel, m.reason] }
-        }
-
-        // A peer sharing several channels with the departing connection hears one QUIT.
-        (m : QuitNotice) when m.to \in told[m.gone] {
-        }
-        (m : QuitNotice) {
-            told[m.gone] += m.to
-            Connection ! Raw{ id: m.to, prefix: m.nick, verb: "QUIT", params: [m.reason] }
-        }
-        (m : QuitDone) {
-            told -= m.gone
         }
     }
 }

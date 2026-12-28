@@ -9,10 +9,11 @@ import (
 
 // Addresses of the singleton actors.
 const (
-	DriverAddr   runtime.Addr = "Driver"
-	CodecAddr    runtime.Addr = "Codec"
-	NicksAddr    runtime.Addr = "NickRegistry"
-	ChannelsAddr runtime.Addr = "Channels"
+	DriverAddr    runtime.Addr = "Driver"
+	CodecAddr     runtime.Addr = "Codec"
+	NicksAddr     runtime.Addr = "NickRegistry"
+	ChannelsAddr  runtime.Addr = "Channels"
+	DepartureAddr runtime.Addr = "Departure"
 	// ConnsAddr is where the driver publishes its events: Keepalive, one instance per
 	// connection id, which forwards them to Connection.
 	ConnsAddr runtime.Addr = "Keepalive"
@@ -56,16 +57,26 @@ func StartWith(sys *runtime.System, opts Options) error {
 		env  runtime.Env
 	}{
 		{CodecAddr, Codec(), nil},
-		{NicksAddr, NickRegistry(), nil},
-		{ChannelsAddr, Channels(), nil},
 		{CloserAddr, CloseArbiter(), nil},
 	} {
 		if err := sys.Spawn(sp.addr, sp.a, runtime.WithEnv(sp.env)); err != nil {
 			return err
 		}
 	}
-	if err := sys.SpawnKeyed(ConnectionAddr, Connection()); err != nil {
-		return err
+	for _, sp := range []struct {
+		addr runtime.Addr
+		a    runtime.Keyed
+		env  runtime.Env
+	}{
+		{NicksAddr, NickRegistry(), nil},
+		{ChannelsAddr, Channels(), nil},
+		{DepartureAddr, Departure(), nil},
+		{ConnectionAddr, Connection(), nil},
+		{ConnsAddr, Keepalive(), opts.env()},
+	} {
+		if err := sys.SpawnKeyed(sp.addr, sp.a, runtime.WithEnv(sp.env)); err != nil {
+			return err
+		}
 	}
-	return sys.SpawnKeyed(ConnsAddr, Keepalive(), runtime.WithEnv(opts.env()))
+	return nil
 }

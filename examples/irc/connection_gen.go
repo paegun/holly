@@ -258,7 +258,7 @@ func Connection() runtime.Keyed {
 						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.SocketCause{Reason: "Connection closed"}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Channels"), &ircv1.Departed{ConnId: henv.ID(), Nick: nick, Reason: m.Reason}, runtime.WithIdentifiers(joined...))
+						hctx.Send(runtime.Addr("Departure"), &ircv1.Depart{Nick: nick, Reason: m.Reason, Channels: joined}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("NickRegistry"), &ircv1.ReleaseNick{ConnId: henv.ID()}, runtime.WithIdentifiers(fold(nick)))
 						hctx.Send(runtime.Addr("Driver"), &ircv1.CloseSocket{}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Keepalive"), &ircv1.Close{Reason: m.Reason}, runtime.WithIdentifiers(henv.ID()))

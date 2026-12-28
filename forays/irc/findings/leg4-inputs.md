@@ -75,3 +75,4 @@ Tags: **Established** unless marked.
   property tests over every protocol path (`System.Live()` after close), the same way
   invariants of the whole protocol are. Revisit only if a property cannot be stated.
 - Deterministic enumerator: built as `domain(x)` (sorted list of set elements or map keys); see `compiler.md`.
+- `NickRegistry` and `Channels` are keyed statems; `Departure` replaced the multi-identifier `Departed`. See `compiler.md`.

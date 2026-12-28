@@ -403,7 +403,7 @@ func TestKeyedActorsHaveOneInstancePerKeyCreatedByAStartMessage(t *testing.T) {
 	}
 }
 
-func TestStopSendsQueuedMessagesToDeadLetters(t *testing.T) {
+func TestStopRedeliversQueuedCreatingMessagesAndDeadLettersTheRest(t *testing.T) {
 	sim := NewSim(nil)
 	var seen []string
 	if err := sim.Sys.SpawnKeyed("k", keyedCounter(&seen)); err != nil {
@@ -414,13 +414,32 @@ func TestStopSendsQueuedMessagesToDeadLetters(t *testing.T) {
 	}
 	send(&ircv1.Decide{})
 	send(&ircv1.Say{Text: "stop"})
-	send(&ircv1.Decide{}) // queued behind the stop
+	send(&ircv1.Say{Text: "queued behind the stop"}) // does not create, so it is dead
+	send(&ircv1.Decide{})                            // creates, so it starts a fresh instance
 	sim.RunUntilIdle()
-	if want := []string{"a:1"}; !reflect.DeepEqual(seen, want) {
-		t.Fatalf("got %q, want %q", seen, want)
+	if want := []string{"a:1", "a:1"}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("got %q, want %q: the queued creating message should start a fresh instance", seen, want)
 	}
 	if dead := sim.Sys.DeadLetters(); len(dead) != 1 {
-		t.Fatalf("want the queued Decide in dead letters, got %d", len(dead))
+		t.Fatalf("want only the non-creating message in dead letters, got %d", len(dead))
+	}
+}
+
+func TestKeyedActorSpawnsItsNestedActorsOnce(t *testing.T) {
+	sim := NewSim(nil)
+	var seen []string
+	k := keyedCounter(&seen)
+	hit := 0
+	k.Nested = []Nested{{Addr: "k/helper", Actor: Actor{Handlers: []Handler{
+		On(nil, func(c *Ctx, _ *ircv1.Say, _ Envelope) { hit++ }),
+	}}}}
+	if err := sim.Sys.SpawnKeyed("k", k); err != nil {
+		t.Fatal(err)
+	}
+	sim.Sys.Send(Envelope{Receiver: "k/helper", Payload: &ircv1.Say{}})
+	sim.RunUntilIdle()
+	if hit != 1 {
+		t.Fatalf("nested actor handled %d messages, want 1", hit)
 	}
 }
 

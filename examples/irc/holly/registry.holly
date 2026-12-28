@@ -1,20 +1,33 @@
 package irc
 messages irc.v1
 
-// NickRegistry owns global nick uniqueness. identifiers is [foldedNick].
-actor NickRegistry : Coordinator {
+// NickRegistry owns global nick uniqueness, one instance per folded nick (identifiers is
+// [foldedNick]). An instance exists only while the nick is held: the first claim creates it
+// and the owner's release ends it, so a free nick costs nothing and is not remembered.
+actor NickRegistry : Statem {
+    initial Free
+
     (_ : Init) {
-        owner = #[] // folded nick to connection id
+        owner = "" // connection id
     }
 
-    (m : ClaimNick) when m.id \in owner and owner[m.id] != m.conn_id {
-        m.next ! NickTaken{ id: m.conn_id }
+    state Free {
+        (m : ClaimNick) creates {
+            owner = m.conn_id
+            m.next ! NickClaimed{ id: m.conn_id }
+            goto Held
+        }
     }
-    (m : ClaimNick) {
-        owner[m.id] = m.conn_id
-        m.next ! NickClaimed{ id: m.conn_id }
-    }
-    (m : ReleaseNick) when m.id \in owner and owner[m.id] = m.conn_id {
-        owner -= m.id
+
+    state Held {
+        (m : ClaimNick) when owner != m.conn_id {
+            m.next ! NickTaken{ id: m.conn_id }
+        }
+        (m : ClaimNick) {
+            m.next ! NickClaimed{ id: m.conn_id }
+        }
+        (m : ReleaseNick) when owner = m.conn_id {
+            stop
+        }
     }
 }

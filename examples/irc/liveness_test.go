@@ -293,3 +293,43 @@ func TestNoConnectionActorOutlivesItsConnectionOnAnyClosePath(t *testing.T) {
 		}
 	}
 }
+
+// Nick, channel and departure actors exist only while there is something to hold, so once
+// every client is gone no instance of any actor remains, however the departures interleave.
+func TestNoNickChannelOrDepartureActorOutlivesTheClients(t *testing.T) {
+	for seed := uint64(1); seed <= 40; seed++ {
+		s := newServer(t, runtime.SeededChooser(seed))
+		a, b, c := s.dial(t), s.dial(t), s.dial(t)
+		a.register("a")
+		b.register("b")
+		c.register("c")
+		a.send("JOIN #one", "JOIN #two")
+		b.send("JOIN #one", "JOIN #two")
+		c.send("JOIN #two", "PRIVMSG #ghost :hi")
+		a.recv()
+		b.recv()
+		c.recv()
+		live := map[string]bool{}
+		for _, addr := range s.instances() {
+			live[strings.SplitN(string(addr), "#", 2)[0]] = true
+		}
+		for _, want := range []string{"Connection", "Keepalive", "NickRegistry", "Channels"} {
+			if !live[want] {
+				t.Fatalf("seed %d: no %s instance while clients are connected: %v", seed, want, s.instances())
+			}
+		}
+		a.write("QUIT :bye")
+		b.conn.Close()
+		c.write("PART #two", "QUIT")
+		s.settle(t)
+		for _, cl := range []*client{a, b, c} {
+			if !cl.closedSoon() {
+				t.Fatalf("seed %d: a socket stayed open", seed)
+			}
+		}
+		s.settle(t)
+		if got := s.instances(); len(got) != 0 {
+			t.Fatalf("seed %d: actors outlived every client: %v", seed, got)
+		}
+	}
+}

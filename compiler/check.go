@@ -510,8 +510,10 @@ func (c *checker) assign(s *assignStmt) {
 		switch l := lt.find(); l.k {
 		case kSet, kMap, kList:
 			c.unify(s.p, l.a, rt, "removal")
+		case kInt:
+			c.unify(s.p, rt, tInt, "-=")
 		default:
-			c.fail(s.p, "-= needs a set, a map or a list, found %s", l)
+			c.fail(s.p, "-= needs an int, a set, a map or a list, found %s", l)
 		}
 	case "+=":
 		if l, r := lt.find(), rt.find(); l.k == kList || (l.k == kVar && r.k != kVar && r != tInt) {
@@ -603,8 +605,6 @@ func statem(fname string, a *actor) {
 		fail(a.pos, "Statem %s: initial state %s is not declared", a.name, a.initial)
 	case !creates:
 		fail(a.pos, "Statem %s has no handler marked `creates`, so no instance could ever start", a.name)
-	case len(a.children) > 0:
-		fail(a.pos, "Statem %s cannot own nested actors", a.name)
 	}
 }
 

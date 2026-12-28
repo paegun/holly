@@ -256,6 +256,10 @@ func (e *emitter) assign(s *assignStmt) {
 			e.p("%s = runtime.Remove(%s, %s)\n", lhs, lhs, rhs)
 			return
 		}
+		if e.ck.types[s.lhs].find().k == kInt {
+			e.p("%s -= %s\n", lhs, rhs)
+			return
+		}
 		e.p("delete(%s, %s)\n", lhs, rhs)
 	}
 }
@@ -285,7 +289,16 @@ func (e *emitter) actor(a *actor) {
 			}
 		}
 		e.p("// %s is compiled from %s. It has one instance per key.\nfunc %s() runtime.Keyed {\n", fn, e.src, fn)
-		e.p("return runtime.Keyed{\nCreates: runtime.AnyOf(%s),\nNew: func() runtime.Actor {\n", strings.Join(creates, ", "))
+		e.p("return runtime.Keyed{\nCreates: runtime.AnyOf(%s),\n", strings.Join(creates, ", "))
+		// Nested actors are shared by every instance, so they are spawned once with the actor.
+		if len(a.children) > 0 {
+			e.p("Nested: []runtime.Nested{\n")
+			for _, c := range a.children {
+				e.p("{Addr: %q, Actor: %s()},\n", c.path, goName(c.path))
+			}
+			e.p("},\n")
+		}
+		e.p("New: func() runtime.Actor {\n")
 		e.p("hstate := %q\n_ = hstate\n", a.initial)
 	} else {
 		e.p("// %s is compiled from %s.\nfunc %s() runtime.Actor {\n", fn, e.src, fn)
@@ -298,11 +311,14 @@ func (e *emitter) actor(a *actor) {
 		e.p(")\n")
 	}
 	e.p("return runtime.Actor{\n")
-	if a.init != nil || len(a.children) > 0 {
+	owns := len(a.children) > 0 && !statem
+	if a.init != nil || owns {
 		e.p("Init: func(hctx *runtime.Ctx, henv runtime.Env) {\n")
 		// Nested actors live and die with their owner: it spawns them.
 		for _, c := range a.children {
-			e.p("if err := hctx.Spawn(%q, %s()); err != nil {\npanic(err)\n}\n", c.path, goName(c.path))
+			if owns {
+				e.p("if err := hctx.Spawn(%q, %s()); err != nil {\npanic(err)\n}\n", c.path, goName(c.path))
+			}
 		}
 		if a.init != nil {
 			e.h = a.init

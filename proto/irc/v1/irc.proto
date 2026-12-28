@@ -151,27 +151,26 @@ message QuitNotice {
   string reason = 4;
 }
 
-message QuitDone {
-  string gone = 1;
-}
-
-// Channels to itself, one per channel a departing connection was in (identifiers: [foldedChannel]).
+// Departure -> Channels (identifiers: [foldedChannel]): the connection has gone.
 message Left {
   string conn_id = 1;
-  string nick = 2;
-  string reason = 3;
 }
 
-// Channels to itself after the Lefts of one departure.
-message Finished {
-  string conn_id = 1;
+// Channels -> Departure (identifiers: [connId]): who remains in one channel the connection left.
+message Peers {
+  repeated string peers = 1;
 }
 
-message Departed {
-  string conn_id = 1;
-  string nick = 2;
-  string reason = 3;
+// Connection -> Departure (identifiers: [connId]): the connection has closed. Departure
+// leaves each channel and tells every peer once.
+message Depart {
+  string nick = 1;
+  string reason = 2;
+  repeated string channels = 3; // folded
 }
+
+// Departure to itself, after the notices of one departure (identifiers: [connId]).
+message Finished {}
 
 // Close arbitration (identifiers: [connId])
 message SendQCause {}

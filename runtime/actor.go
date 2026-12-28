@@ -140,9 +140,18 @@ func (c *Ctx) Stop() { c.stopped = true }
 // the single identifier of a message sent to Addr. A message for which Creates reports
 // true starts the instance if there is none; any other message for a missing instance is
 // a dead letter. New is called once per instance, so state in its closure is per key.
+//
+// Nested actors are helpers shared by every instance, spawned once with the keyed actor.
 type Keyed struct {
 	New     func() Actor
 	Creates func(payload proto.Message) bool
+	Nested  []Nested
+}
+
+// Nested is an actor owned by a keyed actor, at its own address.
+type Nested struct {
+	Addr  Addr
+	Actor Actor
 }
 
 // AnyOf combines tests made with Is.

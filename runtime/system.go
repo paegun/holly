@@ -63,14 +63,22 @@ func (s *System) SpawnKeyed(addr Addr, k Keyed, opts ...SpawnOption) error {
 		o(&cfg)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, ok := s.actors[addr]; ok {
+		s.mu.Unlock()
 		return fmt.Errorf("runtime: actor %q already exists", addr)
 	}
 	if _, ok := s.keyed[addr]; ok {
+		s.mu.Unlock()
 		return fmt.Errorf("runtime: actor %q already exists", addr)
 	}
 	s.keyed[addr] = keyedEntry{k: k, env: cfg.env}
+	nested := k.Nested
+	s.mu.Unlock()
+	for _, n := range nested {
+		if err := s.Spawn(n.Addr, n.Actor); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -212,10 +220,12 @@ func (s *System) step(addr Addr) (Envelope, bool) {
 	return env, true
 }
 
-// remove drops a stopped actor and turns what was still queued for it into dead letters.
+// remove drops a stopped actor. What was still queued for it becomes dead letters, except
+// a message that would create an instance of its keyed actor: that is not meant for the
+// instance that died, so it is delivered again and starts a fresh one. Without this, a
+// claim queued behind a release would be lost.
 func (s *System) remove(addr Addr) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	e := s.actors[addr]
 	delete(s.actors, addr)
 	for i, a := range s.order {
@@ -224,5 +234,16 @@ func (s *System) remove(addr Addr) {
 			break
 		}
 	}
-	s.dead = append(s.dead, e.mb.drain()...)
+	var again []Envelope
+	for _, env := range e.mb.drain() {
+		if k, ok := s.keyed[env.Receiver]; ok && k.k.Creates(env.Payload) {
+			again = append(again, env)
+		} else {
+			s.dead = append(s.dead, env)
+		}
+	}
+	s.mu.Unlock()
+	for _, env := range again {
+		s.deliver(env)
+	}
 }

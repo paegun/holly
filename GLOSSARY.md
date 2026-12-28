@@ -129,13 +129,13 @@ Open: starvation if timeouts are continuously due.
 | `(m : T) with x = expr when guard { }` | Binds `x` for the guard and body. Re-evaluated for every message in both, so it must be side-effect free. Confirmed. |
 | `(m : Group) { }` | **[interim]** `group G = A \| B` expands to one handler per member. An artifact of a singleton keyed by id; not expected to survive. |
 | `actor X : Statem { initial S; state S { handlers } }` | A state machine with one instance per key (the single identifier of the messages sent to it), each with its own mailbox, state, variables and timers. A state's handlers are tried before the handlers outside any state block, which apply in every state. Variables are actor-wide, like `gen_statem` Data. A message no handler matches is consumed. |
-| `(m : T) creates { }` | In a Statem: a message of type T starts an instance if the key has none, and is the first message it handles. Any other message for a key with no instance is a dead letter. |
+| `(m : T) creates { }` | In a Statem: a message of type T starts an instance if the key has none, and is the first message it handles. Any other message for a key with no instance is a dead letter. A creating message still queued when an instance stops is delivered again and starts a fresh instance, so it is never lost to the instance that died. |
 | `goto S` | Change state when the handler ends. Messages postponed in the old state are retried only on an actual change. |
 | `postpone` | Set the current message aside until the state changes; it then returns to the head of the mailbox in its original order (`gen_statem` semantics). |
 | `stop` | End this instance. Messages still queued for it become dead letters, so no `closed` set is needed. |
 | `x = copy m` | Copies a message so fields (e.g. `next`) can be changed without altering `m`. **[inferred]** |
 | `(a, b) \in list { ... }` | Iterates a list of tuples, destructuring each. **[inferred]** |
-| `internal actor` nested in an actor | Private helper actor of the enclosing actor (e.g. `AckTracker`, mappers, IRC's `Delivery` inside `Channels`). Its address is its path (`Channels/Delivery`); the owner spawns it from its own Init, so it lives and dies with the owner. Only the owner and the owner's other nested actors may name it. Implemented in `hollyc`; a top level `internal actor` is rejected for now. |
+| `internal actor` nested in an actor | Private helper actor of the enclosing actor (e.g. `AckTracker`, mappers, IRC's `Delivery` inside `Channels`). Its address is its path (`Channels/Delivery`); a plain owner spawns it from its own Init, so it lives and dies with the owner; a keyed `Statem` owner spawns it once with the actor, and every instance shares it. Only the owner and the owner's other nested actors may name it. Implemented in `hollyc`; a top level `internal actor` is rejected for now. |
 
 Non-internal actors join the guild: one-size-fits-all supervision, distributed by
 configuration and by message `identifiers`.
@@ -171,6 +171,7 @@ structure. Addressing collaborators is not an extern: it is `uses`.
 | `e \notin S` | Non-membership. **[inferred]** |
 | `S \/= e` | Union / append `e` into `S`. |
 | `S -= e` / `M -= k` | Removal of an element / key. |
+| `n -= e` | Decrement an int (pairs with `n += e`). |
 | `S /\= e` | In-place intersection (valid, not used for removal). |
 | `#S` | Cardinality / length. |
 | `M[k] = v`, `M[k].f += n` | Map write and field update. **[inferred]** |

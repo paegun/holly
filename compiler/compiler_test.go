@@ -32,6 +32,23 @@ actor A : Coordinator {
 	}
 }
 
+func TestCompileIntDecrement(t *testing.T) {
+	out, err := Compile("a.holly", header+`actor A {
+    (_ : Init) { n = 3 }
+    (m : CmdQuit) when n = 1 { n -= 1 }
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "n -= 1") {
+		t.Errorf("output lacks an int decrement:\n%s", out)
+	}
+	_, err = Compile("a.holly", header+"actor A {\n(_ : Init) { n = 3 }\n(m : CmdQuit) { n -= \"x\" }\n}")
+	if err == nil || !strings.Contains(err.Error(), "string does not match int") {
+		t.Errorf("got %v, want a type error", err)
+	}
+}
+
 func TestCompileListsLoopsAndExterns(t *testing.T) {
 	src := header + `extern addr(string) address
 actor A {
@@ -222,7 +239,7 @@ func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 
 func TestCheckedInGeneratedCodeIsCurrent(t *testing.T) {
 	var srcs []Source
-	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive"} {
+	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive", "departure"} {
 		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
 		if err != nil {
 			t.Fatal(err)

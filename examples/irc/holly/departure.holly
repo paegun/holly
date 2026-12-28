@@ -1,0 +1,57 @@
+package irc
+messages irc.v1
+
+// Departure is one connection leaving, one instance per connection id (identifiers is
+// [connId]). It leaves every channel the connection was in, collects who remains in each,
+// and tells each of those peers once, however many channels they shared. It ends when the
+// last channel has answered and the notices are out.
+actor Departure : Statem {
+    uses Channels
+    uses Connection
+
+    initial Leaving
+
+    (_ : Init) {
+        waiting = 0 // channels yet to answer
+        gone_nick = ""
+        gone_reason = ""
+        told = []   // peers already told
+    }
+
+    state Leaving {
+        (m : Depart) creates when #m.channels = 0 {
+            stop
+        }
+        (m : Depart) creates {
+            waiting = #m.channels
+            gone_nick = m.nick
+            gone_reason = m.reason
+            c \in m.channels {
+                Channels ! Left{ id: c, conn_id: m.id, next: Departure }
+            }
+        }
+        // The last answer is followed by Finished, which queues behind the notices it makes.
+        (m : Peers) when waiting = 1 {
+            p \in m.peers {
+                ! QuitNotice{ id: m.id, to: p, gone: m.id, nick: gone_nick, reason: gone_reason }
+            }
+            ! Finished{ id: m.id }
+        }
+        (m : Peers) {
+            waiting -= 1
+            p \in m.peers {
+                ! QuitNotice{ id: m.id, to: p, gone: m.id, nick: gone_nick, reason: gone_reason }
+            }
+        }
+        // A peer sharing several channels with the departing connection hears one QUIT.
+        (m : QuitNotice) when m.to \in told {
+        }
+        (m : QuitNotice) {
+            told += m.to
+            Connection ! Raw{ id: m.to, prefix: m.nick, verb: "QUIT", params: [m.reason] }
+        }
+        (m : Finished) {
+            stop
+        }
+    }
+}

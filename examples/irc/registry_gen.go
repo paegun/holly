@@ -7,30 +7,50 @@ import (
 	"github.com/paegun/holly/runtime"
 )
 
-// NickRegistry is compiled from registry.holly.
-func NickRegistry() runtime.Actor {
-	var (
-		owner map[string]string
-	)
-	return runtime.Actor{
-		Init: func(hctx *runtime.Ctx, henv runtime.Env) {
-			owner = map[string]string{}
-		},
-		Handlers: []runtime.Handler{
-			runtime.On(func(m *ircv1.ClaimNick, henv runtime.Envelope) bool {
-				return (runtime.Has(owner, henv.ID()) && (owner[henv.ID()] != m.ConnId))
-			}, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
-				hctx.Send(henv.Next, &ircv1.NickTaken{}, runtime.WithIdentifiers(m.ConnId))
-			}),
-			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
-				owner[henv.ID()] = m.ConnId
-				hctx.Send(henv.Next, &ircv1.NickClaimed{}, runtime.WithIdentifiers(m.ConnId))
-			}),
-			runtime.On(func(m *ircv1.ReleaseNick, henv runtime.Envelope) bool {
-				return (runtime.Has(owner, henv.ID()) && (owner[henv.ID()] == m.ConnId))
-			}, func(hctx *runtime.Ctx, m *ircv1.ReleaseNick, henv runtime.Envelope) {
-				delete(owner, henv.ID())
-			}),
+// NickRegistry is compiled from registry.holly. It has one instance per key.
+func NickRegistry() runtime.Keyed {
+	return runtime.Keyed{
+		Creates: runtime.AnyOf(runtime.Is[*ircv1.ClaimNick]),
+		New: func() runtime.Actor {
+			hstate := "Free"
+			_ = hstate
+			var (
+				owner string
+			)
+			return runtime.Actor{
+				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
+					owner = ""
+				},
+				Handlers: []runtime.Handler{
+					runtime.On(func(m *ircv1.ClaimNick, henv runtime.Envelope) bool { return hstate == "Free" }, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
+						owner = m.ConnId
+						hctx.Send(henv.Next, &ircv1.NickClaimed{}, runtime.WithIdentifiers(m.ConnId))
+						if hstate != "Held" {
+							hstate = "Held"
+							hctx.RetryPostponed()
+						}
+					}),
+					runtime.On(func(m *ircv1.ClaimNick, henv runtime.Envelope) bool {
+						if hstate != "Held" {
+							return false
+						}
+						return (owner != m.ConnId)
+					}, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
+						hctx.Send(henv.Next, &ircv1.NickTaken{}, runtime.WithIdentifiers(m.ConnId))
+					}),
+					runtime.On(func(m *ircv1.ClaimNick, henv runtime.Envelope) bool { return hstate == "Held" }, func(hctx *runtime.Ctx, m *ircv1.ClaimNick, henv runtime.Envelope) {
+						hctx.Send(henv.Next, &ircv1.NickClaimed{}, runtime.WithIdentifiers(m.ConnId))
+					}),
+					runtime.On(func(m *ircv1.ReleaseNick, henv runtime.Envelope) bool {
+						if hstate != "Held" {
+							return false
+						}
+						return (owner == m.ConnId)
+					}, func(hctx *runtime.Ctx, m *ircv1.ReleaseNick, henv runtime.Envelope) {
+						hctx.Stop()
+					}),
+				},
+			}
 		},
 	}
 }

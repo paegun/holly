@@ -193,7 +193,7 @@ Decided with the user, who named `Channels`/`Delivery` as the example: a global 
 - **Evidence.** All tests pass with `-race`, `-count=15` on `examples/irc`; replacing the
   `Claiming` postpone with a no-op fails the pipelining and e2e tests.
 - **Not built.** `Closing` as a state (`stop` suffices), per-state `Init`/enter actions,
-  postpone limits, and applying the form to `NickRegistry`/`Channels` (they are keyed by a
+  postpone limits, and applying the form to `NickRegistry`/`Channels` (done below; they were keyed by a
   name rather than an instance lifecycle).
 
 ## Leg 4: cross-cutting handler, resolved by composition
@@ -233,3 +233,32 @@ sorted list of its elements or keys, so the existing list loop gives determinist
 - Not built: iterating in insertion order, `domain` for message-typed or list-typed
   elements, and a values enumerator (`m[k]` covers it). No IRC actor needs it yet, so it is
   covered by compiler and runtime tests only.
+
+## Leg 4: NickRegistry, Channels and Departure as keyed statems
+All per-entity state is now an instance with a lifetime: `NickRegistry#foldedNick` (Free then
+Held, ends on its owner's release), `Channels#foldedChannel` (Fresh then Open, ends when the
+last member leaves) and a new `Departure#connId`. No actor holds an id-keyed map any more.
+- **Fresh answers for a channel that does not exist.** `Say` and `Left` are `creates` in
+  `Fresh`: the instance replies (403, or an empty `Peers`) and stops. A caller waiting on
+  an answer is never left waiting, and "no such channel" needs no registry lookup.
+- **Departed is gone.** A multi-identifier message cannot be routed to a keyed actor, so a
+  departure became `Departure`: `Connection` sends one `Depart`; `Departure` sends a `Left`
+  per channel; each channel answers `Peers` (who remains); `Departure` tells each peer once
+  (`told` lives in the instance, so `QuitDone` and the cross-channel `nick_of` cleanup
+  vanished) and ends. `Finished` is queued behind its own notices, so `stop` cannot drop
+  them. This resolves the multi-identifier smell for this protocol, though the feature
+  stays (user: composite keys).
+- **A runtime hole found and closed.** A claim queued behind a release would have been
+  dead-lettered with the stopped `NickRegistry` instance, leaving the claimant in
+  `Claiming` forever. A queued message that would create an instance is now delivered again
+  and starts a fresh one; the rest are dead letters. A runtime test and the S1 quit test
+  fail without it.
+- **Nested actors under a keyed owner** are shared: `Channels/Delivery` is spawned once with
+  `Channels` (`Keyed.Nested`), not per instance. `Delivery` is stateless now.
+- **Evidence.** All tests pass with `-race`, and `-count=12` on `examples/irc`. A second
+  property test, `TestNoNickChannelOrDepartureActorOutlivesTheClients` (40 seeds, three
+  clients, shared channels, a message to a missing channel, mixed quit/close/part), asserts
+  `System.Live()` has no instances once every client is gone. Mutations that fail tests:
+  a channel that never ends, no peer dedupe, no redelivery of creating messages.
+- **Cost.** More actors and messages per departure; `Peers` adds a round trip. `-=` now also
+  decrements an int, matching `+=`.
