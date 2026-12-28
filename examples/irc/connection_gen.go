@@ -86,6 +86,7 @@ func Connection() runtime.Keyed {
 					}, func(hctx *runtime.Ctx, m *ircv1.NickClaimed, henv runtime.Envelope) {
 						nick = pending
 						claimed = true
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("NickRegistry"))+"#"+fold(nick)), &ircv1.NickDown{}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "001", Params: []string{nick, ("Welcome to the holly IRC network, " + nick)}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 						if hstate != "Registered" {
 							hstate = "Registered"
@@ -95,6 +96,7 @@ func Connection() runtime.Keyed {
 					runtime.On(func(m *ircv1.NickClaimed, henv runtime.Envelope) bool { return hstate == "Claiming" }, func(hctx *runtime.Ctx, m *ircv1.NickClaimed, henv runtime.Envelope) {
 						nick = pending
 						claimed = true
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("NickRegistry"))+"#"+fold(nick)), &ircv1.NickDown{}, runtime.WithIdentifiers(henv.ID()))
 						if hstate != "Unregistered" {
 							hstate = "Unregistered"
 							hctx.RetryPostponed()
@@ -249,6 +251,15 @@ func Connection() runtime.Keyed {
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnOpened, henv runtime.Envelope) {
 						hctx.Monitor(runtime.Addr(string(runtime.Addr("Keepalive"))+"#"+henv.ID()), &ircv1.KeepaliveDown{}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Keepalive"), &ircv1.Attached{}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ArbiterUp, henv runtime.Envelope) {
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("CloseArbiter"))+"#"+henv.ID()), &ircv1.ArbiterDown{}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ArbiterDown, henv runtime.Envelope) {
+						hctx.SendSelf(&ircv1.Close{Reason: "Internal error"}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.NickDown, henv runtime.Envelope) {
+						hctx.SendSelf(&ircv1.Close{Reason: "Internal error"}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.KeepaliveDown, henv runtime.Envelope) {
 						hctx.SendSelf(&ircv1.Close{Reason: "Internal error"}, runtime.WithIdentifiers(henv.ID()))

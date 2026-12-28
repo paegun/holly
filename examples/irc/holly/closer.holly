@@ -23,24 +23,28 @@ actor CloseArbiter : Statem {
     state Open {
         (c : SendQCause) creates {
             monitor Keepalive(c.id) { ! Done{ id: c.id } }
+            c.next ! ArbiterUp{ id: c.id }
             sendQ = true
             goto Deciding
             ! Decide{ id: c.id, next: c.next }
         }
         (c : PingCause) creates {
             monitor Keepalive(c.id) { ! Done{ id: c.id } }
+            c.next ! ArbiterUp{ id: c.id }
             ping = true
             goto Deciding
             ! Decide{ id: c.id, next: c.next }
         }
         (c : SocketCause) creates {
             monitor Keepalive(c.id) { ! Done{ id: c.id } }
+            c.next ! ArbiterUp{ id: c.id }
             socket = c.reason
             goto Deciding
             ! Decide{ id: c.id, next: c.next }
         }
         (c : QuitCause) creates {
             monitor Keepalive(c.id) { ! Done{ id: c.id } }
+            c.next ! ArbiterUp{ id: c.id }
             quit = c.reason
             goto Deciding
             ! Decide{ id: c.id, next: c.next }

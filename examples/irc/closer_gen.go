@@ -30,6 +30,7 @@ func CloseArbiter() runtime.Keyed {
 				Handlers: []runtime.Handler{
 					runtime.On(func(m *ircv1.SendQCause, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.SendQCause, henv runtime.Envelope) {
 						hctx.Monitor(runtime.Addr(string(runtime.Addr("Keepalive"))+"#"+henv.ID()), &ircv1.Done{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(henv.Next, &ircv1.ArbiterUp{}, runtime.WithIdentifiers(henv.ID()))
 						sendQ = true
 						if hstate != "Deciding" {
 							hstate = "Deciding"
@@ -39,6 +40,7 @@ func CloseArbiter() runtime.Keyed {
 					}),
 					runtime.On(func(m *ircv1.PingCause, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.PingCause, henv runtime.Envelope) {
 						hctx.Monitor(runtime.Addr(string(runtime.Addr("Keepalive"))+"#"+henv.ID()), &ircv1.Done{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(henv.Next, &ircv1.ArbiterUp{}, runtime.WithIdentifiers(henv.ID()))
 						ping = true
 						if hstate != "Deciding" {
 							hstate = "Deciding"
@@ -48,6 +50,7 @@ func CloseArbiter() runtime.Keyed {
 					}),
 					runtime.On(func(m *ircv1.SocketCause, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.SocketCause, henv runtime.Envelope) {
 						hctx.Monitor(runtime.Addr(string(runtime.Addr("Keepalive"))+"#"+henv.ID()), &ircv1.Done{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(henv.Next, &ircv1.ArbiterUp{}, runtime.WithIdentifiers(henv.ID()))
 						socket = m.Reason
 						if hstate != "Deciding" {
 							hstate = "Deciding"
@@ -57,6 +60,7 @@ func CloseArbiter() runtime.Keyed {
 					}),
 					runtime.On(func(m *ircv1.QuitCause, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.QuitCause, henv runtime.Envelope) {
 						hctx.Monitor(runtime.Addr(string(runtime.Addr("Keepalive"))+"#"+henv.ID()), &ircv1.Done{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(henv.Next, &ircv1.ArbiterUp{}, runtime.WithIdentifiers(henv.ID()))
 						quit = m.Reason
 						if hstate != "Deciding" {
 							hstate = "Deciding"

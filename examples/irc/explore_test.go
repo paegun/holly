@@ -124,7 +124,7 @@ func TestExploreNoInstanceOutlivesItsConnectionUnderEverySchedule(t *testing.T) 
 				}
 				return noUnexpectedDead(s.Sys)
 			},
-			MaxRuns:  200000,
+			MaxRuns:  500000,
 			MaxSteps: 500,
 		}.Run()
 		t.Logf("%s: %d runs, %d cut, exhausted %v", sc.name, res.Runs, res.Cut, res.Exhausted)
@@ -147,23 +147,26 @@ func TestExploreNoInstanceOutlivesItsConnectionUnderEverySchedule(t *testing.T) 
 // endorsed: see lifecycle-failure.md.
 func TestExploreWhatACrashLeavesBehind(t *testing.T) {
 	quit := map[string][]string{"c1": {"NICK a", "USER u 0 * :r", "QUIT"}}
+	nick := map[string][]string{"c1": {"NICK a"}}
 	cases := []struct {
 		who    string
 		conns  map[string][]string
 		orphan string // an instance the first failing schedule leaves, or "" if none can be left
+		at     string // the message type whose handler the failing schedule crashes in
+		runs   int
 	}{
-		{"Keepalive", map[string][]string{"c1": {"NICK a"}}, ""},
-		{"Connection", quit, "Keepalive#c1"},
-		{"CloseArbiter", quit, "Connection#c1"},
-		{"NickRegistry", quit, "Connection#c1"},
-		{"Codec", map[string][]string{"c1": {"NICK a"}}, ""},
-		{"Departure", map[string][]string{"c1": {"NICK a"}}, ""},
+		{"Keepalive", nick, "", "", 1000000},
+		{"Connection", quit, "Keepalive#c1", "ConnOpened", 300000},
+		{"CloseArbiter", nick, "", "", 2000000},
+		{"NickRegistry", quit, "Connection#c1", "ClaimNick", 300000},
+		{"Codec", nick, "", "", 300000},
+		{"Departure", nick, "", "", 300000},
 	}
 	for _, c := range cases {
 		res := runtime.Explore{
 			Setup:    ircScenario(c.conns, "c1"),
 			Check:    noInstances,
-			MaxRuns:  300000,
+			MaxRuns:  c.runs,
 			MaxSteps: 500,
 			Crashes:  1,
 			CanCrash: func(a runtime.Addr) bool { return strings.SplitN(string(a), "#", 2)[0] == c.who },
@@ -182,15 +185,11 @@ func TestExploreWhatACrashLeavesBehind(t *testing.T) {
 			if !crashed {
 				t.Errorf("%s: the failing schedule has no crash", c.who)
 			}
-			// Connection's first handler runs before it can send Attached, so Keepalive has
-			// no monitor to hear of it by.
-			if c.who == "Connection" {
-				for _, d := range res.Failure.Trace {
-					if d.Crashed {
-						if _, ok := d.Env.Payload.(*ircv1.ConnOpened); !ok {
-							t.Errorf("Connection: crashed on %T, want the creating ConnOpened", d.Env.Payload)
-						}
-					}
+			// The instance's first handler runs before it can announce itself, so nobody
+			// has a monitor to hear of it by: the creation race.
+			for _, d := range res.Failure.Trace {
+				if got := strings.TrimPrefix(fmt.Sprintf("%T", d.Env.Payload), "*ircv1."); d.Crashed && got != c.at {
+					t.Errorf("%s: crashed on %s, want the creating %s", c.who, got, c.at)
 				}
 			}
 		}

@@ -77,12 +77,14 @@ actor Connection : Statem {
         (m : NickClaimed) when has_user {
             nick = pending
             claimed = true
+            monitor NickRegistry(fold(nick)) { ! NickDown{ id: m.id } }
             Codec ! Reply{ id: m.id, next: Driver, code: "001", params: [nick, "Welcome to the holly IRC network, " + nick] }
             goto Registered
         }
         (m : NickClaimed) {
             nick = pending
             claimed = true
+            monitor NickRegistry(fold(nick)) { ! NickDown{ id: m.id } }
             goto Unregistered
         }
         (m : NickTaken) {
@@ -153,6 +155,18 @@ actor Connection : Statem {
     (m : ConnOpened) creates {
         monitor Keepalive(m.id) { ! KeepaliveDown{ id: m.id } }
         Keepalive ! Attached{ id: m.id }
+    }
+
+    // The arbiter exists, so it can be watched: its end while the connection is live is a crash.
+    (m : ArbiterUp) {
+        monitor CloseArbiter(m.id) { ! ArbiterDown{ id: m.id } }
+    }
+    (m : ArbiterDown) {
+        ! Close{ id: m.id, reason: "Internal error" }
+    }
+    // The registry entry for the nick ended while the connection held it, so it crashed.
+    (m : NickDown) {
+        ! Close{ id: m.id, reason: "Internal error" }
     }
 
     // Keepalive ended while the connection was live, so it crashed: close the connection.

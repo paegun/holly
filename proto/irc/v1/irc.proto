@@ -196,6 +196,14 @@ message KeepaliveDown {}
 
 message ConnectionDown {}
 
+// CloseArbiter to the connection (next) once it exists, so Connection can monitor it.
+message ArbiterUp {}
+
+message ArbiterDown {}
+
+// Connection's monitor of the NickRegistry instance that holds its nick.
+message NickDown {}
+
 // To a NickRegistry instance when the connection that holds the nick has ended.
 message OwnerDown {}
 

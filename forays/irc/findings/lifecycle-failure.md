@@ -96,6 +96,9 @@ and its evidence are in leg 4 below. See [index](index.md).
   - `Keepalive` monitors `Connection` (after `Connection` sends `Attached`) and stops on it.
   - `Connection` monitors `Keepalive` and, if it ends while the connection is live, sends
     itself `Close` ("Internal error").
+  - `Connection` monitors `CloseArbiter` once the arbiter says it exists (`ArbiterUp`, sent
+    to `next` by each creating handler), and `NickRegistry` once its claim is answered
+    (`NickClaimed`); either ending while the connection is live closes it ("Internal error").
   - A `NickRegistry` instance monitors the connection that holds its nick and stops on it.
 - **Lifecycle check.** An actor that a keyed actor monitors, with a notice that leads it to
   end, is ordered against that end, so `Keepalive` creating `CloseArbiter` no longer warns
@@ -107,18 +110,20 @@ and its evidence are in leg 4 below. See [index](index.md).
 
   | actor that crashes | before | with monitors |
   |---|---|---|
-  | `Keepalive` | `CloseArbiter#c1` | none, exhausted (248,173 runs, one nick, closed) |
+  | `Keepalive` | `CloseArbiter#c1` | none, exhausted (643,608 runs, one nick, closed) |
   | `Connection` | `Keepalive#c1`, `CloseArbiter#c1`, `NickRegistry#a` | `Keepalive#c1`, `CloseArbiter#c1`, and only when it crashes in its creating `ConnOpened`: it dies before it can send `Attached`, so nothing monitors it. The `NickRegistry#a` orphan is gone. |
-  | `CloseArbiter` | `Connection#c1`, `Keepalive#c1`, `NickRegistry#a` | unchanged: nobody monitors the arbiter, and it may not exist when someone could |
-  | `NickRegistry` | `Connection#c1`, `Keepalive#c1`, `CloseArbiter#c1` | unchanged: `Connection` waits in `Claiming` for a reply that never comes; it would have to monitor the registry instance it is claiming, which it is creating |
+  | `CloseArbiter` | `Connection#c1`, `Keepalive#c1`, `NickRegistry#a` | none, exhausted (1,356,508 runs, one nick, closed), once `Connection` monitors it. A crash in its creating handler loses that cause, but the ping timer sends `PingCause` again, which makes a new arbiter |
+  | `NickRegistry` | `Connection#c1`, `Keepalive#c1`, `CloseArbiter#c1` | unchanged, and only when it crashes in its creating `ClaimNick`: it dies before it can reply, `Connection` waits in `Claiming`, and a monitor made then fires at once or not at all. A crash after the reply is now caught by `Connection`'s monitor |
   | `Codec`, `Departure` | none | none |
 
 - **Mutation evidence.** Removing the arbiter's monitor of `Keepalive` fails the exhaustive
   no-orphans scenario in the first run: `instances outlived every connection: [CloseArbiter#c1]`.
-- **Still open.** The creation race (a creator cannot monitor what it creates; the
-  creating handler's crash is a hole); `CloseArbiter` and `NickRegistry` crashes (`Connection`
-  could monitor the arbiter after it exists, and the registry after the claim is made, but a
-  reply that never comes is a timeout question, not a monitor one); channel membership and
+- **Mutation evidence, arbiter.** Removing `Connection`'s monitor of `CloseArbiter` brings the
+  `CloseArbiter` row back within 5,415 runs (`Keepalive#c1`, `Connection#c1`, `NickRegistry#a`).
+- **Still open.** The creation race, now the only hole in the `Connection` and `NickRegistry`
+  rows: an instance that dies in its first handler never announces itself, so nobody can
+  monitor it. Closing it needs a timeout (a reply that never comes) or a different creation
+  protocol, not a monitor. Also channel membership and
   the peers' `QUIT` after a `Connection` crash, since `Departure` is only told by `Connection`'s
   `Close` (a monitor of `Connection` by `Departure` would need the nick and channels, which
   died with it).
