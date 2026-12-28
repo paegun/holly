@@ -218,7 +218,7 @@ func TestP11ConcurrentCausesYieldExactlyOneCloseNamingTheHighestPriorityCause(t 
 		for subset := 1; subset < 1<<len(causes); subset++ {
 			sim := runtime.NewSim(runtime.SeededChooser(seed))
 			got := map[string][]string{}
-			if err := sim.Sys.Spawn(irc.CloserAddr, irc.CloseArbiter()); err != nil {
+			if err := sim.Sys.SpawnKeyed(irc.CloserAddr, irc.CloseArbiter()); err != nil {
 				t.Fatal(err)
 			}
 			recorder(sim.Sys, "rec", got)
@@ -273,6 +273,25 @@ func TestNoConnectionActorOutlivesItsConnectionOnAnyClosePath(t *testing.T) {
 			}
 			s.settle(t)
 		},
+	}
+	// The last ping falls due after n steps of an abrupt close (a QUIT frame would reset the
+	// ping count): whichever message of the close has run by then, the PingCause must not
+	// leave an arbiter behind.
+	for n := 0; n <= 14; n++ {
+		paths[fmt.Sprintf("abrupt close with the last ping due after %d steps", n)] = func(s *server, a *client) {
+			a.register("a")
+			s.tick(t)
+			s.tick(t)
+			a.conn.Close()
+			for !s.sim.Step() {
+				time.Sleep(time.Millisecond)
+			}
+			for i := 0; i < n; i++ {
+				s.sim.Step()
+			}
+			s.sim.Advance(period)
+			s.settle(t)
+		}
 	}
 	for name, end := range paths {
 		for seed := uint64(1); seed <= 25; seed++ {

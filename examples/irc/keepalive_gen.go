@@ -60,6 +60,7 @@ func Keepalive() runtime.Keyed {
 						hctx.Send(runtime.Addr("Connection"), &ircv1.SocketClosed{Reason: m.Reason}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.Done{}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Stop()
 					}),
 				},

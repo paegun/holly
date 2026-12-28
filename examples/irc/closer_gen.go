@@ -7,92 +7,127 @@ import (
 	"github.com/paegun/holly/runtime"
 )
 
-// CloseArbiter is compiled from closer.holly.
-func CloseArbiter() runtime.Actor {
-	var (
-		sendQ  map[string]struct{}
-		ping   map[string]struct{}
-		socket map[string]string
-		quit   map[string]string
-		open   map[string]struct{}
-		closed map[string]struct{}
-	)
-	return runtime.Actor{
-		Init: func(hctx *runtime.Ctx, henv runtime.Env) {
-			sendQ = map[string]struct{}{}
-			ping = map[string]struct{}{}
-			socket = map[string]string{}
-			quit = map[string]string{}
-			open = map[string]struct{}{}
-			closed = map[string]struct{}{}
-		},
-		Handlers: []runtime.Handler{
-			runtime.On(func(m *ircv1.SendQCause, henv runtime.Envelope) bool { return runtime.Has(closed, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.SendQCause, henv runtime.Envelope) {
-			}),
-			runtime.On(func(m *ircv1.PingCause, henv runtime.Envelope) bool { return runtime.Has(closed, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.PingCause, henv runtime.Envelope) {
-			}),
-			runtime.On(func(m *ircv1.SocketCause, henv runtime.Envelope) bool { return runtime.Has(closed, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.SocketCause, henv runtime.Envelope) {
-			}),
-			runtime.On(func(m *ircv1.QuitCause, henv runtime.Envelope) bool { return runtime.Has(closed, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.QuitCause, henv runtime.Envelope) {
-			}),
-			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.SendQCause, henv runtime.Envelope) {
-				sendQ[henv.ID()] = struct{}{}
-				open[henv.ID()] = struct{}{}
-				hctx.SendSelf(&ircv1.Decide{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(henv.Next))
-			}),
-			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PingCause, henv runtime.Envelope) {
-				ping[henv.ID()] = struct{}{}
-				open[henv.ID()] = struct{}{}
-				hctx.SendSelf(&ircv1.Decide{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(henv.Next))
-			}),
-			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.SocketCause, henv runtime.Envelope) {
-				socket[henv.ID()] = m.Reason
-				open[henv.ID()] = struct{}{}
-				hctx.SendSelf(&ircv1.Decide{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(henv.Next))
-			}),
-			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.QuitCause, henv runtime.Envelope) {
-				quit[henv.ID()] = m.Reason
-				open[henv.ID()] = struct{}{}
-				hctx.SendSelf(&ircv1.Decide{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(henv.Next))
-			}),
-			runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool { return !runtime.Has(open, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
-			}),
-			runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool { return runtime.Has(sendQ, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
-				closed[henv.ID()] = struct{}{}
-				delete(open, henv.ID())
-				delete(sendQ, henv.ID())
-				delete(ping, henv.ID())
-				delete(socket, henv.ID())
-				delete(quit, henv.ID())
-				hctx.Send(henv.Next, &ircv1.Close{Reason: "Max SendQ exceeded"}, runtime.WithIdentifiers(henv.ID()))
-			}),
-			runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool { return runtime.Has(ping, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
-				closed[henv.ID()] = struct{}{}
-				delete(open, henv.ID())
-				delete(sendQ, henv.ID())
-				delete(ping, henv.ID())
-				delete(socket, henv.ID())
-				delete(quit, henv.ID())
-				hctx.Send(henv.Next, &ircv1.Close{Reason: "Ping timeout"}, runtime.WithIdentifiers(henv.ID()))
-			}),
-			runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool { return runtime.Has(socket, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
-				closed[henv.ID()] = struct{}{}
-				delete(open, henv.ID())
-				delete(sendQ, henv.ID())
-				delete(ping, henv.ID())
-				hctx.Send(henv.Next, &ircv1.Close{Reason: socket[henv.ID()]}, runtime.WithIdentifiers(henv.ID()))
-				delete(socket, henv.ID())
-				delete(quit, henv.ID())
-			}),
-			runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool { return runtime.Has(quit, henv.ID()) }, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
-				closed[henv.ID()] = struct{}{}
-				delete(open, henv.ID())
-				delete(sendQ, henv.ID())
-				delete(ping, henv.ID())
-				delete(socket, henv.ID())
-				hctx.Send(henv.Next, &ircv1.Close{Reason: quit[henv.ID()]}, runtime.WithIdentifiers(henv.ID()))
-				delete(quit, henv.ID())
-			}),
+// CloseArbiter is compiled from closer.holly. It has one instance per key.
+func CloseArbiter() runtime.Keyed {
+	return runtime.Keyed{
+		Creates: runtime.AnyOf(runtime.Is[*ircv1.SendQCause], runtime.Is[*ircv1.PingCause], runtime.Is[*ircv1.SocketCause], runtime.Is[*ircv1.QuitCause]),
+		New: func() runtime.Actor {
+			hstate := "Open"
+			_ = hstate
+			var (
+				sendQ  bool
+				ping   bool
+				socket string
+				quit   string
+			)
+			return runtime.Actor{
+				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
+					sendQ = false
+					ping = false
+					socket = ""
+					quit = ""
+				},
+				Handlers: []runtime.Handler{
+					runtime.On(func(m *ircv1.SendQCause, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.SendQCause, henv runtime.Envelope) {
+						sendQ = true
+						if hstate != "Deciding" {
+							hstate = "Deciding"
+							hctx.RetryPostponed()
+						}
+						hctx.SendSelf(&ircv1.Decide{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(henv.Next))
+					}),
+					runtime.On(func(m *ircv1.PingCause, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.PingCause, henv runtime.Envelope) {
+						ping = true
+						if hstate != "Deciding" {
+							hstate = "Deciding"
+							hctx.RetryPostponed()
+						}
+						hctx.SendSelf(&ircv1.Decide{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(henv.Next))
+					}),
+					runtime.On(func(m *ircv1.SocketCause, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.SocketCause, henv runtime.Envelope) {
+						socket = m.Reason
+						if hstate != "Deciding" {
+							hstate = "Deciding"
+							hctx.RetryPostponed()
+						}
+						hctx.SendSelf(&ircv1.Decide{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(henv.Next))
+					}),
+					runtime.On(func(m *ircv1.QuitCause, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.QuitCause, henv runtime.Envelope) {
+						quit = m.Reason
+						if hstate != "Deciding" {
+							hstate = "Deciding"
+							hctx.RetryPostponed()
+						}
+						hctx.SendSelf(&ircv1.Decide{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(henv.Next))
+					}),
+					runtime.On(func(m *ircv1.SendQCause, henv runtime.Envelope) bool { return hstate == "Deciding" }, func(hctx *runtime.Ctx, m *ircv1.SendQCause, henv runtime.Envelope) {
+						sendQ = true
+					}),
+					runtime.On(func(m *ircv1.PingCause, henv runtime.Envelope) bool { return hstate == "Deciding" }, func(hctx *runtime.Ctx, m *ircv1.PingCause, henv runtime.Envelope) {
+						ping = true
+					}),
+					runtime.On(func(m *ircv1.SocketCause, henv runtime.Envelope) bool { return hstate == "Deciding" }, func(hctx *runtime.Ctx, m *ircv1.SocketCause, henv runtime.Envelope) {
+						socket = m.Reason
+					}),
+					runtime.On(func(m *ircv1.QuitCause, henv runtime.Envelope) bool { return hstate == "Deciding" }, func(hctx *runtime.Ctx, m *ircv1.QuitCause, henv runtime.Envelope) {
+						quit = m.Reason
+					}),
+					runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool {
+						if hstate != "Deciding" {
+							return false
+						}
+						return sendQ
+					}, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
+						if hstate != "Closed" {
+							hstate = "Closed"
+							hctx.RetryPostponed()
+						}
+						hctx.Send(henv.Next, &ircv1.Close{Reason: "Max SendQ exceeded"}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool {
+						if hstate != "Deciding" {
+							return false
+						}
+						return ping
+					}, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
+						if hstate != "Closed" {
+							hstate = "Closed"
+							hctx.RetryPostponed()
+						}
+						hctx.Send(henv.Next, &ircv1.Close{Reason: "Ping timeout"}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool {
+						if hstate != "Deciding" {
+							return false
+						}
+						return (socket != "")
+					}, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
+						if hstate != "Closed" {
+							hstate = "Closed"
+							hctx.RetryPostponed()
+						}
+						hctx.Send(henv.Next, &ircv1.Close{Reason: socket}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *ircv1.Decide, henv runtime.Envelope) bool { return hstate == "Deciding" }, func(hctx *runtime.Ctx, m *ircv1.Decide, henv runtime.Envelope) {
+						if hstate != "Closed" {
+							hstate = "Closed"
+							hctx.RetryPostponed()
+						}
+						hctx.Send(henv.Next, &ircv1.Close{Reason: quit}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *ircv1.SendQCause, henv runtime.Envelope) bool { return hstate == "Closed" }, func(hctx *runtime.Ctx, m *ircv1.SendQCause, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.PingCause, henv runtime.Envelope) bool { return hstate == "Closed" }, func(hctx *runtime.Ctx, m *ircv1.PingCause, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.SocketCause, henv runtime.Envelope) bool { return hstate == "Closed" }, func(hctx *runtime.Ctx, m *ircv1.SocketCause, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.QuitCause, henv runtime.Envelope) bool { return hstate == "Closed" }, func(hctx *runtime.Ctx, m *ircv1.QuitCause, henv runtime.Envelope) {
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Done, henv runtime.Envelope) {
+						hctx.Stop()
+					}),
+				},
+			}
 		},
 	}
 }

@@ -57,7 +57,6 @@ func StartWith(sys *runtime.System, opts Options) error {
 		env  runtime.Env
 	}{
 		{CodecAddr, Codec(), nil},
-		{CloserAddr, CloseArbiter(), nil},
 	} {
 		if err := sys.Spawn(sp.addr, sp.a, runtime.WithEnv(sp.env)); err != nil {
 			return err
@@ -71,6 +70,7 @@ func StartWith(sys *runtime.System, opts Options) error {
 		{NicksAddr, NickRegistry(), nil},
 		{ChannelsAddr, Channels(), nil},
 		{DepartureAddr, Departure(), nil},
+		{CloserAddr, CloseArbiter(), nil},
 		{ConnectionAddr, Connection(), nil},
 		{ConnsAddr, Keepalive(), opts.env()},
 	} {

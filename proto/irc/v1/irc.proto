@@ -187,6 +187,9 @@ message QuitCause {
 
 message Decide {}
 
+// Keepalive to CloseArbiter when the connection has closed: no cause can follow.
+message Done {}
+
 // Connection timer (identifiers: [connId]); cued to itself once per ping period
 message PingDue {}
 
