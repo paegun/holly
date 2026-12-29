@@ -169,7 +169,8 @@ Detailed design draft: [irc/leg3-design.md](irc/leg3-design.md).
   `runtime.Backend` seam exists, and the store's indexes are still unexercised) is the start of
   a foray of its own, far larger than this one. It has to include at least zero-downtime
   upgrade from version N to N+1 (message and state schemas, handlers running across both
-  versions), recovery after a crash or restart, and what a durable store means for the
+  versions), recovery after a crash or restart (including recovering a crashed `Channels` instance
+  and its members' view of it, observed in leg 6), and what a durable store means for the
   explorer and for replay. Not attempted in the IRC foray.
 
 ## Open decisions

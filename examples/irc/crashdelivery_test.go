@@ -74,3 +74,67 @@ func TestAConnectionWhoseRecordCannotBeKeptClosesItself(t *testing.T) {
 		}
 	}
 }
+
+// What the members of a channel see when the channel's actor crashes. Channels keeps
+// membership in memory only, so the channel is gone with its members and nothing tells
+// them: the message in flight is lost without a notice, the sender is then told the channel
+// does not exist, the others hear nothing, and a member's QUIT is not announced. The
+// members' own records still list the channel, so they cannot join it again until they
+// part, and one that has not parted is refused as a non-member by the channel that a
+// later join makes. This pins what happens today (leg 6, recovery expectations); it is not
+// a claim that it is the right behaviour.
+func TestWhatMembersSeeWhenTheirChannelCrashes(t *testing.T) {
+	sim := runtime.NewSim(runtime.SeededChooser(1))
+	frames := map[string][]string{}
+	ircSystem(sim, frames)
+	queue(sim, map[string][]string{
+		"c1": {"NICK a", "USER u 0 * :r", "JOIN #a"},
+		"c2": {"NICK b", "USER u 0 * :r", "JOIN #a"},
+		"c3": {"NICK c", "USER u 0 * :r", "JOIN #a"},
+	})
+	sim.RunUntilIdle()
+	seen := map[string]int{}
+	step := func(conn, frame string, want map[string][]string) {
+		t.Helper()
+		sim.Sys.Send(runtime.Envelope{Receiver: irc.ConnsAddr, Identifiers: []string{conn},
+			Payload: &ircv1.FrameReceived{Frame: []byte(frame)}})
+		sim.RunUntilIdle()
+		for _, c := range []string{"c1", "c2", "c3"} {
+			got := frames[c][seen[c]:]
+			seen[c] = len(frames[c])
+			if len(got) != len(want[c]) {
+				t.Errorf("%s %q: %s sees %q, want %q", conn, frame, c, got, want[c])
+				continue
+			}
+			for i := range got {
+				if got[i] != want[c][i] {
+					t.Errorf("%s %q: %s sees %q, want %q", conn, frame, c, got, want[c])
+					break
+				}
+			}
+		}
+	}
+	for _, c := range []string{"c1", "c2", "c3"} {
+		seen[c] = len(frames[c])
+	}
+	sim.CrashWhen = func(a runtime.Addr, env runtime.Envelope) bool {
+		_, say := env.Payload.(*ircv1.Say)
+		return say && strings.HasPrefix(string(a), "Channels#")
+	}
+	// The message in flight is lost, and nobody is told.
+	step("c1", "PRIVMSG #a :one", nil)
+	if sim.CrashWhen != nil {
+		t.Fatal("Channels never handled a Say")
+	}
+	// The channel is gone: the sender is told so, and the others hear nothing.
+	step("c1", "PRIVMSG #a :two", map[string][]string{"c1": {":holly.local 403 a #a :No such channel"}})
+	// A member's QUIT is not announced: the channel that would tell its peers is gone.
+	step("c1", "QUIT :bye", nil)
+	// b's record still lists the channel, so a JOIN is ignored, and a PART is answered by nobody.
+	step("c2", "JOIN #a", nil)
+	step("c2", "PART #a", nil)
+	// Now b's JOIN makes the channel again, with b alone.
+	step("c2", "JOIN #a", map[string][]string{"c2": {":b JOIN #a", ":holly.local 353 b = #a b", ":holly.local 366 b #a :End of NAMES list"}})
+	// c still lists #a, but the new channel does not: c is refused.
+	step("c3", "PRIVMSG #a :four", map[string][]string{"c3": {":holly.local 404 c #a :Cannot send to channel"}})
+}

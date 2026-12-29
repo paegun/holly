@@ -1,7 +1,7 @@
 # Lifecycle and failure
 
-Status: partly exercised in leg 3 (disconnect, liveness, slow consumer); the crash model
-and its evidence are in leg 4 below. See [index](index.md).
+Status: leg 6 complete but for the open items in "Leg 6 status"; the crash model and its
+evidence are in leg 4 below. See [index](index.md).
 
 ## Exercised in leg 3 (**Established**, by test)
 - **Abrupt disconnect** (`SocketClosed`): departs every channel once, releases the nick,
@@ -15,17 +15,37 @@ and its evidence are in leg 4 below. See [index](index.md).
 - **Close priority (P11)**: SendQ > ping timeout > SocketClosed > QUIT, one close, tested over
   every subset of causes and across seeds.
 
-## Not yet exercised
-- **Actor crash and supervision.** Crash is now modelled (below); supervision is not, by
-  decision (no parent/child links, no restarts).
-- **Recovery expectations.** A restart of `Channels` or `NickRegistry` would lose all
-  membership; `Store` (leg 4) now exists but only `ConnState` uses it. **Open question** for leg 6.
-- **Bounded growth.** `closed` sets in `Connection` and the arbiter grow by one id per
-  connection forever. The stash is unbounded. Both need a lifetime decision.
-- **Flush deadline.** A stalled client under the SendQ limit can hang a graceful close
-  (user: "if flush deadline becomes necessary we will know it when we see it").
-- **Stop primitive.** No actor stop exists. The singletons make this moot for IRC, but
-  leg 6 should test one per-connection actor with real stop semantics.
+## Leg 6 status (written after the leg 4 remainders; the work was done under leg 4)
+Plan items, with where the evidence is:
+1. **Lifecycle model** (abrupt disconnect, nick reuse, leaving channels): done. Leg 3 section
+   above; nick reuse is now `NickRegistry` monitoring its owner.
+2. **Supervision with crashes, and what is hard to express:** done. `ConnSupervisor` and the
+   crash table (monitors and supervision sections), `fails`, `failed:`, `Stateless`, the store
+   restart. The costs are recorded in "Findings and costs" of each section, not in one list.
+3. **Backpressure and isolation:** done. S7: the driver bounds the queue and sends are queue
+   appends, so a slow client cannot block a channel (`TestS7SlowConsumerIsDroppedWhileOthersAreNeverBlocked`).
+4. **Recovery expectations under the leg 5 harness:** done for what restarts or cleans up:
+   the per-connection ensemble ends and `Departure` frees what it held; `Delivery`, `Codec`
+   and the store restart in place; the crash table and the two-crash run check it.
+   **Observed, not endorsed** (`TestWhatMembersSeeWhenTheirChannelCrashes`, three members of
+   `#a`, `Channels#a` crashing in a `Say`): the message in flight is lost with no notice, as
+   `Connection`'s `Say` has no `failed:`. The sender's next message gets `403 No such
+   channel`, and the others hear nothing. A member's QUIT is not announced to the others,
+   since the channel that would name its peers is gone (`Departure`'s `Left` goes to a
+   fresh instance, which answers with no peers). A member's record still lists the channel,
+   so its `JOIN` is ignored and its `PART` answered by nobody (a dead letter). Once one
+   member parts and joins again, the channel is remade with that member alone, and another
+   that never left is refused with `404 Cannot send to channel` while its own record says it
+   is in `#a`. This is P2 (membership agreement) failing for want of a mechanism: two
+   copies of one fact, and nothing that reconciles them after a crash. **Decided:**
+   recovering a crashed channel from durable state belongs to the "Durable holly" future
+   foray (`irc-plan.md`). This foray leaves the behaviour above as observed, and does not add
+   a `Channels` monitor or `failed:` on `Connection`'s channel sends.
+
+Still open from the earlier list, by decision or for later: a flush deadline for a stalled
+client under the SendQ limit (the user: "if flush deadline becomes necessary we will know it
+when we see it"). Closed since: the `closed` sets now live in `CloseArbiter`'s `Closed`
+state and end with the connection's ensemble; there is a stop primitive (`stop`, `Keyed`).
 
 ## Leg 4: the crash model (**Decided**: crash stops the actor)
 
