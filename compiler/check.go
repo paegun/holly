@@ -638,6 +638,25 @@ func statem(fname string, a *actor) {
 			fail(h.pos, "creates is for a Keyed or Statem actor, which has one instance per key")
 		}
 	}
+	for _, h := range a.failed {
+		made := false
+		for _, g := range a.handlers {
+			made = made || (g.creates && g.msg == h.msg)
+		}
+		switch {
+		case !a.keyed():
+			fail(h.pos, "fails is for a Keyed or Statem actor, which has one instance per key")
+		case !made:
+			fail(h.pos, "fails on %s: actor %s has no handler marked `creates` for it", h.msg, a.name)
+		case h.guard != nil || len(h.with) > 0:
+			fail(h.pos, "a fails handler has no guard or with: it runs for every crash of the creating message")
+		}
+		for _, s := range h.body {
+			if send, ok := s.(*sendStmt); !ok || send.target == nil {
+				fail(h.pos, "a fails handler only sends (Target ! Msg{...}): its instance is gone, so there is no state to change and nothing to cue, stop or monitor")
+			}
+		}
+	}
 	if a.archetype != "Statem" {
 		if len(a.states) > 0 || a.initial != "" {
 			fail(a.pos, "states are for a Statem actor (declare it `actor %s : Statem`)", a.name)
@@ -851,6 +870,13 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 		for _, h := range a.handlers {
 			c.handler(h, false)
 		}
+		// The instance has ended when a fails handler runs, so it can read only its message.
+		held := c.state
+		c.state = map[string]*typ{}
+		for _, h := range a.failed {
+			c.handler(h, false)
+		}
+		c.state = held
 		for _, name := range order {
 			if !resolved(c.state[name]) {
 				c.fail(a.init.pos, "cannot infer the type of %s: it is never used with a key or element", name)

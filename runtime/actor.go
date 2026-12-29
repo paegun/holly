@@ -179,6 +179,14 @@ type Keyed struct {
 	Creates func(payload proto.Message) bool
 	Nested  []Nested
 
+	// Failed is called, as from the instance that crashed, when an instance crashes in Init
+	// or in the handler of the message that created it. That message was never answered, so
+	// this is where its sender is told: the runtime made the instance, so the runtime says
+	// when it could not. It runs after the instance has ended, so it holds no state, and it
+	// may only send. The creating message is env.Payload, and env.Next is where it asked
+	// for replies.
+	Failed func(c *Ctx, env Envelope)
+
 	// A supervisor sets Entry and Children (see Supervisor): messages for its address go
 	// to its Entry child once it exists, and the Children are started only by it.
 	Entry    Addr

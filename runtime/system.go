@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -10,6 +11,9 @@ type entry struct {
 	actor    Actor
 	mb       mailbox
 	starting bool // a keyed instance whose Init has not finished; it is not scheduled yet
+
+	// creating is the message that created this instance, until it has been handled.
+	creating *Envelope
 }
 
 // System holds actors and their mailboxes. Delivery into a mailbox is safe for
@@ -120,11 +124,22 @@ func (s *System) protect(f func()) (p *panicked) {
 func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
 	s.mu.Lock()
 	s.crashed = append(s.crashed, Crash{Actor: addr, Env: env, Init: init, Value: v})
+	// An instance that crashes in its Init, or handling the message that created it, never
+	// answers that message, so the keyed actor may say how to tell its sender.
+	var unanswered *Envelope
+	var failed func(*Ctx, Envelope)
+	if e := s.actors[addr]; e != nil && e.creating != nil && (init || e.creating.Payload == env.Payload) {
+		unanswered = e.creating
+		failed = s.keyed[Addr(strings.SplitN(string(addr), "#", 2)[0])].k.Failed
+	}
 	if s.fp != nil {
 		s.fp.structural = true
 	}
 	s.mu.Unlock()
 	s.remove(addr, !init, Crashed)
+	if unanswered != nil && failed != nil {
+		s.protect(func() { failed(&Ctx{sys: s, self: addr, cur: *unanswered}, *unanswered) })
+	}
 }
 
 // Crashes returns the actors that panicked, in order.
@@ -197,7 +212,7 @@ func (s *System) route(env Envelope) (addr Addr, e *entry, fresh *keyedEntry) {
 	if !k.k.Creates(env.Payload) || s.managed[env.Receiver] {
 		return "", nil, nil
 	}
-	e = &entry{actor: k.k.New(), starting: true}
+	e = &entry{actor: k.k.New(), starting: true, creating: &env}
 	s.actors[inst] = e
 	s.order = append(s.order, inst)
 	return inst, e, &k
@@ -408,6 +423,11 @@ func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 		s.crash(addr, env, false, v.val)
 		return env, true
 	}
+	s.mu.Lock()
+	if e.creating != nil && e.creating.Payload == env.Payload {
+		e.creating = nil
+	}
+	s.mu.Unlock()
 	if c.stopped {
 		s.remove(addr, true, Stopped)
 	}

@@ -13,6 +13,12 @@ actor NickRegistry : Statem {
         owner = "" // connection id
     }
 
+    // The runtime makes the instance, so when it crashes before it can answer, the claimant
+    // is told. Without this, the connection would wait for a reply that never comes.
+    (m : ClaimNick) fails {
+        m.next ! ClaimFailed{ id: m.conn_id }
+    }
+
     state Free {
         (m : ClaimNick) creates {
             owner = m.conn_id

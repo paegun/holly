@@ -11,6 +11,14 @@ import (
 func NickRegistry() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.ClaimNick]),
+		Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {
+			switch hm := henv.Payload.(type) {
+			case *ircv1.ClaimNick:
+				m := hm
+				_ = m
+				hctx.Send(henv.Next, &ircv1.ClaimFailed{}, runtime.WithIdentifiers(m.ConnId))
+			}
+		},
 		New: func() runtime.Actor {
 			hstate := "Free"
 			_ = hstate

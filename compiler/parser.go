@@ -286,6 +286,9 @@ func (p *parser) actor(parent *actor) *actor {
 				if h.msg == "Init" {
 					p.fail(p.cur(), "Init belongs to the actor, not to a state")
 				}
+				if h.fails {
+					p.fail(p.cur(), "fails belongs to the actor, not to a state: the instance is gone when it runs")
+				}
 				h.state = name.text
 				a.handlers = append(a.handlers, h)
 				p.skipNLs()
@@ -301,6 +304,8 @@ func (p *parser) actor(parent *actor) *actor {
 					p.fail(p.cur(), "actor %s has two Init handlers", a.name)
 				}
 				a.init = h
+			} else if h.fails {
+				a.failed = append(a.failed, h)
 			} else {
 				a.handlers = append(a.handlers, h)
 			}
@@ -405,9 +410,13 @@ func (p *parser) handler() *handler {
 	p.expectSym(":")
 	h.msg = p.ident("message type").text
 	p.expectSym(")")
-	if p.isWord("creates") {
+	switch {
+	case p.isWord("creates"):
 		p.next()
 		h.creates = true
+	case p.isWord("fails"):
+		p.next()
+		h.fails = true
 	}
 	for p.isWord("with") {
 		w := p.next()

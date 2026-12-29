@@ -213,6 +213,37 @@ func TestCompileKeyedIsAKeyedActorWithoutStates(t *testing.T) {
 	}
 }
 
+func TestCompileFailsHandlerTellsTheCreatorOfACrashedInstance(t *testing.T) {
+	out, err := Compile("a.holly", header+`actor K : Keyed {
+    uses Connection
+    (m : ClaimNick) creates { }
+    (m : ClaimNick) fails { m.next ! ClaimFailed{ id: m.conn_id } }
+}
+actor Connection { (m : ClaimFailed) { } }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Failed: func(hctx *runtime.Ctx, henv runtime.Envelope)", "case *ircv1.ClaimNick:", "hctx.Send(henv.Next, &ircv1.ClaimFailed{}"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	cases := []struct{ name, actor, want string }{
+		{"not a creating message", "actor A : Keyed { (m : Close) creates { }\n (m : ClaimNick) fails { m.next ! ClaimFailed{} } }", "has no handler marked `creates`"},
+		{"a plain actor", "actor A { (m : ClaimNick) fails { m.next ! ClaimFailed{} } }", "fails is for a Keyed or Statem"},
+		{"in a state", "actor A : Statem { initial S\n state S { (m : ClaimNick) creates { }\n (m : ClaimNick) fails { } } }", "fails belongs to the actor"},
+		{"state change", "actor A : Keyed { (m : ClaimNick) creates { }\n (m : ClaimNick) fails { stop } }", "only sends"},
+		{"a self-send", "actor A : Keyed { (m : ClaimNick) creates { }\n (m : ClaimNick) fails { ! ClaimFailed{} } }", "only sends"},
+		{"instance state", "actor A : Keyed { (_ : Init) { owner = \"\" }\n (m : ClaimNick) creates { }\n (m : ClaimNick) fails { m.next ! ClaimFailed{ id: owner } } }", "owner"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+c.actor)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestCompileRejectsBadStatems(t *testing.T) {
 	cases := []struct{ name, actor, want string }{
 		{"state outside a Statem", "actor A { state X { (m : Close) {} } }", "states are for a Statem"},

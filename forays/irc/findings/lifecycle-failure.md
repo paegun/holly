@@ -120,10 +120,8 @@ and its evidence are in leg 4 below. See [index](index.md).
   no-orphans scenario in the first run: `instances outlived every connection: [CloseArbiter#c1]`.
 - **Mutation evidence, arbiter.** Removing `Connection`'s monitor of `CloseArbiter` brings the
   `CloseArbiter` row back within 5,415 runs (`Keepalive#c1`, `Connection#c1`, `NickRegistry#a`).
-- **Still open.** The creation race, now the only hole in the `Connection` and `NickRegistry`
-  rows: an instance that dies in its first handler never announces itself, so nobody can
-  monitor it. Closing it needs a timeout (a reply that never comes) or a different creation
-  protocol, not a monitor. Also channel membership and
+- **The creation race** (closed later, see "Leg 4: the creation race"): an instance that dies
+  in its first handler never announces itself, so nobody can monitor it. Also channel membership and
   the peers' `QUIT` after a `Connection` crash, since `Departure` is only told by `Connection`'s
   `Close` (a monitor of `Connection` by `Departure` would need the nick and channels, which
   died with it).
@@ -235,8 +233,8 @@ the store and maintained by the runtime, and scope limited to the store plus the
   seeds, the crash injected by `Sim.CrashWhen` at `Joined`. Peers get the QUIT, the socket
   closes, `ConnState` holds only the live connection. Without the `abort Departure` line it
   fails on seed 1.
-- `NickRegistry` crashing in its creating `ClaimNick` still leaves the trio, found at 64,255
-  runs; that is the known creation race.
+- `NickRegistry` crashing in its creating `ClaimNick` left the trio, found at 64,255
+  runs; that was the creation race, closed below.
 
 ### Findings and costs
 
@@ -248,3 +246,35 @@ the store and maintained by the runtime, and scope limited to the store plus the
 - Holly has no message-typed fields, so a value is a flat message.
 - Not done: a Pebble backend, sends from Go code to a store being unchecked, and a store
   with more than one value type.
+
+## Leg 4: the creation race
+
+A `NickRegistry` instance that crashed in its creating `ClaimNick` never replied, so the
+`Connection` waited in `Claiming` for good and the client's `NICK` got no answer. A monitor
+cannot cover it: the instance is made by the send, and if the nick is held it is another
+connection's instance, whose normal release would look the same.
+
+- **Decision: the runtime tells the creator.** Considered: a claim timeout in `Connection`
+  (a constant, and one more timer for the explorer to schedule), a monitor that tells a crash
+  from a stop plus `demonitor` (two language features), and this. The runtime makes the
+  instance, so it is the one that knows when it could not, and it knows even when the creator
+  is on another process or in another datacenter, where a timeout is the only other signal.
+- **Mechanism.** `runtime.Keyed.Failed(c, env)` is called, after the instance has ended, when
+  it crashes in `Init` or in the handler of the message that created it; `env` is that
+  creating message, with its `next`. Remembering the creating message costs one pointer per
+  instance until it is handled. A crash in a later handler is not a creation failure and
+  sends nothing.
+- **Holly.** `(m : ClaimNick) fails { m.next ! ClaimFailed{ id: m.conn_id } }` in the keyed
+  actor. The notice is declared by the actor, not injected, so the message and its identifier
+  are the protocol's own; the compiler allows only sends in it, reading only `m` (the
+  instance is gone, so no state), and only for a message the actor `creates` on.
+- **`Connection`.** `ClaimFailed` in `Claiming` sends `Close` ("Internal error") and goes to
+  `Unregistered`. The state change matters: `Close` is held while claiming, so without it the
+  connection stayed stuck behind its own close. Elsewhere `ClaimFailed` is ignored, since a
+  registry that crashed after replying also sends it.
+- **Result.** The `NickRegistry` row of the crash table now exhausts, at 336,463 runs, with
+  nothing left behind. Tests: `TestKeyedFailedTellsTheCreatorOfAnInstanceThatCrashedCreating`
+  (runtime) and `TestCompileFailsHandlerTellsTheCreatorOfACrashedInstance`.
+- **Open.** The notice is best effort, like any send: if the creator's node is unreachable it
+  is lost, and a creator that must not wait forever still wants a timeout. A creating message
+  with no `next` has nobody to tell.

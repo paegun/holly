@@ -98,6 +98,10 @@ message NickClaimed {}
 
 message NickTaken {}
 
+// To the sender of a ClaimNick whose NickRegistry instance crashed creating, so that the
+// claim was never answered. The runtime's notice, declared by NickRegistry's fails handler.
+message ClaimFailed {}
+
 // Connection <-> Channel (identifiers: [foldedChannel])
 message Join {
   string conn_id = 1;

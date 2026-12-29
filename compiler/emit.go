@@ -358,6 +358,17 @@ func (e *emitter) actor(a *actor) {
 		}
 		e.p("// %s is compiled from %s. It has one instance per key.\nfunc %s() runtime.Keyed {\n", fn, e.src, fn)
 		e.p("return runtime.Keyed{\nCreates: runtime.AnyOf(%s),\n", strings.Join(creates, ", "))
+		if len(a.failed) > 0 {
+			e.p("Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {\nswitch hm := henv.Payload.(type) {\n")
+			for _, h := range a.failed {
+				e.h = h
+				e.p("case *%s:\nm := hm\n_ = m\n", e.msgType(h.msg))
+				for _, s := range h.body {
+					e.stmt(s)
+				}
+			}
+			e.p("}\n},\n")
+		}
 		// Nested actors are shared by every instance, so they are spawned once with the actor.
 		if len(a.children) > 0 {
 			e.p("Nested: []runtime.Nested{\n")

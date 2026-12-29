@@ -142,6 +142,7 @@ Open: starvation if timeouts are continuously due.
 | store | An actor of archetype `Store`: `value M`, `get G missing X`, `delete D`, `scan S done E` and `index NAME on FIELD`, with no handlers. The runtime keeps typed values by key (the single identifier) in a `Backend`; it is reached only by messages, with no pattern or query matching. |
 | index | `index NAME on FIELD` on a store: entries kept in step with each Put and Delete, so `scan` over `index`/`from`/`to` is a range scan in index order. Fields are string or repeated string. |
 | backend | The `runtime.Backend` interface (`Get`/`Put`/`Delete`/`Scan`) a store keeps its keys in; `WithBackend` chooses it. In-memory today, Pebble planned. |
+| `(m : Msg) fails { ... }` | In a keyed actor: when an instance crashes in `Init` or in the handler of the creating message `Msg`, the runtime runs this after the instance has ended. It may only send, and reads only `m` (so `m.next ! Failed{ id: m.conn_id }` tells the creator its request was never answered). Without it, the creator waits forever. Best effort, like any send. |
 | `abort Target Msg` | A supervisor line: when a crash ends the ensemble by `stop_all`, send `Msg` to `Target` with the key as identifier, so cleanup the dead members could not do still happens (`CloseSocket`, `ConnAborted`). |
 | `x = copy m` | Copies a message so fields (e.g. `next`) can be changed without altering `m`. **[inferred]** |
 | `(a, b) \in list { ... }` | Iterates a list of tuples, destructuring each. **[inferred]** |

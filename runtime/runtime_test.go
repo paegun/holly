@@ -426,6 +426,58 @@ func TestStopRedeliversQueuedCreatingMessagesAndDeadLettersTheRest(t *testing.T)
 	}
 }
 
+func TestKeyedFailedTellsTheCreatorOfAnInstanceThatCrashedCreating(t *testing.T) {
+	cases := []struct {
+		name       string
+		initCrash  bool
+		createBoom bool
+		then       []proto.Message // sent to the instance after it was created
+		wantFailed int
+	}{
+		{"crash in the creating handler", false, true, nil, 1},
+		{"crash in Init", true, false, nil, 1},
+		{"crash after the instance was made", false, false, []proto.Message{&ircv1.Say{Text: "boom"}}, 0},
+	}
+	for _, c := range cases {
+		sim := NewSim(nil)
+		var told []string
+		sim.Sys.Spawn("sink", Actor{Handlers: []Handler{
+			On(nil, func(_ *Ctx, _ *ircv1.Close, env Envelope) { told = append(told, env.ID()) }),
+		}})
+		sim.Sys.SpawnKeyed("k", Keyed{
+			Creates: Is[*ircv1.Decide],
+			Failed: func(hc *Ctx, env Envelope) {
+				hc.Send(env.Next, &ircv1.Close{}, WithIdentifiers(env.ID()))
+			},
+			New: func() Actor {
+				a := Actor{Handlers: []Handler{
+					On(nil, func(_ *Ctx, _ *ircv1.Decide, _ Envelope) {
+						if c.createBoom {
+							panic("boom")
+						}
+					}),
+					On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) { panic(m.Text) }),
+				}}
+				if c.initCrash {
+					a.Init = func(*Ctx, Env) { panic("init") }
+				}
+				return a
+			},
+		})
+		sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Next: "sink", Payload: &ircv1.Decide{}})
+		for _, m := range c.then {
+			sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Payload: m})
+		}
+		sim.RunUntilIdle()
+		if len(told) != c.wantFailed || (c.wantFailed > 0 && told[0] != "a") {
+			t.Errorf("%s: sink told %q, want %d notice for key a", c.name, told, c.wantFailed)
+		}
+		if len(sim.Sys.Crashes()) == 0 {
+			t.Errorf("%s: nothing crashed", c.name)
+		}
+	}
+}
+
 func TestKeyedActorSpawnsItsNestedActorsOnce(t *testing.T) {
 	sim := NewSim(nil)
 	var seen []string

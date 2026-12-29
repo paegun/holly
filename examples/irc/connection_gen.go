@@ -111,6 +111,13 @@ func Connection() runtime.Keyed {
 							hctx.RetryPostponed()
 						}
 					}),
+					runtime.On(func(m *ircv1.ClaimFailed, henv runtime.Envelope) bool { return hstate == "Claiming" }, func(hctx *runtime.Ctx, m *ircv1.ClaimFailed, henv runtime.Envelope) {
+						hctx.SendSelf(&ircv1.Close{Reason: "Internal error"}, runtime.WithIdentifiers(henv.ID()))
+						if hstate != "Unregistered" {
+							hstate = "Unregistered"
+							hctx.RetryPostponed()
+						}
+					}),
 					runtime.On(func(m *ircv1.CmdNick, henv runtime.Envelope) bool { return hstate == "Claiming" }, func(hctx *runtime.Ctx, m *ircv1.CmdNick, henv runtime.Envelope) {
 						hctx.Postpone()
 					}),
@@ -256,6 +263,8 @@ func Connection() runtime.Keyed {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.NickDown, henv runtime.Envelope) {
 						hctx.SendSelf(&ircv1.Close{Reason: "Internal error"}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ClaimFailed, henv runtime.Envelope) {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.FrameTooLong, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "417", Params: []string{nick, "Input line was too long"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))

@@ -252,7 +252,7 @@ func TestExploreWhatACrashLeavesBehind(t *testing.T) {
 		{"Connection", nick, "", "", 1000000, ""},
 		{"Connection", joined, "", "", 300000, "Joined"},
 		{"CloseArbiter", nick, "", "", 2000000, ""},
-		{"NickRegistry", nick, "Connection#c1", "ClaimNick", 3000000, ""},
+		{"NickRegistry", nick, "", "", 3000000, ""},
 		{"Codec", nick, "", "", 1000000, ""},
 		{"Departure", nick, "", "", 3000000, ""},
 	}

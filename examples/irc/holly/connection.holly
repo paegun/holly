@@ -93,6 +93,11 @@ actor Connection : Statem {
             Codec ! Reply{ id: m.id, next: Driver, code: "433", params: [nick, pending, "Nickname is already in use"] }
             goto Unregistered
         }
+        // Close is held while claiming, so the state changes for it to be handled.
+        (m : ClaimFailed) {
+            ! Close{ id: m.id, reason: "Internal error" }
+            goto Unregistered
+        }
         (m : Held) {
             postpone
         }
@@ -162,6 +167,11 @@ actor Connection : Statem {
     // The registry entry for the nick ended while the connection held it, so it crashed.
     (m : NickDown) {
         ! Close{ id: m.id, reason: "Internal error" }
+    }
+
+    // A failure notice for a claim that is no longer in flight, such as one that crashed
+    // after answering.
+    (m : ClaimFailed) {
     }
 
     (m : FrameTooLong) {
