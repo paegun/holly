@@ -14,8 +14,13 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:6667", "listen address")
+	ping := flag.Duration("ping", 0, "ping period (default 60s)")
+	missed := flag.Int("max-missed", 0, "silent periods before a ping timeout (default 3)")
+	sendq := flag.Int("sendq", irc.IRCConfig.SendQMax, "bytes queued per connection before it is dropped")
 	flag.Parse()
-	s, err := irc.Serve(tcpsentinel.RealNet{}, *addr)
+	cfg := irc.IRCConfig
+	cfg.SendQMax = *sendq
+	s, err := irc.ServeWith(tcpsentinel.RealNet{}, *addr, irc.Options{PingPeriod: *ping, MaxMissed: *missed}, cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
