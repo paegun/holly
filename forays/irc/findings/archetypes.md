@@ -301,7 +301,7 @@ Coordinator; it stays speculative until something needs a contract.
    exhaustively. The Store, being state shared across instances and reached asynchronously,
    was the hardest and made everything around it cost more to explore.
 6. **Gaps this review leaves open:** (the `NickRegistry` creation race, `Channels` crashes and two-crash runs have since been pursued: see lifecycle-failure.md);
-   a store's failure reply; whether Coordinator ever gets a contract; making the write to a store automatic or checkable; and a store used
+   (a store's failure reply is now the `failed:` notice, see lifecycle-failure.md); whether Coordinator ever gets a contract; making the write to a store automatic or checkable; and a store used
    with a real index.
 
 ### Keyed, built

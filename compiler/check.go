@@ -408,6 +408,25 @@ func (c *checker) binary(e *binaryExpr) *typ {
 	return tBool
 }
 
+// failedNotice checks `failed: Msg{...}`: the message the runtime sends back to this actor if
+// the receiver loses the one being sent. It carries no reason, takes its identifiers from
+// the lost message, and must be one this actor handles.
+func (c *checker) failedNotice(f fieldInit) {
+	n, ok := f.value.(*msgLit)
+	if !ok {
+		c.fail(f.p, "failed is a message literal, such as failed: Gone{}")
+	}
+	for _, g := range n.fields {
+		if g.name == "id" || g.name == "next" || g.name == "failed" {
+			c.fail(g.p, "a failed message has no %s: it takes its identifiers from the message that was lost", g.name)
+		}
+	}
+	if !handles(c.self, n.name) {
+		c.fail(n.p, "actor %s has no handler for %s, which its failed notice sends it", c.self.path, n.name)
+	}
+	c.msgLit(n)
+}
+
 func (c *checker) msgLit(m *msgLit) {
 	d := c.msgDesc(m.p, m.name)
 	seen := map[string]bool{}
@@ -416,6 +435,10 @@ func (c *checker) msgLit(m *msgLit) {
 			c.fail(f.p, "field %s set twice", f.name)
 		}
 		seen[f.name] = true
+		if f.name == "failed" {
+			c.failedNotice(f)
+			continue
+		}
 		vt := c.expr(f.value)
 		switch f.name {
 		case "id":

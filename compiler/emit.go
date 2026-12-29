@@ -186,6 +186,11 @@ func (e *emitter) binary(x *binaryExpr) string {
 func (e *emitter) msgLit(m *msgLit) (lit string, opts []string) {
 	var fields []string
 	for _, f := range m.fields {
+		if f.name == "failed" {
+			lit, _ := e.msgLit(f.value.(*msgLit))
+			opts = append(opts, "runtime.WithFailed("+lit+")")
+			continue
+		}
 		v := e.expr(f.value)
 		switch f.name {
 		case "id":

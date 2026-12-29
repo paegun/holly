@@ -530,6 +530,35 @@ func TestStatelessActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
 	}
 }
 
+func TestFailedNoticeGoesToTheSenderWhenAMessageIsLostToACrashOrNoActor(t *testing.T) {
+	sim := NewSim(nil)
+	var told []string
+	if err := sim.Sys.Spawn("asker", Actor{Handlers: []Handler{
+		On(nil, func(_ *Ctx, m *ircv1.Say, env Envelope) {
+			told = append(told, m.Text+" for "+env.ID()+" from "+string(env.Sender))
+		}),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sim.Sys.Spawn("bomb", Actor{Handlers: []Handler{
+		On(nil, func(_ *Ctx, _ *ircv1.Part, _ Envelope) { panic("boom") }),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(to Addr) {
+		sim.Sys.Send(Envelope{Sender: "asker", Receiver: to, Identifiers: []string{"k1"}, Payload: &ircv1.Part{},
+			Failed: &ircv1.Say{Text: "failed"}})
+	}
+	ask("bomb")   // lost: the handler crashed
+	ask("bomb")   // lost: queued behind the crash, or no actor any more
+	ask("nobody") // lost: no such actor
+	sim.RunUntilIdle()
+	want := []string{"failed for k1 from nobody", "failed for k1 from bomb", "failed for k1 from bomb"}
+	if !reflect.DeepEqual(told, want) {
+		t.Fatalf("told %q, want %q", told, want)
+	}
+}
+
 func TestDomainIsSortedForMapsAndSets(t *testing.T) {
 	if got := Domain(map[string]int{"b": 1, "c": 2, "a": 3}); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
 		t.Fatalf("got %q", got)

@@ -164,6 +164,14 @@ Detailed design draft: [irc/leg3-design.md](irc/leg3-design.md).
 4. State a clear view on whether Holly's aspirations look achievable and worthwhile.
    Include negative findings.
 
+## Future Forays
+- **Durable holly.** A durable `Backend` for the Store (Pebble is the intended engine; the
+  `runtime.Backend` seam exists, and the store's indexes are still unexercised) is the start of
+  a foray of its own, far larger than this one. It has to include at least zero-downtime
+  upgrade from version N to N+1 (message and state schemas, handlers running across both
+  versions), recovery after a crash or restart, and what a durable store means for the
+  explorer and for replay. Not attempted in the IRC foray.
+
 ## Open decisions
 - Which IRC subset the TCPSentinel driver and slice must support (decided in leg 2).
 - Whether hollywood's chat example needs a local run or a read-only study (**hypothesis**:

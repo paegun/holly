@@ -442,6 +442,30 @@ func TestStatelessActorChangesNothingAfterInitAndRestartsInPlace(t *testing.T) {
 	}
 }
 
+func TestFailedNoticeOnASendIsCheckedAndEmitted(t *testing.T) {
+	compile := func(body string) (map[string][]byte, error) {
+		return CompileAll([]Source{{"a.holly", header + body}, {"b.holly", header + "actor B {\n(m : CmdNick) {}\n}"}})
+	}
+	out, err := compile("actor A {\nuses B\n(m : CmdQuit) { B ! CmdNick{ id: m.id, failed: CmdQuit{} } }\n}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out["a.holly"]), "runtime.WithFailed(&irc.CmdQuit{})") && !strings.Contains(string(out["a.holly"]), "runtime.WithFailed(&ircv1.CmdQuit{})") {
+		t.Errorf("failed is not emitted as an option:\n%s", out["a.holly"])
+	}
+	cases := []struct{ name, body, want string }{
+		{"not a message", "actor A {\nuses B\n(m : CmdQuit) { B ! CmdNick{ failed: 1 } }\n}", "failed is a message literal"},
+		{"sender cannot handle it", "actor A {\nuses B\n(m : CmdQuit) { B ! CmdNick{ failed: CmdNick{} } }\n}", "has no handler for CmdNick, which its failed notice sends it"},
+		{"carries an id", "actor A {\nuses B\n(m : CmdQuit) { B ! CmdNick{ failed: CmdQuit{ id: [\"x\"] } } }\n}", "a failed message has no id"},
+	}
+	for _, c := range cases {
+		_, err := compile(c.body)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestFlowChecksNextAndIdAcrossTheCompileSet(t *testing.T) {
 	reader := Source{"b.holly", header + `actor B {
     (m : CmdNick) { m.next ! Reply{ id: m.id, code: "1" } }

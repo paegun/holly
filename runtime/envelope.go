@@ -12,8 +12,13 @@ type Envelope struct {
 	Receiver    Addr
 	Identifiers []string
 	Next        Addr
-	Attempt     uint64
-	Payload     proto.Message
+	// Failed is what the sender wants back, as a notice and with no reason, if the runtime
+	// loses this message: the receiver crashes handling it or with it queued. It is sent to
+	// Sender, with this message's identifiers. It is `next` for what could not be done, as
+	// stderr is to stdout.
+	Failed  proto.Message
+	Attempt uint64
+	Payload proto.Message
 	// Ended is set on a monitor's notice, to say how the watched actor ended.
 	Ended End
 }

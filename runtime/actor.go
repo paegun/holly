@@ -62,6 +62,12 @@ func WithIdentifiers(ids ...string) SendOption {
 	return func(e *Envelope) { e.Identifiers = ids }
 }
 
+// WithFailed sets the notice the runtime sends back to this message's sender if the message
+// is lost to a crash. It carries no reason.
+func WithFailed(m proto.Message) SendOption {
+	return func(e *Envelope) { e.Failed = m }
+}
+
 // WithNext sets the next field. It is never defaulted.
 func WithNext(next Addr) SendOption {
 	return func(e *Envelope) { e.Next = next }

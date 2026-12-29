@@ -53,7 +53,12 @@ func Departure() runtime.Keyed {
 						}
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnAborted, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("ConnState"), &ircv1.GetConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")))
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.GetConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")), runtime.WithFailed(&ircv1.ConnFailed{}))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnDeleteFailed, henv runtime.Envelope) {
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnFailed, henv runtime.Envelope) {
+						hctx.Stop()
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnMissing, henv runtime.Envelope) {
 						hctx.Stop()
@@ -63,7 +68,7 @@ func Departure() runtime.Keyed {
 						hctx.Stop()
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnDeleteFailed{}))
 						waiting = len(m.Channels)
 						gone_nick = m.Nick
 						gone_reason = "Internal error"

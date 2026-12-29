@@ -327,3 +327,24 @@ crashed, and the queued ones that did not start a new instance).
      are left out of the crashable set. The first is a store question: a store has no
      failure reply, and a real backend would fail by I/O error, not by panic.
   After the fixes, no counterexample in 500,000 runs.
+- **`failed:`, the notice a sender asks for.** A store has no reply for failure, and a
+  `fails` handler cannot help: it is written by the receiver, and a store is runtime code.
+  Decision: the sender says what it wants to hear, as it says where replies go with `next`
+  (stdout; this is stderr): `ConnState ! GetConn{ id: m.id, next: Departure, failed: ConnFailed{} }`.
+  If the runtime loses that message, by a crash while handling it, a crash with it queued, or
+  no actor at the address, it sends the `failed` message to the sender, with the lost
+  message's identifiers and no reason. The sender must handle it (checked), and it may
+  not set `id`, `next` or `failed`. It works for any receiver, not only a store, and `fails`
+  remains for a keyed actor that knows more than the sender does. Without it
+  `TestExploreAStoreCrashTellsTheReaderItFailed` finds `Departure#c1` waiting in 4,773 runs;
+  with it, none in 300,000 (not exhausted, so evidence).
+  Writes use the same field, since a write is only a send: `Connection` sets
+  `failed: ConnWriteFailed{}` on every `ConnRecord` it puts, and fails closed: it closes
+  itself with "Internal error" while it can still leave its channels, because a crash with
+  no record would leave them (`TestAConnectionWhoseRecordCannotBeKeptClosesItself` fails on
+  seed 1 without it). A delete is different: `Connection` and most of `Departure`'s deletes
+  are followed at once by `stop`, so a notice would have nowhere to go; only the delete in
+  `Departure`'s `ConnRecord` handler, which goes on, sets `failed: ConnDeleteFailed{}`, and
+  all it can do is carry on, as nothing else would free that record. Not covered: the
+  store does not come back after a crash, and `Backend` still has no error return, which
+  belongs to the durable foray.

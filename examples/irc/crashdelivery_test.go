@@ -45,3 +45,32 @@ func TestDeliveryCrashDoesNotEndChannelTrafficForGood(t *testing.T) {
 		}
 	}
 }
+
+// A connection that cannot keep its record in ConnState is told so, and closes itself while
+// it can still leave its channels, rather than going on with a record nobody holds. The
+// client here never quits: the close is the connection's own doing.
+func TestAConnectionWhoseRecordCannotBeKeptClosesItself(t *testing.T) {
+	for seed := uint64(1); seed <= 20; seed++ {
+		sim := runtime.NewSim(runtime.SeededChooser(seed))
+		ircSystem(sim, map[string][]string{})
+		queue(sim, map[string][]string{"c1": {"NICK a", "USER u 0 * :r", "JOIN #a"}})
+		sim.RunUntilIdle()
+
+		sim.CrashWhen = func(a runtime.Addr, env runtime.Envelope) bool {
+			_, write := env.Payload.(*ircv1.ConnRecord)
+			return write && a == "ConnState"
+		}
+		sim.Sys.Send(runtime.Envelope{Receiver: irc.ConnsAddr, Identifiers: []string{"c1"},
+			Payload: &ircv1.FrameReceived{Frame: []byte("PART #a")}})
+		sim.RunUntilIdle()
+		if sim.CrashWhen != nil {
+			t.Fatalf("seed %d: ConnState never handled a ConnRecord", seed)
+		}
+		if !socketClosed(sim, "c1") {
+			t.Fatalf("seed %d: the connection carried on with a record that could not be kept", seed)
+		}
+		if err := noInstances(sim); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	}
+}

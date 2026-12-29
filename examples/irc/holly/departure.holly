@@ -31,7 +31,14 @@ actor Departure : Keyed {
     // The connection ended in a crash, so it could not say who it was. ConnState holds
     // what it last knew, and Departure leaves for it from that.
     (m : ConnAborted) creates {
-        ConnState ! GetConn{ id: m.id, next: Departure }
+        ConnState ! GetConn{ id: m.id, next: Departure, failed: ConnFailed{} }
+    }
+    // The record stays, and nothing else would free it: the departure goes on without.
+    (m : ConnDeleteFailed) {
+    }
+    // ConnState could not read the record, so there is nothing to leave for.
+    (m : ConnFailed) {
+        stop
     }
     // A crash here, or in ConnAborted, would leave the record for good: this is the only
     // thing left to delete it, the connection having crashed. The channels are not told, but
@@ -50,7 +57,7 @@ actor Departure : Keyed {
         stop
     }
     (m : ConnRecord) {
-        ConnState ! DeleteConn{ id: m.id }
+        ConnState ! DeleteConn{ id: m.id, failed: ConnDeleteFailed{} }
         waiting = #m.channels
         gone_nick = m.nick
         gone_reason = "Internal error"

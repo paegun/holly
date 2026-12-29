@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 )
 
 type entry struct {
@@ -130,6 +132,9 @@ func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
 			// for it, minus the message that crashed it, and its address stays in use.
 			e.actor = e.actor.Restart()
 			s.mu.Unlock()
+			if env.Failed != nil && env.Sender != "" {
+				s.deliver(Envelope{Sender: addr, Receiver: env.Sender, Identifiers: env.Identifiers, Payload: proto.Clone(env.Failed)})
+			}
 			if e.actor.Init != nil {
 				s.protect(func() { e.actor.Init(&Ctx{sys: s, self: addr}, nil) })
 			}
@@ -142,17 +147,19 @@ func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
 	}
 	s.mu.Unlock()
 	lost := s.remove(addr, !init, Crashed)
-	if failed == nil {
-		return
-	}
 	// The message being handled is gone, and so is whatever was queued behind it. Their
-	// senders may be waiting for an answer that can no longer come, so the keyed actor
-	// may say how to tell each of them.
+	// senders may be waiting for an answer that can no longer come, so each is told what
+	// its sender asked to hear, and a keyed actor may say how to tell the rest.
 	if !init {
 		lost = append([]Envelope{env}, lost...)
 	}
 	for _, m := range lost {
-		s.protect(func() { failed(&Ctx{sys: s, self: addr, cur: m}, m) })
+		if m.Failed != nil && m.Sender != "" {
+			s.deliver(Envelope{Sender: addr, Receiver: m.Sender, Identifiers: m.Identifiers, Payload: proto.Clone(m.Failed)})
+		}
+		if failed != nil {
+			s.protect(func() { failed(&Ctx{sys: s, self: addr, cur: m}, m) })
+		}
 	}
 }
 
@@ -273,6 +280,9 @@ func (s *System) deliver(env Envelope) {
 		}
 		s.dead = append(s.dead, env)
 		s.mu.Unlock()
+		if env.Failed != nil && env.Sender != "" {
+			s.deliver(Envelope{Sender: env.Receiver, Receiver: env.Sender, Identifiers: env.Identifiers, Payload: proto.Clone(env.Failed)})
+		}
 		return
 	}
 	if s.fp != nil {

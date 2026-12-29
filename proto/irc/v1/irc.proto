@@ -181,6 +181,15 @@ message GetConn {}
 
 message ConnMissing {}
 
+// What ConnState could not do: Departure's GetConn names it as its failed notice.
+message ConnFailed {}
+
+// Connection's failed notice for a write of its ConnRecord, and Departure's for a
+// DeleteConn.
+message ConnWriteFailed {}
+
+message ConnDeleteFailed {}
+
 // To ConnState (identifiers: [connId]).
 message DeleteConn {}
 

@@ -322,3 +322,24 @@ func TestExploreTwoCrashesStillLeaveNothingBehind(t *testing.T) {
 		t.Errorf("two crashes left something behind: %+v", res)
 	}
 }
+
+// The store crashing while Departure reads the record of a connection that crashed. Without
+// the failed notice on Departure's GetConn the departure waits for an answer for good; with
+// it, Departure is told and ends. Bounded; the store itself does not come back.
+func TestExploreAStoreCrashTellsTheReaderItFailed(t *testing.T) {
+	res := runtime.Explore{
+		Setup:    ircScenario(map[string][]string{"c1": {"NICK a"}}, "c1"),
+		Check:    noInstancesAndSocketsClosed("c1"),
+		MaxRuns:  300000,
+		MaxSteps: 500,
+		Crashes:  2,
+		CanCrash: func(a runtime.Addr) bool {
+			base := strings.SplitN(string(a), "#", 2)[0]
+			return base == "Connection" || base == "ConnState"
+		},
+	}.Run()
+	t.Logf("%d runs, exhausted %v, failure %v", res.Runs, res.Exhausted, res.Failure)
+	if res.Failure != nil {
+		t.Errorf("a store crash left something behind: %+v", res)
+	}
+}

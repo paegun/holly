@@ -445,3 +445,12 @@ handlers.
 **Generated output**: `connsup` and `connstate` are in the `doc.go` generate list and the
 compiler test file lists; `TestCheckedInGeneratedCodeIsCurrent` requires them regenerated
 after any `.holly` change.
+
+## Leg 4: `failed:` on a send
+
+`failed: Msg{...}` is a field of a send, parsed as the message literal it is. The checker
+requires a literal the sending actor handles, with no `id`, `next` or `failed` of its own;
+the emitter turns it into `runtime.WithFailed(&Msg{})`, which sets `Envelope.Failed`. The
+runtime sends it back in the three places a message is lost: a crash while handling, a
+crash with the message queued, and delivery to no actor. It is optional, so no flow rule
+demands it. Departure's read of `ConnState` is the one use so far.
