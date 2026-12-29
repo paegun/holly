@@ -122,7 +122,7 @@ Open: starvation if timeouts are continuously due.
 
 | Form | Meaning |
 |---|---|
-| `actor Name : Archetype { }` | Actor playing an archetype (Coordinator, Projector, Statem, Saga, Fulfiller, ...). |
+| `actor Name : Archetype { }` | Actor playing an archetype. Archetypes are part of holly, not declarable. Built: `Statem`, `Supervisor`, `Store`. Decided, not built: `Keyed` (one actor per key, created by a `creates` message), which `Statem` will imply. Speculative, not built: Coordinator, Projector, Saga, Fulfiller. The `: Archetype` is optional; without it the actor is plain. |
 | `internal actor` | Visibility, not a kind of actor: an `internal` actor is not visible outside its scope. In a multi-process holly the scope is the process (see below); a nested one is also private to its owner. Only actors that `uses` it, and can see it, may message it directly; others reach it through `next`. Manages its own state, optionally per user. |
 | `uses X` | Declares that this actor may send to X, by name: `X ! Msg{...}`, or `next: X`. Required, and checked: X must be an actor of the compile set (or `extern actor X`), and a send to a compile-set actor must be to a message it handles. An actor's address is its name. |
 | `extern actor X` | X is an actor the Go side spawns (a driver, a codec); `uses X` may name it. Its messages are not checked. |

@@ -10,7 +10,7 @@ const header = "package p\nmessages irc.v1\n"
 
 func TestCompileEmitsGoForSetsMapsGuardsAndSends(t *testing.T) {
 	src := header + `
-actor A : Coordinator {
+actor A {
     (_ : Init) { seen = {}; names = #[] }
     (m : CmdNick) when m.nick \notin seen { seen \/= m.nick; names[m.id] = m.nick }
     (m : CmdNick) { m.next ! Reply{ id: m.id, code: "433" } }
@@ -84,7 +84,7 @@ func TestCompileGroupsEnvAndCue(t *testing.T) {
 	src := header + `extern parseDuration(string) duration
 extern atoi(string) int
 group Held = CmdNick | CmdQuit
-actor A : Coordinator {
+actor A {
     (env : Init) { n = #[]; period = parseDuration(env["P"]); limit = atoi(env["L"]) }
     (m : Held) when n[m.id] + 1 >= limit {
     }
@@ -471,7 +471,7 @@ actor K : Statem {
 
 func TestMonitorCompilesToCtxMonitor(t *testing.T) {
 	src := header + monitorActors + `
-actor A : Coordinator {
+actor A {
     uses K
     uses Codec
     (m : CmdNick) {
@@ -501,7 +501,7 @@ func TestMonitorRejections(t *testing.T) {
 	}
 	for _, c := range cases {
 		src := header + monitorActors + `
-actor A : Coordinator {
+actor A {
     uses K
     uses Codec
     (m : CmdNick) { ` + c.body + ` }
