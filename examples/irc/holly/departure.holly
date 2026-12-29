@@ -4,13 +4,17 @@ messages irc.v1
 // Departure is one connection leaving, one instance per connection id (identifiers is
 // [connId]). It leaves every channel the connection was in, collects who remains in each,
 // and tells each of those peers once, however many channels they shared. It ends when the
-// last channel has answered and the notices are out.
+// last channel has answered and the notices are out. A connection that closed deletes its
+// own record. One that crashed could not, so Departure deletes it, once it has read it: it
+// waits for ConnState's answer to the delete, and sends it again when ConnState loses it,
+// up to three more times, then goes on without.
 actor Departure : Keyed {
     uses Channels
     uses Connection
     uses ConnState
 
     (_ : Init) {
+        pending = 0 // what it still waits for: the end of the notices, and for a crashed connection the delete
         waiting = 0 // channels yet to answer
         gone_nick = ""
         gone_reason = ""
@@ -21,6 +25,7 @@ actor Departure : Keyed {
         stop
     }
     (m : Depart) creates {
+        pending = 1
         waiting = #m.channels
         gone_nick = m.nick
         gone_reason = m.reason
@@ -33,16 +38,32 @@ actor Departure : Keyed {
     (m : ConnAborted) creates {
         ConnState ! GetConn{ id: m.id, next: Departure, failed: ConnFailed{} }
     }
-    // The record stays, and nothing else would free it: the departure goes on without.
-    (m : ConnDeleteFailed) {
+    // ConnState lost a delete: send it again while there are tries left, else the record
+    // stays and the departure goes on without.
+    (m : ConnDeleteFailed) when m.left > 0 {
+        ConnState ! DeleteConn{ id: m.id, next: Departure, failed: ConnDeleteFailed{ left: m.left - 1 } }
     }
-    // ConnState could not read the record, so there is nothing to leave for.
-    (m : ConnFailed) {
+    (m : ConnDeleteFailed) when pending = 1 {
         stop
     }
-    // A crash here, or in ConnAborted, would leave the record for good: this is the only
-    // thing left to delete it, the connection having crashed. The channels are not told, but
-    // the record is freed.
+    (m : ConnDeleteFailed) {
+        pending -= 1
+    }
+    (m : ConnDeleted) when pending = 1 {
+        stop
+    }
+    (m : ConnDeleted) {
+        pending -= 1
+    }
+    // ConnState could not read the record, so there is nothing to leave for, but the record
+    // may still be there to free.
+    (m : ConnFailed) {
+        pending = 1
+        ConnState ! DeleteConn{ id: m.id, next: Departure, failed: ConnDeleteFailed{ left: 3 } }
+    }
+    // A crash here would leave the record for good: this is the only thing left to delete
+    // it, the connection having crashed. The channels are not told, but the record is freed.
+    // This instance is gone, so the delete has no one to answer or to retry it.
     (m : ConnAborted) fails {
         ConnState ! DeleteConn{ id: m.id }
     }
@@ -53,11 +74,12 @@ actor Departure : Keyed {
         stop
     }
     (m : ConnRecord) when #m.channels = 0 {
-        ConnState ! DeleteConn{ id: m.id }
-        stop
+        pending = 1
+        ConnState ! DeleteConn{ id: m.id, next: Departure, failed: ConnDeleteFailed{ left: 3 } }
     }
     (m : ConnRecord) {
-        ConnState ! DeleteConn{ id: m.id, failed: ConnDeleteFailed{} }
+        pending = 2
+        ConnState ! DeleteConn{ id: m.id, next: Departure, failed: ConnDeleteFailed{ left: 3 } }
         waiting = #m.channels
         gone_nick = m.nick
         gone_reason = "Internal error"
@@ -85,7 +107,10 @@ actor Departure : Keyed {
         told += m.to
         Connection ! Raw{ id: m.to, prefix: m.nick, verb: "QUIT", params: [m.reason] }
     }
-    (m : Finished) {
+    (m : Finished) when pending = 1 {
         stop
+    }
+    (m : Finished) {
+        pending -= 1
     }
 }

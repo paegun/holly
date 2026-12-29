@@ -14,6 +14,7 @@ func ConnState(opts ...runtime.StoreOption) runtime.Actor {
 		Get:     &ircv1.GetConn{},
 		Missing: &ircv1.ConnMissing{},
 		Delete:  &ircv1.DeleteConn{},
+		Deleted: &ircv1.ConnDeleted{},
 		Scan:    &ircv1.ScanConn{},
 		Done:    &ircv1.ScanDone{},
 		Indexes: []runtime.StoreIndex{

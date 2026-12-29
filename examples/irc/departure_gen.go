@@ -27,6 +27,7 @@ func Departure() runtime.Keyed {
 			hstate := ""
 			_ = hstate
 			var (
+				pending     int
 				waiting     int
 				gone_nick   string
 				gone_reason string
@@ -34,6 +35,7 @@ func Departure() runtime.Keyed {
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
+					pending = 0
 					waiting = 0
 					gone_nick = ""
 					gone_reason = ""
@@ -44,6 +46,7 @@ func Departure() runtime.Keyed {
 						hctx.Stop()
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Depart, henv runtime.Envelope) {
+						pending = 1
 						waiting = len(m.Channels)
 						gone_nick = m.Nick
 						gone_reason = m.Reason
@@ -55,20 +58,35 @@ func Departure() runtime.Keyed {
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnAborted, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.GetConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")), runtime.WithFailed(&ircv1.ConnFailed{}))
 					}),
+					runtime.On(func(m *ircv1.ConnDeleteFailed, henv runtime.Envelope) bool { return (int(m.Left) > 0) }, func(hctx *runtime.Ctx, m *ircv1.ConnDeleteFailed, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")), runtime.WithFailed(&ircv1.ConnDeleteFailed{Left: int32((int(m.Left) - 1))}))
+					}),
+					runtime.On(func(m *ircv1.ConnDeleteFailed, henv runtime.Envelope) bool { return (pending == 1) }, func(hctx *runtime.Ctx, m *ircv1.ConnDeleteFailed, henv runtime.Envelope) {
+						hctx.Stop()
+					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnDeleteFailed, henv runtime.Envelope) {
+						pending -= 1
+					}),
+					runtime.On(func(m *ircv1.ConnDeleted, henv runtime.Envelope) bool { return (pending == 1) }, func(hctx *runtime.Ctx, m *ircv1.ConnDeleted, henv runtime.Envelope) {
+						hctx.Stop()
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnDeleted, henv runtime.Envelope) {
+						pending -= 1
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnFailed, henv runtime.Envelope) {
-						hctx.Stop()
+						pending = 1
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")), runtime.WithFailed(&ircv1.ConnDeleteFailed{Left: int32(3)}))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnMissing, henv runtime.Envelope) {
 						hctx.Stop()
 					}),
 					runtime.On(func(m *ircv1.ConnRecord, henv runtime.Envelope) bool { return (len(m.Channels) == 0) }, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
-						hctx.Stop()
+						pending = 1
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")), runtime.WithFailed(&ircv1.ConnDeleteFailed{Left: int32(3)}))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnDeleteFailed{}))
+						pending = 2
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")), runtime.WithFailed(&ircv1.ConnDeleteFailed{Left: int32(3)}))
 						waiting = len(m.Channels)
 						gone_nick = m.Nick
 						gone_reason = "Internal error"
@@ -97,8 +115,11 @@ func Departure() runtime.Keyed {
 						told = append(told, m.To)
 						hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Nick, Verb: "QUIT", Params: []string{m.Reason}}, runtime.WithIdentifiers(m.To))
 					}),
-					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Finished, henv runtime.Envelope) {
+					runtime.On(func(m *ircv1.Finished, henv runtime.Envelope) bool { return (pending == 1) }, func(hctx *runtime.Ctx, m *ircv1.Finished, henv runtime.Envelope) {
 						hctx.Stop()
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Finished, henv runtime.Envelope) {
+						pending -= 1
 					}),
 				},
 			}

@@ -426,7 +426,8 @@ handlers.
   Covered by `TestSupervisorCompilesToRuntimeSupervisor` and `TestSupervisorRejections`.
 
 **Store** (`store` pass in `check.go`, `Store` in `runtime/store.go`)
-- Declares `value M`, `get G missing X`, `delete D`, `scan S done E` and
+- Declares `value M`, `get G missing X`, `delete D` (optionally `deleted A`, the answer to a
+  delete that has a `next`), `scan S done E` and
   `index NAME on FIELD`. It emits
   `func Name(opts ...runtime.StoreOption) runtime.Actor`, so a backend is chosen at the
   call site with `runtime.WithBackend(b)`.

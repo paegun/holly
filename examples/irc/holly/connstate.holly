@@ -4,12 +4,14 @@ messages irc.v1
 // ConnState keeps, for each connection, what Departure needs to leave for it: its nick and
 // channels. Connection writes it as they change, so that when a connection ends in a crash,
 // and cannot say who it was, ConnSupervisor's abort has Departure read it from here. The
-// record is deleted once Departure has used it, or by Connection when it ends by Close.
+// record is deleted by Connection when it closes, or by Departure when it crashed, and either
+// waits for the store's ConnDeleted and sends the delete again if the store loses it.
 actor ConnState : Store {
     value ConnRecord
     get GetConn
     missing ConnMissing
     delete DeleteConn
+    deleted ConnDeleted
     scan ScanConn
     done ScanDone
     index by_nick on nick

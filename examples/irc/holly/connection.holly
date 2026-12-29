@@ -160,6 +160,23 @@ actor Connection : Statem {
         }
     }
 
+    // The connection is over but for its record: ConnState answers the delete, or Connection
+    // sends it again when ConnState lost it, up to three more times. The connection ends
+    // when the record is gone, or after the last try, and what else arrives is dropped.
+    state Closing {
+        (m : ConnDeleted) {
+            stop
+        }
+        (m : ConnDeleteFailed) when m.left > 0 {
+            ConnState ! DeleteConn{ id: m.id, next: Connection, failed: ConnDeleteFailed{ left: m.left - 1 } }
+        }
+        (m : ConnDeleteFailed) {
+            stop
+        }
+        (m : Held) {
+        }
+    }
+
     // Keepalive is the entry point for the driver's events and forwards them here.
     (m : ConnOpened) creates {
     }
@@ -191,19 +208,20 @@ actor Connection : Statem {
     (m : SocketClosed) {
         CloseArbiter ! SocketCause{ id: m.id, next: Connection, reason: "Connection closed" }
     }
-    // Close is the only handler that ends the connection, and it runs once: later messages
-    // for the key are dead letters. Without a nick there is none to release.
+    // Close runs once: it hands the departure on and deletes the connection's record, then
+    // waits in Closing for the store to say so, so the delete comes after this connection's
+    // own writes on the same path. Without a nick there is none to release.
     (m : Close) when nick = "*" {
         Departure ! Depart{ id: m.id, nick: nick, reason: m.reason, channels: joined }
         Driver ! CloseSocket{ id: m.id }
-        ConnState ! DeleteConn{ id: m.id }
-        stop
+        ConnState ! DeleteConn{ id: m.id, next: Connection, failed: ConnDeleteFailed{ left: 3 } }
+        goto Closing
     }
     (m : Close) {
         Departure ! Depart{ id: m.id, nick: nick, reason: m.reason, channels: joined }
         Driver ! CloseSocket{ id: m.id }
-        ConnState ! DeleteConn{ id: m.id }
-        stop
+        ConnState ! DeleteConn{ id: m.id, next: Connection, failed: ConnDeleteFailed{ left: 3 } }
+        goto Closing
     }
 
     // Output from other actors (channel fan-out and errors) passes to the codec.

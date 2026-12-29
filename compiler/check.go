@@ -809,11 +809,13 @@ func store(fname string, a *actor, pp *protoPkg) {
 		fail(a.pos, "Store %s has no handlers: it is used by sending it its messages", a.name)
 	case (s.get == "") != (s.missing == ""):
 		fail(a.pos, "Store %s: `get` and `missing` go together, since a get must be answered", a.name)
+	case s.deleted != "" && s.del == "":
+		fail(a.pos, "Store %s: `deleted` answers a `delete`, which it does not have", a.name)
 	case (s.scan == "") != (s.done == ""):
 		fail(a.pos, "Store %s: `scan` and `done` go together, since a scan ends with done", a.name)
 	}
 	seen := map[string]string{}
-	for role, m := range map[string]string{"value": s.value, "get": s.get, "missing": s.missing, "delete": s.del, "scan": s.scan, "done": s.done} {
+	for role, m := range map[string]string{"value": s.value, "get": s.get, "missing": s.missing, "delete": s.del, "deleted": s.deleted, "scan": s.scan, "done": s.done} {
 		if m == "" {
 			continue
 		}

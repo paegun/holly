@@ -18,6 +18,7 @@ func connStore(t *testing.T, opts ...StoreOption) (*Sim, *[]string) {
 		Get:     &ircv1.GetConn{},
 		Missing: &ircv1.ConnMissing{},
 		Delete:  &ircv1.DeleteConn{},
+		Deleted: &ircv1.ConnDeleted{},
 		Scan:    &ircv1.ScanConn{},
 		Done:    &ircv1.ScanDone{},
 		Indexes: []StoreIndex{{Name: "by_nick", Field: "nick"}, {Name: "by_channel", Field: "channels"}},
@@ -32,6 +33,7 @@ func connStore(t *testing.T, opts ...StoreOption) (*Sim, *[]string) {
 		}),
 		On(nil, func(c *Ctx, m *ircv1.ConnMissing, env Envelope) { got = append(got, "missing "+env.ID()) }),
 		On(nil, func(c *Ctx, m *ircv1.ScanDone, env Envelope) { got = append(got, "done "+env.ID()) }),
+		On(nil, func(c *Ctx, m *ircv1.ConnDeleted, env Envelope) { got = append(got, "deleted "+env.ID()) }),
 		On(nil, func(c *Ctx, m *ircv1.ConnFailed, env Envelope) { got = append(got, "failed "+env.ID()) }),
 	}})
 	if err != nil {
@@ -58,6 +60,19 @@ func TestStoreGetReturnsWhatWasPutAndReplacesIt(t *testing.T) {
 	tell(sim, "Conns", "c1", &ircv1.DeleteConn{})
 	ask(sim, "c1", &ircv1.GetConn{})
 	want := []string{"missing c1", "c1=bob[#a #b]", "missing c1"}
+	if !reflect.DeepEqual(*got, want) {
+		t.Errorf("got %v, want %v", *got, want)
+	}
+}
+
+func TestStoreAnswersADeleteOnlyWhenTheSenderAsksWhereToReply(t *testing.T) {
+	sim, got := connStore(t)
+	put(sim, "c1", "ann", "#a")
+	tell(sim, "Conns", "c1", &ircv1.DeleteConn{})
+	ask(sim, "c1", &ircv1.DeleteConn{})
+	ask(sim, "c2", &ircv1.DeleteConn{})
+	ask(sim, "c1", &ircv1.GetConn{})
+	want := []string{"deleted c1", "deleted c2", "missing c1"}
 	if !reflect.DeepEqual(*got, want) {
 		t.Errorf("got %v, want %v", *got, want)
 	}

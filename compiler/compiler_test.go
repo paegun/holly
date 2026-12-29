@@ -695,6 +695,7 @@ actor Conns : Store {
     get GetConn
     missing ConnMissing
     delete DeleteConn
+    deleted ConnDeleted
     scan ScanConn
     done ScanDone
     index by_nick on nick
@@ -711,6 +712,7 @@ func TestStoreCompilesToRuntimeStore(t *testing.T) {
 		"func Conns(opts ...runtime.StoreOption) runtime.Actor {",
 		"runtime.Store(runtime.StoreSpec{",
 		"Value:   &ircv1.ConnRecord{},",
+		"Deleted: &ircv1.ConnDeleted{},",
 		"Scan:    &ircv1.ScanConn{},",
 		`{Name: "by_channel", Field: "channels"},`,
 		"}, opts...)",
@@ -726,6 +728,7 @@ func TestStoreRejections(t *testing.T) {
 		{"no value", "get GetConn\n missing ConnMissing", "needs `value Msg`"},
 		{"get without missing", "value ConnRecord\n get GetConn", "`get` and `missing` go together"},
 		{"scan without done", "value ConnRecord\n scan ScanConn", "`scan` and `done` go together"},
+		{"deleted without delete", "value ConnRecord\n deleted ConnDeleted", "answers a `delete`"},
 		{"unknown message", "value Nope", "not a message"},
 		{"one message in two roles", "value ConnRecord\n delete ConnRecord", "are both ConnRecord"},
 		{"scan lacking fields", "value ConnRecord\n scan GetConn\n done ScanDone", "needs a"},

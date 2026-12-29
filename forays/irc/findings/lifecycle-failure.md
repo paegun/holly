@@ -342,10 +342,8 @@ crashed, and the queued ones that did not start a new instance).
   `failed: ConnWriteFailed{}` on every `ConnRecord` it puts, and fails closed: it closes
   itself with "Internal error" while it can still leave its channels, because a crash with
   no record would leave them (`TestAConnectionWhoseRecordCannotBeKeptClosesItself` fails on
-  seed 1 without it). A delete is different: `Connection` and most of `Departure`'s deletes
-  are followed at once by `stop`, so a notice would have nowhere to go; only the delete in
-  `Departure`'s `ConnRecord` handler, which goes on, sets `failed: ConnDeleteFailed{}`, and
-  all it can do is carry on, as nothing else would free that record.
+  seed 1 without it). A delete is different: the sender may stop at once, so a notice would
+  have nowhere to go; see "The store comes back" for what `Departure` does about it.
 - **The store comes back.** A `Store` is a `Stateless` actor whose state is its `Backend`, so
   a crash makes it again over the same backend: records are kept, queued requests are
   answered, and only the crashing one is lost, with its `failed:` notice. `put` now works out
@@ -353,12 +351,27 @@ crashed, and the queued ones that did not start a new instance).
   it was (`TestStoreCrashKeepsItsRecordsAndLeavesAFailedPutUnapplied`, which fails without
   the restart). `runtime.Stateless(make)` is the Go form of the archetype: generated code,
   `Codec` and `Store` all use it, so the archetype is named in the Go as well as in holly.
-  **Found, not fixed:** with the store alive after a crash, a `DeleteConn` it loses leaves
-  that record for good, because every sender of a delete stops straight after sending it
-  (see above), so it cannot hear `failed:`. The explorer finds it in 24,625 runs once
-  `ConnState` is crashable, so `ConnState` stays out of the two-crash run's crashable set.
-  Options, not chosen: `Departure` does every delete and retries on `failed:` (unbounded if
-  the store always fails); records expire; or a leaked record for a closed connection is
-  accepted, since ids are unique and it harms nothing but memory. Not covered: a crash loop
-  on a backend that always panics (each message lost, each told), and `Backend` still has no
-  error return, which belongs to the durable foray.
+  A lost `DeleteConn` was a leak: with the store alive after a crash, the record stayed for
+  good, because every sender of a delete stopped straight after sending it, so it could not
+  hear `failed:` (the explorer found it in 24,625 runs once `ConnState` was crashable).
+  Fixed in three parts. (1) A `Store` may declare `deleted Msg`, which it sends to the
+  `next` of a delete once the key is gone, so a sender can tell a delete was done. (2) The
+  sender sends `DeleteConn{ next: <itself>, failed: ConnDeleteFailed{ left: 3 } }`, resends
+  with `left - 1` on a notice, and stops on the ack or when its tries are used. The notice
+  carries the count, so the retry is bounded. (3) Each record has one deleter per path:
+  `Connection` when it ends by `Close` (it waits in a `Closing` state for the ack, so its
+  delete follows its own writes on the same pair, which is ordered, where a delete from
+  another actor is ordered against nothing across processes), and `Departure` when the
+  connection crashed, once it has read the record.
+  Two earlier shapes were rejected. A `cue` keeping `Departure` alive a moment after its
+  deletes does not work under the explorer: a timer may fire at any point, so it fires
+  before the notice, which is then a dead letter (found in 5 runs), and its firings compete
+  with `Keepalive`'s for the explorer's budget. `Departure` doing every delete passed the
+  explorer but made the compiler's lifecycle check warn, rightly: nothing `Connection`
+  sent ended a `Departure`, and the move had broken the write-then-delete order. With one
+  deleter per path `Depart` with no channels ends `Departure` again and the warning is
+  gone. `ConnState` is crashable again in both `TestExploreAStoreCrashTellsTheReaderItFailed`
+  and the two-crash run (500,000 runs, no failure; not exhausted, so evidence), with the
+  record check. The `fails` handlers' deletes in `Departure` are unacknowledged, since that
+  instance is gone. Not covered: a crash loop on a backend that always panics (each message lost, each told), and
+  `Backend` still has no error return, which belongs to the durable foray.

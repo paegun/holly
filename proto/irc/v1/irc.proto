@@ -188,7 +188,12 @@ message ConnFailed {}
 // DeleteConn.
 message ConnWriteFailed {}
 
-message ConnDeleteFailed {}
+message ConnDeleteFailed {
+  int32 left = 1; // retries still allowed
+}
+
+// ConnState's answer to a DeleteConn that has a next (identifiers: [connId]).
+message ConnDeleted {}
 
 // To ConnState (identifiers: [connId]).
 message DeleteConn {}

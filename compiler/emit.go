@@ -328,7 +328,7 @@ func (e *emitter) store(a *actor) {
 	e.p("// %s is compiled from %s. It keeps %s by string key; its storage is memory unless given a backend.\n", fn, e.src, s.value)
 	e.p("func %s(opts ...runtime.StoreOption) runtime.Actor {\nreturn runtime.Store(runtime.StoreSpec{\n", fn)
 	e.p("Value: &%s{},\n", e.msgType(s.value))
-	for _, f := range []struct{ field, msg string }{{"Get", s.get}, {"Missing", s.missing}, {"Delete", s.del}, {"Scan", s.scan}, {"Done", s.done}} {
+	for _, f := range []struct{ field, msg string }{{"Get", s.get}, {"Missing", s.missing}, {"Delete", s.del}, {"Deleted", s.deleted}, {"Scan", s.scan}, {"Done", s.done}} {
 		if f.msg != "" {
 			e.p("%s: &%s{},\n", f.field, e.msgType(f.msg))
 		}

@@ -259,6 +259,52 @@ func Connection() runtime.Keyed {
 					runtime.On(func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Channels"), &ircv1.Say{ConnId: henv.ID(), Nick: nick, Text: m.Text}, runtime.WithIdentifiers(fold(m.Target)))
 					}),
+					runtime.On(func(m *ircv1.ConnDeleted, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.ConnDeleted, henv runtime.Envelope) {
+						hctx.Stop()
+					}),
+					runtime.On(func(m *ircv1.ConnDeleteFailed, henv runtime.Envelope) bool {
+						if hstate != "Closing" {
+							return false
+						}
+						return (int(m.Left) > 0)
+					}, func(hctx *runtime.Ctx, m *ircv1.ConnDeleteFailed, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")), runtime.WithFailed(&ircv1.ConnDeleteFailed{Left: int32((int(m.Left) - 1))}))
+					}),
+					runtime.On(func(m *ircv1.ConnDeleteFailed, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.ConnDeleteFailed, henv runtime.Envelope) {
+						hctx.Stop()
+					}),
+					runtime.On(func(m *ircv1.CmdNick, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdNick, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.CmdUser, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdUser, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.CmdJoin, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdJoin, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.CmdPart, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdPart, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.CmdQuit, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdQuit, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.CmdPing, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdPing, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.CmdPong, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdPong, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.CmdUnknown, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.CmdUnknown, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.FrameTooLong, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.FrameTooLong, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.SendQExceeded, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.SendQExceeded, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.SocketClosed, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.SocketClosed, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.Close, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.Reply, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.Reply, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.Raw, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.Raw, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
+					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnOpened, henv runtime.Envelope) {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.NickDown, henv runtime.Envelope) {
@@ -281,14 +327,20 @@ func Connection() runtime.Keyed {
 					runtime.On(func(m *ircv1.Close, henv runtime.Envelope) bool { return (nick == "*") }, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Departure"), &ircv1.Depart{Nick: nick, Reason: m.Reason, Channels: joined}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Driver"), &ircv1.CloseSocket{}, runtime.WithIdentifiers(henv.ID()))
-						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
-						hctx.Stop()
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")), runtime.WithFailed(&ircv1.ConnDeleteFailed{Left: int32(3)}))
+						if hstate != "Closing" {
+							hstate = "Closing"
+							hctx.RetryPostponed()
+						}
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Departure"), &ircv1.Depart{Nick: nick, Reason: m.Reason, Channels: joined}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Driver"), &ircv1.CloseSocket{}, runtime.WithIdentifiers(henv.ID()))
-						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
-						hctx.Stop()
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")), runtime.WithFailed(&ircv1.ConnDeleteFailed{Left: int32(3)}))
+						if hstate != "Closing" {
+							hstate = "Closing"
+							hctx.RetryPostponed()
+						}
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Reply, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: m.Code, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
