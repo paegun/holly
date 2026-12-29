@@ -1,0 +1,24 @@
+package irc
+messages irc.v1
+
+extern actor Driver
+
+// ConnSupervisor owns the per-connection ensemble: one Keepalive, CloseArbiter and Connection
+// for each connection id. The driver's ConnOpened creates it, and it starts all three, or
+// none if any Init crashes; from then on what the driver sends goes to Keepalive, the entry.
+// None of the three is ever created by a message, so nothing can create one after the
+// ensemble has ended. When any of them ends the ensemble ends. A crash also closes the
+// socket, which the crashed child could not, and has Departure leave for the connection
+// from what ConnState holds of it. A crashed arbiter is not made again: it holds the causes
+// of one decision, and a new one would not have them, so the connection would wait for a
+// Close that never comes.
+actor ConnSupervisor : Supervisor {
+    starts ConnOpened
+    entry Keepalive
+    child Keepalive    stop: stop_all crash: stop_all
+    child CloseArbiter stop: stop_all crash: stop_all
+    child Connection   stop: stop_all crash: stop_all
+
+    abort Driver CloseSocket
+    abort Departure ConnAborted
+}

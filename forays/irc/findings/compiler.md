@@ -405,3 +405,43 @@ reason per entry.
 - **Flake, not caused by this.** `TestS7SlowConsumerIsDroppedWhileOthersAreNeverBlocked` fails
   without `-race` (`pending ... exceeds SendQ limit ... by more than a frame`), also at the
   previous commit; with `-race` it passes.
+
+## Leg 4: Supervisor, `abort` and Store archetypes
+
+Both are archetypes in the existing `actor Name : Archetype` form: new parser blocks, a
+checker pass, an emitter that returns a runtime constructor, and flow rules. Neither has
+handlers.
+
+**Supervisor** (`supervisor` pass in `check.go`, `Supervisor` in `runtime/supervisor.go`)
+- Declares `starts Msg`, `entry Child`, `child X stop: A crash: B` (`ignore`, `stop_all`,
+  `restart N`) and `abort Target Msg`. It emits `runtime.SupervisorSpec` with
+  `Abort: []runtime.Abort{{To: "Driver", Msg: &ircv1.CloseSocket{}}}`.
+- `abort` is checked: the message exists, and the target is a peer that handles it or an
+  `extern actor`. A crash-caused `stop_all` sends each abort with the key as identifier; a
+  `stop` never does.
+- Children are started by the supervisor, never by a message, so the lifecycle check
+  (`lifecycle.go`) skips supervised children.
+- Rejected: a missing `starts` or `entry`, a child that is not a keyed (Statem) actor, a
+  duplicate child, an unknown action, `restart` without a count, a bad `abort`, a handler.
+  Covered by `TestSupervisorCompilesToRuntimeSupervisor` and `TestSupervisorRejections`.
+
+**Store** (`store` pass in `check.go`, `Store` in `runtime/store.go`)
+- Declares `value M`, `get G missing X`, `delete D`, `scan S done E` and
+  `index NAME on FIELD`. It emits
+  `func Name(opts ...runtime.StoreOption) runtime.Actor`, so a backend is chosen at the
+  call site with `runtime.WithBackend(b)`.
+- Checked: a value is required; get pairs with missing and scan with done; the messages
+  exist and are distinct; the scan message has string `index`, `from`, `to` and an int
+  `limit`; an index is on a string or repeated-string field, has a unique name, and needs a
+  `scan`; no handlers. A store handles its value, get, delete and scan messages, so the
+  dead-end and lifecycle checks see them as handled.
+- Flow: a send to a store needs `id:` (the key), and get and scan also need `next:`
+  (`flow.go`). `TestSendsToAStoreNeedTheKeyAndWhereToReply`.
+- `id` and `next` are envelope fields, not proto fields, and holly has no message-typed
+  fields. So a Put is the value message itself with the key as its identifier, and a store
+  holds one flat value type.
+- Not checked: sends from Go code to a store.
+
+**Generated output**: `connsup` and `connstate` are in the `doc.go` generate list and the
+compiler test file lists; `TestCheckedInGeneratedCodeIsCurrent` requires them regenerated
+after any `.holly` change.

@@ -14,9 +14,13 @@ const (
 	NicksAddr     runtime.Addr = "NickRegistry"
 	ChannelsAddr  runtime.Addr = "Channels"
 	DepartureAddr runtime.Addr = "Departure"
-	// ConnsAddr is where the driver publishes its events: Keepalive, one instance per
-	// connection id, which forwards them to Connection.
-	ConnsAddr runtime.Addr = "Keepalive"
+	StateAddr     runtime.Addr = "ConnState"
+	// ConnsAddr is where the driver publishes its events: ConnSupervisor, one instance per
+	// connection id. Its ConnOpened starts the connection's actors; the rest go on to
+	// Keepalive, which forwards them to Connection.
+	ConnsAddr runtime.Addr = "ConnSupervisor"
+	// KeepaliveAddr is the Keepalive actor, one instance per connection id.
+	KeepaliveAddr runtime.Addr = "Keepalive"
 	// ConnectionAddr is the Connection actor, one instance per connection id.
 	ConnectionAddr runtime.Addr = "Connection"
 	// CloserAddr is the CloseArbiter.
@@ -57,6 +61,7 @@ func StartWith(sys *runtime.System, opts Options) error {
 		env  runtime.Env
 	}{
 		{CodecAddr, Codec(), nil},
+		{StateAddr, ConnState(), nil},
 	} {
 		if err := sys.Spawn(sp.addr, sp.a, runtime.WithEnv(sp.env)); err != nil {
 			return err
@@ -72,7 +77,8 @@ func StartWith(sys *runtime.System, opts Options) error {
 		{DepartureAddr, Departure(), nil},
 		{CloserAddr, CloseArbiter(), nil},
 		{ConnectionAddr, Connection(), nil},
-		{ConnsAddr, Keepalive(), opts.env()},
+		{KeepaliveAddr, Keepalive(), opts.env()},
+		{ConnsAddr, ConnSupervisor(), nil},
 	} {
 		if err := sys.SpawnKeyed(sp.addr, sp.a, runtime.WithEnv(sp.env)); err != nil {
 			return err

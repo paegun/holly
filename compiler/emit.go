@@ -287,7 +287,66 @@ func (e *emitter) withs(h *handler) string {
 // goName is the constructor of the actor at path: Parent_Child for a nested actor.
 func goName(path string) string { return strings.ReplaceAll(path, "/", "_") }
 
+// supervisor emits a Supervisor: a runtime.Supervisor built from the declarations.
+func (e *emitter) supervisor(a *actor) {
+	s := a.sup
+	policy := func(p supPolicy) string {
+		switch p.action {
+		case "stop_all":
+			return "runtime.Policy{Action: runtime.StopAll}"
+		case "restart":
+			return fmt.Sprintf("runtime.Policy{Action: runtime.Restart, Max: %d}", p.max)
+		}
+		return "runtime.Policy{}"
+	}
+	e.p("// %s is compiled from %s. It has one instance per key, which owns an instance of each child.\n", goName(a.path), e.src)
+	e.p("func %s() runtime.Keyed {\nreturn runtime.Supervisor(runtime.SupervisorSpec{\n", goName(a.path))
+	e.p("Starts: runtime.Is[*%s],\nEntry: %q,\nChildren: []runtime.Child{\n", e.msgType(s.starts), s.entry)
+	for _, c := range s.children {
+		e.p("{Addr: %q, OnStop: %s, OnCrash: %s},\n", c.name, policy(c.onStop), policy(c.onCrash))
+	}
+	e.p("},\n")
+	if len(s.aborts) > 0 {
+		e.p("Abort: []runtime.Abort{\n")
+		for _, ab := range s.aborts {
+			e.p("{To: %q, Msg: &%s{}},\n", ab.target, e.msgType(ab.msg))
+		}
+		e.p("},\n")
+	}
+	e.p("})\n}\n")
+}
+
+// store emits a Store: a runtime.Store built from the declarations.
+func (e *emitter) store(a *actor) {
+	s := a.store
+	fn := goName(a.path)
+	e.p("// %s is compiled from %s. It keeps %s by string key; its storage is memory unless given a backend.\n", fn, e.src, s.value)
+	e.p("func %s(opts ...runtime.StoreOption) runtime.Actor {\nreturn runtime.Store(runtime.StoreSpec{\n", fn)
+	e.p("Value: &%s{},\n", e.msgType(s.value))
+	for _, f := range []struct{ field, msg string }{{"Get", s.get}, {"Missing", s.missing}, {"Delete", s.del}, {"Scan", s.scan}, {"Done", s.done}} {
+		if f.msg != "" {
+			e.p("%s: &%s{},\n", f.field, e.msgType(f.msg))
+		}
+	}
+	if len(s.indexes) > 0 {
+		e.p("Indexes: []runtime.StoreIndex{\n")
+		for _, ix := range s.indexes {
+			e.p("{Name: %q, Field: %q},\n", ix.name, ix.field)
+		}
+		e.p("},\n")
+	}
+	e.p("}, opts...)\n}\n")
+}
+
 func (e *emitter) actor(a *actor) {
+	if a.archetype == "Store" {
+		e.store(a)
+		return
+	}
+	if a.archetype == "Supervisor" {
+		e.supervisor(a)
+		return
+	}
 	fn := goName(a.path)
 	statem := a.archetype == "Statem"
 	if statem {

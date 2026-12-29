@@ -101,10 +101,20 @@ func lifecycle(order []*checkedFile, peers map[string]*actor) []Warning {
 	}
 	sort.Strings(paths)
 
+	// A supervisor's children are never created by a message, so nothing can create one
+	// after it has ended.
+	supervised := map[string]bool{}
+	for _, a := range peers {
+		if a.sup != nil {
+			for _, c := range a.sup.children {
+				supervised[c.name] = true
+			}
+		}
+	}
 	var out []Warning
 	for _, p := range paths {
 		k := peers[p]
-		if k.archetype != "Statem" {
+		if k.archetype != "Statem" || supervised[k.path] {
 			continue
 		}
 		creates, ends := map[string]bool{}, map[string]bool{}

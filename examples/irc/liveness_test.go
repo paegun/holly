@@ -222,14 +222,6 @@ func TestP11ConcurrentCausesYieldExactlyOneCloseNamingTheHighestPriorityCause(t 
 				t.Fatal(err)
 			}
 			recorder(sim.Sys, "rec", got)
-			// the arbiter ends with the Keepalive it monitors, so one must exist
-			if err := sim.Sys.SpawnKeyed(irc.ConnsAddr, runtime.Keyed{
-				New:     func() runtime.Actor { return runtime.Actor{} },
-				Creates: runtime.Is[*ircv1.ConnOpened],
-			}); err != nil {
-				t.Fatal(err)
-			}
-			sim.Sys.Send(runtime.Envelope{Receiver: irc.ConnsAddr, Identifiers: []string{"c1"}, Payload: &ircv1.ConnOpened{}})
 			want := ""
 			for i, c := range causes {
 				if subset&(1<<i) != 0 {
@@ -305,12 +297,12 @@ func TestNoConnectionActorOutlivesItsConnectionOnAnyClosePath(t *testing.T) {
 		for seed := uint64(1); seed <= 25; seed++ {
 			s := newServer(t, runtime.SeededChooser(seed))
 			a := s.dial(t)
-			for deadline := time.Now().Add(5 * time.Second); len(s.instances()) < 2 && time.Now().Before(deadline); {
+			for deadline := time.Now().Add(5 * time.Second); len(s.instances()) < 4 && time.Now().Before(deadline); {
 				time.Sleep(time.Millisecond)
 				s.settle(t)
 			}
-			if got := len(s.instances()); got != 2 {
-				t.Fatalf("%s seed %d: want Connection and Keepalive to exist while open, got %v", name, seed, s.instances())
+			if got := len(s.instances()); got != 4 {
+				t.Fatalf("%s seed %d: want the supervisor, Connection, Keepalive and the arbiter to exist while open, got %v", name, seed, s.instances())
 			}
 			end(s, a)
 			s.settle(t)

@@ -654,8 +654,128 @@ func statem(fname string, a *actor) {
 	}
 }
 
+// supervisor checks a Supervisor's declarations: what starts it, an entry child, and children
+// that are keyed actors of the program, each named once. The other archetypes declare none.
+func supervisor(fname string, a *actor, pp *protoPkg, peers map[string]*actor, extActs map[string]bool) {
+	fail := func(p pos, format string, args ...any) {
+		panic(&Error{fname, p, fmt.Sprintf(format, args...)})
+	}
+	if a.archetype != "Supervisor" {
+		return
+	}
+	s := a.sup
+	switch {
+	case s == nil || s.starts == "":
+		fail(a.pos, "Supervisor %s needs `starts Msg`, the message that creates the ensemble", a.name)
+	case s.entry == "":
+		fail(a.pos, "Supervisor %s needs `entry Child`, the child that gets the messages for it", a.name)
+	case len(s.children) == 0:
+		fail(a.pos, "Supervisor %s has no children", a.name)
+	case len(a.handlers) > 0 || a.init != nil || len(a.states) > 0:
+		fail(a.pos, "Supervisor %s has no handlers: its children do the work", a.name)
+	}
+	if _, ok := pp.msgs[s.starts]; !ok {
+		fail(a.pos, "Supervisor %s: starts %s, which is not a message", a.name, s.starts)
+	}
+	seen := map[string]bool{}
+	for _, c := range s.children {
+		child, ok := peers[c.name]
+		switch {
+		case !ok || child.archetype != "Statem":
+			fail(c.pos, "child %s must be a keyed (Statem) actor of the program", c.name)
+		case seen[c.name]:
+			fail(c.pos, "child %s is listed twice", c.name)
+		case c.name == a.name:
+			fail(c.pos, "a supervisor cannot supervise itself")
+		}
+		seen[c.name] = true
+	}
+	for _, ab := range s.aborts {
+		if _, ok := pp.msgs[ab.msg]; !ok {
+			fail(ab.pos, "abort %s: %s is not a message", ab.target, ab.msg)
+		}
+		peer, ok := peers[ab.target]
+		switch {
+		case !ok && !extActs[ab.target]:
+			fail(ab.pos, "abort %s %s: %s is not an actor of the program or an extern actor", ab.target, ab.msg, ab.target)
+		case ok && !handles(peer, ab.msg):
+			fail(ab.pos, "abort %s %s: actor %s has no handler for %s", ab.target, ab.msg, ab.target, ab.msg)
+		}
+	}
+	if !seen[s.entry] {
+		fail(a.pos, "Supervisor %s: the entry %s is not one of its children", a.name, s.entry)
+	}
+}
+
+// store checks a Store's declarations: the message it keeps, the optional messages that ask
+// of it and the replies they need, and indexes on string fields of the value. A store is
+// used by messages alone, so it has no handlers of its own.
+func store(fname string, a *actor, pp *protoPkg) {
+	fail := func(p pos, format string, args ...any) {
+		panic(&Error{fname, p, fmt.Sprintf(format, args...)})
+	}
+	if a.archetype != "Store" {
+		return
+	}
+	s := a.store
+	switch {
+	case s == nil || s.value == "":
+		fail(a.pos, "Store %s needs `value Msg`, the message it keeps", a.name)
+	case len(a.handlers) > 0 || a.init != nil || len(a.states) > 0:
+		fail(a.pos, "Store %s has no handlers: it is used by sending it its messages", a.name)
+	case (s.get == "") != (s.missing == ""):
+		fail(a.pos, "Store %s: `get` and `missing` go together, since a get must be answered", a.name)
+	case (s.scan == "") != (s.done == ""):
+		fail(a.pos, "Store %s: `scan` and `done` go together, since a scan ends with done", a.name)
+	}
+	seen := map[string]string{}
+	for role, m := range map[string]string{"value": s.value, "get": s.get, "missing": s.missing, "delete": s.del, "scan": s.scan, "done": s.done} {
+		if m == "" {
+			continue
+		}
+		if _, ok := pp.msgs[m]; !ok {
+			fail(a.pos, "Store %s: %s %s is not a message", a.name, role, m)
+		}
+		if other, dup := seen[m]; dup {
+			fail(a.pos, "Store %s: %s and %s are both %s", a.name, role, other, m)
+		}
+		seen[m] = role
+	}
+	if s.scan != "" {
+		sd := pp.msgs[s.scan]
+		for name, kind := range map[string]protoreflect.Kind{"index": protoreflect.StringKind, "from": protoreflect.StringKind, "to": protoreflect.StringKind, "limit": protoreflect.Int32Kind} {
+			fd := sd.Fields().ByName(protoreflect.Name(name))
+			if fd == nil || fd.IsList() || (fd.Kind() != kind && !(name == "limit" && fd.Kind() == protoreflect.Int64Kind)) {
+				fail(a.pos, "Store %s: scan %s needs a %s field %s", a.name, s.scan, kind, name)
+			}
+		}
+	}
+	vd := pp.msgs[s.value]
+	names := map[string]bool{}
+	for _, ix := range s.indexes {
+		fd := vd.Fields().ByName(protoreflect.Name(ix.field))
+		switch {
+		case names[ix.name]:
+			fail(ix.pos, "index %s is declared twice", ix.name)
+		case fd == nil || fd.Kind() != protoreflect.StringKind:
+			fail(ix.pos, "index %s is on %s, which is not a string (or repeated string) field of %s", ix.name, ix.field, s.value)
+		}
+		names[ix.name] = true
+	}
+	if len(s.indexes) > 0 && s.scan == "" {
+		fail(a.pos, "Store %s has indexes but no `scan` message to read them with", a.name)
+	}
+}
+
 // handles reports whether a has a handler for the message type.
 func handles(a *actor, msg string) bool {
+	if s := a.store; s != nil {
+		for _, m := range []string{s.value, s.get, s.del, s.scan} {
+			if m != "" && m == msg {
+				return true
+			}
+		}
+	}
 	for _, h := range a.handlers {
 		if h.msg == msg {
 			return true
@@ -688,6 +808,8 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 	}
 	for _, a := range f.all {
 		statem(fname, a)
+		supervisor(fname, a, pp, peers, extActs)
+		store(fname, a, pp)
 		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs,
 			self: a, uses: map[string]bool{}, peers: peers, extActs: extActs, refs: map[*identExpr]string{},
 			seenSends: map[*msgLit]bool{}, seenReads: map[*fieldExpr]bool{}}

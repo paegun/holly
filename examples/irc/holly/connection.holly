@@ -25,8 +25,8 @@ actor Connection : Statem {
     uses CloseArbiter
     uses NickRegistry
     uses Channels
-    uses Keepalive
     uses Departure
+    uses ConnState
 
     initial Unregistered
 
@@ -77,6 +77,7 @@ actor Connection : Statem {
         (m : NickClaimed) when has_user {
             nick = pending
             claimed = true
+            ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined }
             monitor NickRegistry(fold(nick)) { ! NickDown{ id: m.id } }
             Codec ! Reply{ id: m.id, next: Driver, code: "001", params: [nick, "Welcome to the holly IRC network, " + nick] }
             goto Registered
@@ -84,6 +85,7 @@ actor Connection : Statem {
         (m : NickClaimed) {
             nick = pending
             claimed = true
+            ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined }
             monitor NickRegistry(fold(nick)) { ! NickDown{ id: m.id } }
             goto Unregistered
         }
@@ -118,6 +120,7 @@ actor Connection : Statem {
         // PART or a disconnect is ordered behind the join on the channel's mailbox.
         (m : CmdJoin) {
             joined += fold(m.channel)
+            ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined }
             Channels ! Join{ id: fold(m.channel), conn_id: m.id, nick: nick, channel: m.channel, next: Connection }
         }
         (m : Joined) {
@@ -133,6 +136,7 @@ actor Connection : Statem {
         }
         (m : CmdPart) {
             joined -= fold(m.channel)
+            ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined }
             Channels ! Part{ id: fold(m.channel), conn_id: m.id, nick: nick, reason: m.reason }
         }
 
@@ -153,24 +157,10 @@ actor Connection : Statem {
 
     // Keepalive is the entry point for the driver's events and forwards them here.
     (m : ConnOpened) creates {
-        monitor Keepalive(m.id) { ! KeepaliveDown{ id: m.id } }
-        Keepalive ! Attached{ id: m.id }
     }
 
-    // The arbiter exists, so it can be watched: its end while the connection is live is a crash.
-    (m : ArbiterUp) {
-        monitor CloseArbiter(m.id) { ! ArbiterDown{ id: m.id } }
-    }
-    (m : ArbiterDown) {
-        ! Close{ id: m.id, reason: "Internal error" }
-    }
     // The registry entry for the nick ended while the connection held it, so it crashed.
     (m : NickDown) {
-        ! Close{ id: m.id, reason: "Internal error" }
-    }
-
-    // Keepalive ended while the connection was live, so it crashed: close the connection.
-    (m : KeepaliveDown) {
         ! Close{ id: m.id, reason: "Internal error" }
     }
 
@@ -190,11 +180,13 @@ actor Connection : Statem {
     (m : Close) when nick = "*" {
         Departure ! Depart{ id: m.id, nick: nick, reason: m.reason, channels: joined }
         Driver ! CloseSocket{ id: m.id }
+        ConnState ! DeleteConn{ id: m.id }
         stop
     }
     (m : Close) {
         Departure ! Depart{ id: m.id, nick: nick, reason: m.reason, channels: joined }
         Driver ! CloseSocket{ id: m.id }
+        ConnState ! DeleteConn{ id: m.id }
         stop
     }
 

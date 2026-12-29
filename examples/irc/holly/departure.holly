@@ -8,6 +8,7 @@ messages irc.v1
 actor Departure : Statem {
     uses Channels
     uses Connection
+    uses ConnState
 
     initial Leaving
 
@@ -26,6 +27,27 @@ actor Departure : Statem {
             waiting = #m.channels
             gone_nick = m.nick
             gone_reason = m.reason
+            c \in m.channels {
+                Channels ! Left{ id: c, conn_id: m.id, next: Departure }
+            }
+        }
+        // The connection ended in a crash, so it could not say who it was. ConnState holds
+        // what it last knew, and Departure leaves for it from that.
+        (m : ConnAborted) creates {
+            ConnState ! GetConn{ id: m.id, next: Departure }
+        }
+        (m : ConnMissing) {
+            stop
+        }
+        (m : ConnRecord) when #m.channels = 0 {
+            ConnState ! DeleteConn{ id: m.id }
+            stop
+        }
+        (m : ConnRecord) {
+            ConnState ! DeleteConn{ id: m.id }
+            waiting = #m.channels
+            gone_nick = m.nick
+            gone_reason = "Internal error"
             c \in m.channels {
                 Channels ! Left{ id: c, conn_id: m.id, next: Departure }
             }

@@ -10,7 +10,7 @@ import (
 // Departure is compiled from departure.holly. It has one instance per key.
 func Departure() runtime.Keyed {
 	return runtime.Keyed{
-		Creates: runtime.AnyOf(runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.Depart]),
+		Creates: runtime.AnyOf(runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.ConnAborted]),
 		New: func() runtime.Actor {
 			hstate := "Leaving"
 			_ = hstate
@@ -40,6 +40,31 @@ func Departure() runtime.Keyed {
 						waiting = len(m.Channels)
 						gone_nick = m.Nick
 						gone_reason = m.Reason
+						for _, c := range m.Channels {
+							_ = c
+							hctx.Send(runtime.Addr("Channels"), &ircv1.Left{ConnId: henv.ID()}, runtime.WithIdentifiers(c), runtime.WithNext(runtime.Addr("Departure")))
+						}
+					}),
+					runtime.On(func(m *ircv1.ConnAborted, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.ConnAborted, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.GetConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")))
+					}),
+					runtime.On(func(m *ircv1.ConnMissing, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.ConnMissing, henv runtime.Envelope) {
+						hctx.Stop()
+					}),
+					runtime.On(func(m *ircv1.ConnRecord, henv runtime.Envelope) bool {
+						if hstate != "Leaving" {
+							return false
+						}
+						return (len(m.Channels) == 0)
+					}, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Stop()
+					}),
+					runtime.On(func(m *ircv1.ConnRecord, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
+						waiting = len(m.Channels)
+						gone_nick = m.Nick
+						gone_reason = "Internal error"
 						for _, c := range m.Channels {
 							_ = c
 							hctx.Send(runtime.Addr("Channels"), &ircv1.Left{ConnId: henv.ID()}, runtime.WithIdentifiers(c), runtime.WithNext(runtime.Addr("Departure")))

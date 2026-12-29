@@ -165,6 +165,36 @@ message Depart {
   repeated string channels = 3; // folded
 }
 
+// What the store ConnState keeps of a connection (identifiers: [connId]): enough for
+// Departure to leave on the connection's behalf if it can no longer do so itself.
+message ConnRecord {
+  string nick = 1;
+  repeated string channels = 2; // folded
+}
+
+// To ConnState (identifiers: [connId], next): replies ConnRecord, or ConnMissing.
+message GetConn {}
+
+message ConnMissing {}
+
+// To ConnState (identifiers: [connId]).
+message DeleteConn {}
+
+// To ConnState (next): the records from..to (to excluded, "" for no end) in key order, or
+// in the order of the index named, then ScanDone. A limit of 0 is no limit.
+message ScanConn {
+  string index = 1;
+  string from = 2;
+  string to = 3;
+  int32 limit = 4;
+}
+
+message ScanDone {}
+
+// The supervisor's abort to Departure (identifiers: [connId]): the connection ended in a
+// crash. Departure reads what ConnState holds of it and leaves for it.
+message ConnAborted {}
+
 // Departure to itself, after the notices of one departure (identifiers: [connId]).
 message Finished {}
 
@@ -182,24 +212,6 @@ message QuitCause {
 }
 
 message Decide {}
-
-// To CloseArbiter, from its monitor of the connection's Keepalive, when Keepalive has ended:
-// no cause can follow.
-message Done {}
-
-// Monitor notices (identifiers: [connId], or [foldedNick] for OwnerDown), each sent by the
-// runtime to the watcher when the watched actor ends, by stop or by a crash.
-// Connection to Keepalive once the connection exists, so Keepalive can monitor it.
-message Attached {}
-
-message KeepaliveDown {}
-
-message ConnectionDown {}
-
-// CloseArbiter to the connection (next) once it exists, so Connection can monitor it.
-message ArbiterUp {}
-
-message ArbiterDown {}
 
 // Connection's monitor of the NickRegistry instance that holds its nick.
 message NickDown {}

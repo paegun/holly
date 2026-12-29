@@ -239,7 +239,7 @@ func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 
 func TestCheckedInGeneratedCodeIsCurrent(t *testing.T) {
 	var srcs []Source
-	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive", "departure"} {
+	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive", "departure", "connsup", "connstate"} {
 		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
 		if err != nil {
 			t.Fatal(err)
@@ -434,13 +434,12 @@ func TestLifecycleWarnsOfCreationsNotOrderedAgainstTheEnd(t *testing.T) {
 	}
 }
 
-// The IRC example's creations are ordered by its protocol, not by FIFO alone: Connection's
-// causes reach the arbiter before the Close it provokes, and Keepalive's frames reach
-// Connection before the Close that ends it. The explorer checks those orders; this pins the
-// set the compiler can only report, so a new creator of an instance that ends is seen.
+// The IRC example's per-connection actors are children of ConnSupervisor, which no message
+// creates, so the compiler has nothing to report. This pins that, so a new creator of an
+// instance that ends is seen.
 func TestLifecycleReportsOnlyTheIRCCreationsTheProtocolOrders(t *testing.T) {
 	var srcs []Source
-	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive", "departure"} {
+	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive", "departure", "connsup", "connstate"} {
 		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
 		if err != nil {
 			t.Fatal(err)
@@ -455,9 +454,7 @@ func TestLifecycleReportsOnlyTheIRCCreationsTheProtocolOrders(t *testing.T) {
 	for _, w := range ws {
 		got = append(got, w.Msg[:strings.Index(w.Msg, ", but")])
 	}
-	want := []string{
-		"Connection sends QuitCause, SendQCause, SocketCause, which creates an instance of CloseArbiter",
-	}
+	var want []string // every ensemble member is a supervisor's child, which no message creates
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -513,6 +510,156 @@ actor A : Coordinator {
 		_, err := Compile("a.holly", src)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestSupervisorCompilesToRuntimeSupervisor(t *testing.T) {
+	src := header + `extern actor Wire
+actor K : Statem {
+    initial S
+    state S { (m : Close) { stop } }
+    (m : ConnOpened) creates { }
+}
+actor L : Statem {
+    initial S
+    state S { (m : Close) { stop } }
+    (m : ConnOpened) creates { }
+}
+actor Sup : Supervisor {
+    starts ConnOpened
+    entry K
+    child K stop: stop_all crash: stop_all
+    child L stop: ignore crash: restart 3
+    abort Wire Close
+}`
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"func Sup() runtime.Keyed {",
+		`{To: "Wire", Msg: &ircv1.Close{}},`,
+		"runtime.Supervisor(runtime.SupervisorSpec{",
+		"Starts: runtime.Is[*ircv1.ConnOpened],",
+		`Entry:  "K",`,
+		`{Addr: "K", OnStop: runtime.Policy{Action: runtime.StopAll}, OnCrash: runtime.Policy{Action: runtime.StopAll}},`,
+		`{Addr: "L", OnStop: runtime.Policy{}, OnCrash: runtime.Policy{Action: runtime.Restart, Max: 3}},`,
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestSupervisorRejections(t *testing.T) {
+	k := `
+actor K : Statem {
+    initial S
+    state S { (m : Close) { stop } }
+    (m : ConnOpened) creates { }
+}
+actor P { (m : Close) { } }
+`
+	cases := []struct{ name, body, want string }{
+		{"no starts", "entry K\n child K stop: stop_all crash: stop_all", "needs `starts Msg`"},
+		{"no entry", "starts ConnOpened\n child K stop: stop_all crash: stop_all", "needs `entry Child`"},
+		{"entry not a child", "starts ConnOpened\n entry K\n child P stop: ignore crash: ignore", "must be a keyed (Statem) actor"},
+		{"unknown message", "starts Nope\n entry K\n child K stop: stop_all crash: stop_all", "not a message"},
+		{"duplicate child", "starts ConnOpened\n entry K\n child K stop: ignore crash: ignore\n child K stop: ignore crash: ignore", "listed twice"},
+		{"bad action", "starts ConnOpened\n entry K\n child K stop: explode crash: ignore", "unknown action explode"},
+		{"restart without a count", "starts ConnOpened\n entry K\n child K stop: ignore crash: restart", "number of restarts"},
+		{"abort unknown message", "starts ConnOpened\n entry K\n child K stop: ignore crash: ignore\n abort K Nope", "not a message"},
+		{"abort unknown target", "starts ConnOpened\n entry K\n child K stop: ignore crash: ignore\n abort Nobody Close", "not an actor"},
+		{"a handler", "starts ConnOpened\n entry K\n child K stop: ignore crash: ignore\n (m : Close) { }", "has no handlers"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+k+"actor Sup : Supervisor {\n"+c.body+"\n}")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+const storeActors = `
+actor Conns : Store {
+    value ConnRecord
+    get GetConn
+    missing ConnMissing
+    delete DeleteConn
+    scan ScanConn
+    done ScanDone
+    index by_nick on nick
+    index by_channel on channels
+}
+`
+
+func TestStoreCompilesToRuntimeStore(t *testing.T) {
+	out, err := Compile("a.holly", header+storeActors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"func Conns(opts ...runtime.StoreOption) runtime.Actor {",
+		"runtime.Store(runtime.StoreSpec{",
+		"Value:   &ircv1.ConnRecord{},",
+		"Scan:    &ircv1.ScanConn{},",
+		`{Name: "by_channel", Field: "channels"},`,
+		"}, opts...)",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestStoreRejections(t *testing.T) {
+	cases := []struct{ name, body, want string }{
+		{"no value", "get GetConn\n missing ConnMissing", "needs `value Msg`"},
+		{"get without missing", "value ConnRecord\n get GetConn", "`get` and `missing` go together"},
+		{"scan without done", "value ConnRecord\n scan ScanConn", "`scan` and `done` go together"},
+		{"unknown message", "value Nope", "not a message"},
+		{"one message in two roles", "value ConnRecord\n delete ConnRecord", "are both ConnRecord"},
+		{"scan lacking fields", "value ConnRecord\n scan GetConn\n done ScanDone", "needs a"},
+		{"index on a missing field", "value ConnRecord\n scan ScanConn\n done ScanDone\n index x on nope", "not a string"},
+		{"index on a number", "value ScanConn\n index x on limit", "not a string"},
+		{"index with no way to scan", "value ConnRecord\n index x on nick", "no `scan` message"},
+		{"index twice", "value ConnRecord\n scan ScanConn\n done ScanDone\n index x on nick\n index x on nick", "declared twice"},
+		{"a handler", "value ConnRecord\n (m : Close) { }", "has no handlers"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+"actor S : Store {\n"+c.body+"\n}")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestSendsToAStoreNeedTheKeyAndWhereToReply(t *testing.T) {
+	user := func(send string) error {
+		_, err := Compile("a.holly", header+storeActors+`
+actor U : Statem {
+    uses Conns
+    initial S
+    state S { (m : Close) { stop } }
+    (m : ConnOpened) creates { `+send+` }
+}`)
+		return err
+	}
+	if err := user(`Conns ! GetConn{ id: m.id, next: U }`); err != nil {
+		t.Errorf("a get with its key and next: %v", err)
+	}
+	if err := user(`Conns ! ConnRecord{ id: m.id, nick: "a", channels: [] }`); err != nil {
+		t.Errorf("a put: %v", err)
+	}
+	for send, want := range map[string]string{
+		`Conns ! GetConn{ next: U }`:               "without id:",
+		`Conns ! GetConn{ id: m.id }`:              "without next:",
+		`Conns ! ScanConn{ id: m.id }`:             "without next:",
+		`Conns ! ConnMissing{ id: m.id, next: U }`: "no handler for ConnMissing",
+	} {
+		if err := user(send); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", send, err, want)
 		}
 	}
 }

@@ -60,14 +60,4 @@ actor Keepalive : Statem {
     (m : SocketClosed) {
         Connection ! SocketClosed{ id: m.id, reason: m.reason }
     }
-
-    // Keepalive ends with its connection, however that ends. What it sent the arbiter before
-    // this reaches the arbiter before the arbiter's monitor of Keepalive fires.
-    (m : ConnectionDown) {
-        stop
-    }
-
-    (m : Attached) {
-        monitor Connection(m.id) { ! ConnectionDown{ id: m.id } }
-    }
 }

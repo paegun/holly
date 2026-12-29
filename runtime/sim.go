@@ -33,6 +33,10 @@ type Sim struct {
 	Clock  *FakeClock
 	Choose Chooser
 	Trace  []Delivery
+
+	// CrashWhen, if set, makes the first step whose actor has a message it matches at the
+	// head of its mailbox crash instead of run, and is then cleared.
+	CrashWhen func(Addr, Envelope) bool
 }
 
 // NewSim creates a System on a FakeClock. A nil choose means FirstRunnable.
@@ -52,6 +56,14 @@ func (s *Sim) Step() bool {
 		return false
 	}
 	addr := runnable[s.Choose(runnable)]
+	if s.CrashWhen != nil {
+		if head, ok := s.Sys.peek(addr); ok && s.CrashWhen(addr, head) {
+			s.CrashWhen = nil
+			env, _ := s.Sys.run(addr, true)
+			s.Trace = append(s.Trace, Delivery{Actor: addr, Env: env, Crashed: true})
+			return true
+		}
+	}
 	env, _ := s.Sys.step(addr)
 	s.Trace = append(s.Trace, Delivery{Actor: addr, Env: env})
 	return true

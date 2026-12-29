@@ -41,6 +41,9 @@ type Explore struct {
 	// is not explored. A crash is dependent on every step, so it costs many more runs.
 	Crashes  int
 	CanCrash func(Addr) bool
+	// CrashOn, if set, narrows CanCrash to the messages worth crashing on, which keeps a
+	// large scenario affordable: the step an actor would take is the handling of env.
+	CrashOn func(a Addr, env Envelope) bool
 }
 
 // ExploreResult reports an exploration.
@@ -174,7 +177,10 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 		var crashOpts []Addr
 		if injected < e.Crashes {
 			for _, a := range opts {
-				if e.CanCrash == nil || e.CanCrash(a) {
+				if e.CanCrash != nil && !e.CanCrash(a) {
+					continue
+				}
+				if env, ok := sim.Sys.peek(a); e.CrashOn == nil || (ok && e.CrashOn(a, env)) {
 					crashOpts = append(crashOpts, a)
 				}
 			}

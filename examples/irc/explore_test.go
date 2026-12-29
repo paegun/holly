@@ -15,12 +15,45 @@ import (
 // and then (when closed) SocketClosed.
 func ircScenario(conns map[string][]string, closed ...string) func(s *runtime.Sim) {
 	return func(s *runtime.Sim) {
+		ircSystem(s, nil)
+		queue(s, conns, closed...)
+	}
+}
+
+// ircSystem starts the IRC actors and the driver stand-in, which records each frame it is
+// asked to send into frames (by connection id) when that is not nil.
+func ircSystem(s *runtime.Sim, frames map[string][]string) {
+	{
 		if err := irc.StartWith(s.Sys, irc.Options{PingPeriod: period, MaxMissed: 3}); err != nil {
 			panic(err)
 		}
-		if err := s.Sys.Spawn(irc.DriverAddr, runtime.Actor{}); err != nil {
+		// The stand-in keeps which sockets it was told to close, and answers a GetConn about
+		// one with ConnRecord if it was closed and ConnMissing if not: see socketsClosed.
+		shut := map[string]bool{}
+		driver := runtime.Actor{Handlers: []runtime.Handler{
+			runtime.On(nil, func(c *runtime.Ctx, m *ircv1.SendFrame, env runtime.Envelope) {
+				if frames != nil {
+					frames[env.ID()] = append(frames[env.ID()], string(m.Frame))
+				}
+			}),
+			runtime.On(nil, func(c *runtime.Ctx, m *ircv1.CloseSocket, env runtime.Envelope) { shut[env.ID()] = true }),
+			runtime.On(nil, func(c *runtime.Ctx, m *ircv1.GetConn, env runtime.Envelope) {
+				if shut[env.ID()] {
+					c.Send(env.Next, &ircv1.ConnRecord{}, runtime.WithIdentifiers(env.ID()))
+				} else {
+					c.Send(env.Next, &ircv1.ConnMissing{}, runtime.WithIdentifiers(env.ID()))
+				}
+			}),
+		}}
+		if err := s.Sys.Spawn(irc.DriverAddr, driver); err != nil {
 			panic(err)
 		}
+	}
+}
+
+// queue delivers what each connection's driver would, as ircScenario describes.
+func queue(s *runtime.Sim, conns map[string][]string, closed ...string) {
+	{
 		send := func(id string, m runtime.Envelope) {
 			m.Receiver, m.Identifiers = irc.ConnsAddr, []string{id}
 			s.Sys.Send(m)
@@ -34,6 +67,54 @@ func ircScenario(conns map[string][]string, closed ...string) func(s *runtime.Si
 		for _, id := range closed {
 			send(id, runtime.Envelope{Payload: &ircv1.SocketClosed{Reason: "Connection closed"}})
 		}
+	}
+}
+
+// storedRecords asks ConnState for every record it holds, once the system is terminal.
+func storedRecords(s *runtime.Sim) []string {
+	var got []string
+	probe := runtime.Actor{Handlers: []runtime.Handler{
+		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.ConnRecord, env runtime.Envelope) { got = append(got, env.ID()) }),
+	}}
+	if err := s.Sys.Spawn("Probe", probe); err != nil {
+		panic(err)
+	}
+	s.Sys.Send(runtime.Envelope{Receiver: irc.StateAddr, Identifiers: []string{"probe"}, Next: "Probe", Payload: &ircv1.ScanConn{}})
+	s.RunUntilIdle()
+	return got
+}
+
+// socketClosed asks the stand-in driver whether it was told to close the socket of id.
+func socketClosed(s *runtime.Sim, id string) bool {
+	closed := false
+	probe := runtime.Actor{Handlers: []runtime.Handler{
+		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.ConnRecord, env runtime.Envelope) { closed = true }),
+	}}
+	if err := s.Sys.Spawn("SocketProbe", probe); err != nil {
+		panic(err)
+	}
+	s.Sys.Send(runtime.Envelope{Receiver: irc.DriverAddr, Identifiers: []string{id}, Next: "SocketProbe", Payload: &ircv1.GetConn{}})
+	s.RunUntilIdle()
+	return closed
+}
+
+// noInstancesAndSocketsClosed is noInstances, and every connection opened has had its
+// socket closed, and ConnState holds nothing: a connection that ends any way, a crash
+// included, must not leave its socket open or its record behind.
+func noInstancesAndSocketsClosed(conns ...string) func(*runtime.Sim) error {
+	return func(s *runtime.Sim) error {
+		if err := noInstances(s); err != nil {
+			return err
+		}
+		if left := storedRecords(s); len(left) != 0 {
+			return fmt.Errorf("ConnState still holds %v", left)
+		}
+		for _, id := range conns {
+			if !socketClosed(s, id) {
+				return fmt.Errorf("the socket of %s was left open", id)
+			}
+		}
+		return nil
 	}
 }
 
@@ -78,6 +159,17 @@ var allowedDead = map[string]string{
 	// The driver reports on a socket the server itself just closed.
 	"Keepalive ircv1.SocketClosed": "a socket event after its connection ended",
 	"Keepalive ircv1.SendQBytes":   "a socket event after its connection ended",
+	// The supervisor ends the whole ensemble at once, so what a member had in flight for
+	// another is lost, where a creating message used to make the arbiter again.
+	"Connection ircv1.SocketClosed":  "a forwarded socket event after the ensemble ended",
+	"Connection ircv1.SendQBytes":    "a forwarded socket event after the ensemble ended",
+	"CloseArbiter ircv1.PingCause":   "a cause after the ensemble ended",
+	"CloseArbiter ircv1.SocketCause": "a cause after the ensemble ended",
+	"CloseArbiter ircv1.SendQCause":  "a cause after the ensemble ended",
+	"CloseArbiter ircv1.QuitCause":   "a cause after the ensemble ended",
+	// The same, once ConnSupervisor, the address the driver sends to, has ended too.
+	"ConnSupervisor ircv1.SocketClosed": "a socket event after its connection ended",
+	"ConnSupervisor ircv1.SendQBytes":   "a socket event after its connection ended",
 	// A channel member told of a peer leaving may itself be leaving.
 	"Connection ircv1.Raw": "a notice to a peer whose connection has ended",
 	// The Keepalive that ends cannot take back a cue already due.
@@ -124,7 +216,7 @@ func TestExploreNoInstanceOutlivesItsConnectionUnderEverySchedule(t *testing.T) 
 				}
 				return noUnexpectedDead(s.Sys)
 			},
-			MaxRuns:  500000,
+			MaxRuns:  2000000,
 			MaxSteps: 500,
 		}.Run()
 		t.Logf("%s: %d runs, %d cut, exhausted %v", sc.name, res.Runs, res.Cut, res.Exhausted)
@@ -140,39 +232,48 @@ func TestExploreNoInstanceOutlivesItsConnectionUnderEverySchedule(t *testing.T) 
 	}
 }
 
-// With no supervision and no links, a crashed actor just stops, so what its crash leaves
+// A crashed actor just stops, unless ConnSupervisor watches it, so what its crash leaves
 // behind is the protocol's doing. Each case lets one kind of actor crash at the start of any
 // one of its handlers, under every schedule, and says whether an instance can then outlive
 // the connection. The ones that can are findings, pinned so that a change is noticed, not
 // endorsed: see lifecycle-failure.md.
 func TestExploreWhatACrashLeavesBehind(t *testing.T) {
-	quit := map[string][]string{"c1": {"NICK a", "USER u 0 * :r", "QUIT"}}
 	nick := map[string][]string{"c1": {"NICK a"}}
+	joined := map[string][]string{"c1": {"NICK a", "USER u 0 * :r", "JOIN #a"}}
 	cases := []struct {
 		who    string
 		conns  map[string][]string
 		orphan string // an instance the first failing schedule leaves, or "" if none can be left
 		at     string // the message type whose handler the failing schedule crashes in
 		runs   int
+		on     string // if set, crash only while handling this message type
 	}{
-		{"Keepalive", nick, "", "", 1000000},
-		{"Connection", quit, "Keepalive#c1", "ConnOpened", 300000},
-		{"CloseArbiter", nick, "", "", 2000000},
-		{"NickRegistry", quit, "Connection#c1", "ClaimNick", 300000},
-		{"Codec", nick, "", "", 300000},
-		{"Departure", nick, "", "", 300000},
+		{"Keepalive", nick, "", "", 1500000, ""},
+		{"Connection", nick, "", "", 1000000, ""},
+		{"Connection", joined, "", "", 300000, "Joined"},
+		{"CloseArbiter", nick, "", "", 2000000, ""},
+		{"NickRegistry", nick, "Connection#c1", "ClaimNick", 3000000, ""},
+		{"Codec", nick, "", "", 1000000, ""},
+		{"Departure", nick, "", "", 3000000, ""},
 	}
 	for _, c := range cases {
 		res := runtime.Explore{
 			Setup:    ircScenario(c.conns, "c1"),
-			Check:    noInstances,
+			Check:    noInstancesAndSocketsClosed("c1"),
 			MaxRuns:  c.runs,
 			MaxSteps: 500,
 			Crashes:  1,
 			CanCrash: func(a runtime.Addr) bool { return strings.SplitN(string(a), "#", 2)[0] == c.who },
+			CrashOn: func(_ runtime.Addr, env runtime.Envelope) bool {
+				return c.on == "" || strings.HasSuffix(fmt.Sprintf("%T", env.Payload), "."+c.on)
+			},
 		}.Run()
 		t.Logf("%s: %d runs, exhausted %v, failure %v", c.who, res.Runs, res.Exhausted, res.Failure)
 		switch {
+		case c.orphan == "" && c.on != "" && res.Failure != nil:
+			t.Errorf("%s: a crash should leave nothing behind, got %+v", c.who, res)
+		case c.orphan == "" && c.on != "":
+			// too large to exhaust: no failing schedule within the bound is evidence, not proof
 		case c.orphan == "" && (res.Failure != nil || !res.Exhausted):
 			t.Errorf("%s: a crash should leave nothing behind, got %+v", c.who, res)
 		case c.orphan != "" && (res.Failure == nil || !strings.Contains(res.Failure.Err.Error(), c.orphan)):

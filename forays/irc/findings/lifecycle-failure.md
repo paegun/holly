@@ -19,7 +19,7 @@ and its evidence are in leg 4 below. See [index](index.md).
 - **Actor crash and supervision.** Crash is now modelled (below); supervision is not, by
   decision (no parent/child links, no restarts).
 - **Recovery expectations.** A restart of `Channels` or `NickRegistry` would lose all
-  membership; the design has no persistence or reconciliation. **Open question** for leg 6.
+  membership; `Store` (leg 4) now exists but only `ConnState` uses it. **Open question** for leg 6.
 - **Bounded growth.** `closed` sets in `Connection` and the arbiter grow by one id per
   connection forever. The stash is unbounded. Both need a lifetime decision.
 - **Flush deadline.** A stalled client under the SendQ limit can hang a graceful close
@@ -127,3 +127,124 @@ and its evidence are in leg 4 below. See [index](index.md).
   the peers' `QUIT` after a `Connection` crash, since `Departure` is only told by `Connection`'s
   `Close` (a monitor of `Connection` by `Departure` would need the nick and channels, which
   died with it).
+
+## Leg 4: supervision (**Proposed**, built as a slice; the user chose it after monitors)
+
+Earlier legs ruled out Erlang-style supervision and links. Monitors then fixed some orphans,
+and the user decided this was the path to supervision. The exception is scoped: a
+`Supervisor` archetype and nothing more. There are no links and no process model.
+
+```
+actor ConnSupervisor : Supervisor {
+    starts ConnOpened
+    entry Keepalive
+    child Keepalive    stop: stop_all crash: stop_all
+    child CloseArbiter stop: stop_all crash: stop_all
+    child Connection   stop: stop_all crash: stop_all
+}
+```
+
+- One supervisor instance per connection id, created by `ConnOpened`. It starts all its
+  children or none: if one Init crashes it stops the ones started and itself crashes.
+- Children are never created by a message (the runtime refuses it), so nothing can create
+  one after it has ended. The lifecycle check therefore skips them, and the one remaining
+  IRC warning (Connection creating CloseArbiter) is gone.
+- The supervisor monitors each child before anything runs. The policy is per child and per
+  cause (`ignore`, `stop_all`, `restart N`). `stop_all` ends the children in reverse order,
+  then the supervisor.
+- The supervisor's address aliases its entry child, so driver events reach Keepalive with
+  no extra hop.
+- Scope: the per-connection trio only. `NickRegistry` keeps its monitors; `Channels` and
+  `Departure` are unsupervised.
+
+### Result
+
+| Crash | Before (monitors) | With supervision |
+|---|---|---|
+| `Keepalive` | none, exhausted | none, exhausted (70,512 runs) |
+| `Connection` | left `Keepalive#c1`, `CloseArbiter#c1` in its creating handler | none, exhausted (23,716 runs) |
+| `CloseArbiter` | none, exhausted | none, exhausted (42,115 runs) |
+| `NickRegistry` | left the trio in its creating `ClaimNick` | unchanged: still leaves the trio (not exhausted in 261,877 runs) |
+
+Mutation: making the arbiter's crash policy `ignore` leaves `Connection`, `Keepalive` and the
+supervisor within 3,883 runs.
+
+### Findings and costs
+
+- `restart` is wrong for the arbiter: a new one lacks the causes of the decision in
+  progress, so the connection waits for a Close that never comes. It is `stop_all`.
+- A `stop_all` ends `Connection` without running its `Close` handler. Without more, a crash
+  left the real socket open: the explorer found a `Keepalive` crash and a `Connection`
+  crash that did so (2,720 and 849 runs). The supervisor now has `abort Target Msg`:
+  when a crash ends the ensemble it sends Msg to Target, with the key as identifier.
+  `ConnSupervisor` has `abort Driver CloseSocket`. The crash table checks that the socket
+  of every opened connection was closed, and it is exhausted with none left open.
+- The same path first sent no `Departure`, so a crashed `Connection` that had joined
+  channels left its membership behind and its QUIT unannounced: the supervisor does not
+  know the state of the `Connection`. **Closed** by storage, below.
+- The whole ensemble ends at once, so what a member had in flight for another is lost.
+  New allowed dead letters: causes to `CloseArbiter`, and forwarded `SocketClosed` and
+  `SendQBytes` to `Connection`. Driver events to `ConnSupervisor` after it ends are the
+  same class as those to `Keepalive` before.
+- The `Attached`, `KeepaliveDown`, `ConnectionDown`, `ArbiterUp`, `ArbiterDown` and `Done`
+  protocol is gone; the supervisor replaces it.
+- Still open: the `NickRegistry` crash in its creating handler, and `Channels` crashes.
+
+## Leg 4: storage (**Proposed**, built as a slice; the user asked for "keep that state somewhere")
+
+An actor that crashes loses its state, so something else must hold what cleanup needs.
+The user's requirements: no ETS-like pattern matching or query language; NoSQL-like, with
+several storage types; key/value of (string, type) to a typed value; "indexes" like Pebble
+range scans. Decided with the user: an in-memory backend first behind a `Backend`
+interface (Pebble next), a `Store` archetype reached only by messages, indexes declared on
+the store and maintained by the runtime, and scope limited to the store plus the IRC gap.
+
+### Design
+
+- `actor ConnState : Store` declares `value`, `get`/`missing`, `delete`, `scan`/`done`
+  messages and `index NAME on FIELD` (string or repeated-string fields). It has no handlers.
+- One value type per store. The key is the message's single identifier, so a Put is the
+  value message itself. Get replies the value (or `Missing`) to `next`, with the key as
+  identifier. Scan takes `index`, `from`, `to` (end exclusive, `""` unbounded) and `limit`
+  (0 none), replies each value in key or index order, then `Done` with the scan's identifiers.
+- Keyspace: `p/<key>` holds the value; `i/<index>/<value>\x00<key>` holds an index entry,
+  so a scan is one range over sorted keys. A Put replaces the old record and its entries;
+  Delete removes both. Keys and indexed values may not contain NUL (a panic, so a crash).
+- `Backend` (`Get`/`Put`/`Delete`/`Scan`) is the seam; `runtime.WithBackend(b)` is passed
+  to the compiled constructor. The only backend so far is a sorted in-memory map.
+- Checks: sends to a store need `id:`, and get and scan need `next:`; the compiler
+  rejects a store with no value, unpaired get/missing or scan/done, a bad scan shape,
+  an index on a non-string field, or any handler.
+
+### Use in IRC
+
+- `Connection` writes `ConnRecord{nick, channels}` to `ConnState` when it claims a nick,
+  joins and parts, and deletes it in both `Close` handlers.
+- `ConnSupervisor` now has `abort Departure ConnAborted` after `abort Driver CloseSocket`.
+  `Departure` reads the record with `GetConn`, tells each channel `Left` ("Internal error"),
+  and deletes it. With no record it stops.
+
+### Result
+
+- Crash table, all exhausted with no socket, record or actor left: `Keepalive` 712,173 runs,
+  `Connection` 150,314, `CloseArbiter` 361,749, `Codec` 237,088, `Departure` 345,111. The
+  quit, abrupt and ping-timeout schedules are exhausted too (556,554; 1,185,790 and 75,173;
+  45,354).
+- A `Connection` crash after a join cannot be exhausted (300,000 runs, no failure), so it
+  has a targeted test instead, `TestConnectionCrashAfterJoinStillDepartsItsChannels`: 300
+  seeds, the crash injected by `Sim.CrashWhen` at `Joined`. Peers get the QUIT, the socket
+  closes, `ConnState` holds only the live connection. Without the `abort Departure` line it
+  fails on seed 1.
+- `NickRegistry` crashing in its creating `ClaimNick` still leaves the trio, found at 64,255
+  runs; that is the known creation race.
+
+### Findings and costs
+
+- The store traffic costs the explorer 5 to 8 times more runs, hence `Explore.CrashOn`
+  (crash only while the head message matches) and the larger budgets.
+- The crash path relies on the `Put` being in the store's mailbox before `Departure`'s
+  `Get`. That holds on one node (mailbox enqueue order) but not across nodes, where only
+  per-pair FIFO is guaranteed.
+- Holly has no message-typed fields, so a value is a flat message.
+- Not done: a Pebble backend, sends from Go code to a store being unchecked, and a store
+  with more than one value type.

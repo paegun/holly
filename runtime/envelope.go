@@ -14,7 +14,18 @@ type Envelope struct {
 	Next        Addr
 	Attempt     uint64
 	Payload     proto.Message
+	// Ended is set on a monitor's notice, to say how the watched actor ended.
+	Ended End
 }
+
+// End says how an actor ended.
+type End uint8
+
+const (
+	NotEnded End = iota
+	Stopped      // by stop, or by its supervisor
+	Crashed      // by a panic in a handler or Init
+)
 
 // ID reads identifiers[0]. It panics when identifiers is not exactly one element, which
 // the holly compiler would reject statically (the msg.id rewrite).

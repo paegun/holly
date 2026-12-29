@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -250,6 +251,16 @@ func (p *parser) actor(parent *actor) *actor {
 			p.next()
 			pos := p.cur().pos
 			a.uses = append(a.uses, usesDecl{name: p.actorRef(), pos: pos})
+		case a.archetype == "Store" && (p.isWord("value") || p.isWord("get") || p.isWord("missing") || p.isWord("delete") || p.isWord("scan") || p.isWord("done") || p.isWord("index")):
+			if a.store == nil {
+				a.store = &storeDecl{pos: a.pos}
+			}
+			p.storeDecl(a.store)
+		case a.archetype == "Supervisor" && (p.isWord("starts") || p.isWord("entry") || p.isWord("child") || p.isWord("abort")):
+			if a.sup == nil {
+				a.sup = &supDecl{pos: a.pos}
+			}
+			p.supervisorDecl(a.sup)
 		case p.isWord("initial"):
 			p.next()
 			if a.initial != "" {
@@ -300,6 +311,74 @@ func (p *parser) actor(parent *actor) *actor {
 	}
 	p.expectSym("}")
 	return a
+}
+
+// supervisorDecl parses one `starts Msg`, `entry Name` or `child Name stop: a crash: b`.
+// storeDecl parses one declaration of a Store.
+func (p *parser) storeDecl(s *storeDecl) {
+	kw := p.next()
+	if kw.text == "index" {
+		ix := storeIndex{name: p.ident("index name").text, pos: kw.pos}
+		if !p.isWord("on") {
+			p.fail(p.cur(), "expected `on` and the field to index, found %s", describe(p.cur()))
+		}
+		p.next()
+		ix.field = p.ident("field name").text
+		s.indexes = append(s.indexes, ix)
+		return
+	}
+	slot := map[string]*string{"value": &s.value, "get": &s.get, "missing": &s.missing, "delete": &s.del, "scan": &s.scan, "done": &s.done}[kw.text]
+	if *slot != "" {
+		p.fail(kw, "a store has one `%s` message", kw.text)
+	}
+	*slot = p.ident("message type").text
+}
+
+func (p *parser) supervisorDecl(s *supDecl) {
+	kw := p.next()
+	switch kw.text {
+	case "starts":
+		if s.starts != "" {
+			p.fail(kw, "a supervisor starts on one message")
+		}
+		s.starts = p.ident("message type").text
+	case "entry":
+		if s.entry != "" {
+			p.fail(kw, "a supervisor has one entry child")
+		}
+		s.entry = p.ident("actor name").text
+	case "abort":
+		s.aborts = append(s.aborts, supAbort{target: p.actorRef(), msg: p.ident("message type").text, pos: kw.pos})
+	default:
+		c := supChild{name: p.ident("actor name").text, pos: kw.pos}
+		for _, when := range []string{"stop", "crash"} {
+			w := p.cur()
+			if w.text != when {
+				p.fail(w, "expected `%s:` after the child, found %s", when, describe(w))
+			}
+			p.next()
+			p.expectSym(":")
+			pol := supPolicy{action: p.ident("ignore, stop_all or restart").text}
+			switch pol.action {
+			case "ignore", "stop_all":
+			case "restart":
+				n := p.cur()
+				if n.kind != tkInt {
+					p.fail(n, "restart takes the number of restarts allowed")
+				}
+				p.next()
+				pol.max, _ = strconv.Atoi(n.text)
+			default:
+				p.fail(w, "unknown action %s: want ignore, stop_all or restart N", pol.action)
+			}
+			if when == "stop" {
+				c.onStop = pol
+			} else {
+				c.onCrash = pol
+			}
+		}
+		s.children = append(s.children, c)
+	}
 }
 
 // actorRef := ["./"] Name {"/" Name}: a bare name, a path from the top level, or a nested

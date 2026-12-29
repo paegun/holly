@@ -33,9 +33,54 @@ type actor struct {
 	states    []string // a Statem's states, in declaration order
 	initial   string   // a Statem's starting state
 	uses      []usesDecl
+	sup       *supDecl   // a Supervisor's declarations
+	store     *storeDecl // a Store's declarations
 	init      *handler
 	handlers  []*handler
 	pos       pos
+}
+
+// storeDecl is a Store: `value Msg`, and optionally `get`, `missing`, `delete`, `scan` and
+// `done` messages, and `index Name on field`.
+type storeDecl struct {
+	value                         string
+	get, missing, del, scan, done string
+	indexes                       []storeIndex
+	pos                           pos
+}
+
+type storeIndex struct {
+	name, field string
+	pos         pos
+}
+
+// supDecl is a Supervisor: `starts Msg`, `entry Child`, `child Name stop: a crash: b` and `abort Target Msg`, where
+// an action is ignore, stop_all or `restart N`.
+type supDecl struct {
+	starts   string
+	entry    string
+	children []supChild
+	aborts   []supAbort
+	pos      pos
+}
+
+// supAbort is `abort Target Msg`: when a child's crash ends the ensemble, the supervisor
+// sends Msg to Target, with the key as identifier. It is for what the crashed child could
+// not do itself, such as closing the connection's socket.
+type supAbort struct {
+	target, msg string
+	pos         pos
+}
+
+type supChild struct {
+	name            string
+	onStop, onCrash supPolicy
+	pos             pos
+}
+
+type supPolicy struct {
+	action string // ignore, stop_all or restart
+	max    int
 }
 
 // usesDecl is `uses Name`: this actor may send to Name.

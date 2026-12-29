@@ -129,6 +129,16 @@ func (c *Ctx) Monitor(target Addr, notify proto.Message, opts ...SendOption) {
 	c.sys.monitor(c.self, target, env)
 }
 
+// Start starts the instance of the keyed actor name for key, with no message and with its
+// Init run. It is how a supervisor makes its children.
+func (c *Ctx) Start(name Addr, key string) error { return c.sys.startInstance(name, key) }
+
+// StopInstance ends the instance at inst, as its supervisor does.
+func (c *Ctx) StopInstance(inst Addr) { c.sys.stopInstance(inst) }
+
+// Unmonitor drops every monitor this actor holds.
+func (c *Ctx) Unmonitor() { c.sys.unmonitor(c.self) }
+
 // Spawn creates another actor, for example one per connection.
 func (c *Ctx) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
 	return c.sys.Spawn(addr, a, opts...)
@@ -168,6 +178,11 @@ type Keyed struct {
 	New     func() Actor
 	Creates func(payload proto.Message) bool
 	Nested  []Nested
+
+	// A supervisor sets Entry and Children (see Supervisor): messages for its address go
+	// to its Entry child once it exists, and the Children are started only by it.
+	Entry    Addr
+	Children []Addr
 }
 
 // Nested is an actor owned by a keyed actor, at its own address.

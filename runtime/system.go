@@ -21,6 +21,7 @@ type System struct {
 	clock   Clock
 	actors  map[Addr]*entry
 	keyed   map[Addr]keyedEntry
+	managed map[Addr]bool // keyed actors whose instances only a supervisor starts
 	order   []Addr
 	dead    []Envelope
 	crashed []Crash
@@ -70,7 +71,7 @@ func (f *footprint) send(to Addr) {
 }
 
 func NewSystem(clock Clock) *System {
-	return &System{clock: clock, actors: map[Addr]*entry{}, keyed: map[Addr]keyedEntry{}, wake: make(chan struct{}, 1)}
+	return &System{clock: clock, actors: map[Addr]*entry{}, keyed: map[Addr]keyedEntry{}, managed: map[Addr]bool{}, wake: make(chan struct{}, 1)}
 }
 
 // Spawn registers an actor and runs its Init, giving it the environment from WithEnv.
@@ -123,7 +124,7 @@ func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
 		s.fp.structural = true
 	}
 	s.mu.Unlock()
-	s.remove(addr, !init)
+	s.remove(addr, !init, Crashed)
 }
 
 // Crashes returns the actors that panicked, in order.
@@ -155,6 +156,9 @@ func (s *System) SpawnKeyed(addr Addr, k Keyed, opts ...SpawnOption) error {
 		return fmt.Errorf("runtime: actor %q already exists", addr)
 	}
 	s.keyed[addr] = keyedEntry{k: k, env: cfg.env}
+	for _, ch := range k.Children {
+		s.managed[ch] = true
+	}
 	nested := k.Nested
 	s.mu.Unlock()
 	for _, n := range nested {
@@ -177,10 +181,20 @@ func (s *System) route(env Envelope) (addr Addr, e *entry, fresh *keyedEntry) {
 		return "", nil, nil
 	}
 	inst := Addr(string(env.Receiver) + "#" + env.Identifiers[0])
-	if e, ok := s.actors[inst]; ok {
+	if e, ok := s.actors[inst]; ok && k.k.Entry == "" {
 		return inst, e, nil
 	}
-	if !k.k.Creates(env.Payload) {
+	if k.k.Entry != "" {
+		// A supervisor's address is an alias for its entry child, once it exists.
+		if _, up := s.actors[inst]; up {
+			child := Addr(string(k.k.Entry) + "#" + env.Identifiers[0])
+			if ce, ok := s.actors[child]; ok {
+				return child, ce, nil
+			}
+			return "", nil, nil
+		}
+	}
+	if !k.k.Creates(env.Payload) || s.managed[env.Receiver] {
 		return "", nil, nil
 	}
 	e = &entry{actor: k.k.New(), starting: true}
@@ -235,12 +249,79 @@ func (s *System) deliver(env Envelope) {
 	if s.fp != nil {
 		s.fp.send(addr)
 	}
+	if fresh != nil && fresh.k.Entry != "" {
+		// The creating message is for the entry child, which exists once the supervisor
+		// has started its children.
+		s.mu.Unlock()
+		s.start(addr, e, fresh)
+		env.Receiver = fresh.k.Entry
+		s.deliver(env)
+		return
+	}
 	e.mb.push(env)
 	s.signal()
 	s.mu.Unlock()
 	if fresh != nil {
 		s.start(addr, e, fresh)
 	}
+}
+
+// startInstance starts the instance of the keyed actor name for key with no message, as a
+// supervisor does. It fails if the instance exists or its Init crashes.
+func (s *System) startInstance(name Addr, key string) error {
+	inst := Addr(string(name) + "#" + key)
+	s.mu.Lock()
+	k, ok := s.keyed[name]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("runtime: no keyed actor %q", name)
+	}
+	if _, ok := s.actors[inst]; ok {
+		s.mu.Unlock()
+		return fmt.Errorf("runtime: actor %q already exists", inst)
+	}
+	e := &entry{actor: k.k.New(), starting: true}
+	s.actors[inst] = e
+	s.order = append(s.order, inst)
+	if s.fp != nil {
+		s.fp.structural = true
+	}
+	s.mu.Unlock()
+	s.start(inst, e, &k)
+	s.mu.Lock()
+	_, up := s.actors[inst]
+	s.mu.Unlock()
+	if !up {
+		return fmt.Errorf("runtime: Init of %q crashed", inst)
+	}
+	return nil
+}
+
+// stopInstance ends an instance on behalf of its supervisor: what is queued for it becomes
+// dead letters.
+func (s *System) stopInstance(inst Addr) {
+	s.mu.Lock()
+	_, ok := s.actors[inst]
+	if s.fp != nil {
+		s.fp.structural = true
+	}
+	s.mu.Unlock()
+	if ok {
+		s.remove(inst, false, Stopped)
+	}
+}
+
+// unmonitor drops the monitors held by by.
+func (s *System) unmonitor(by Addr) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.watch[:0:0]
+	for _, m := range s.watch {
+		if m.by != by {
+			kept = append(kept, m)
+		}
+	}
+	s.watch = kept
 }
 
 // deliverTimer queues a cue. A cue is addressed to its own instance, so it never creates one.
@@ -278,6 +359,13 @@ func (s *System) runnable() []Addr {
 		}
 	}
 	return out
+}
+
+// peek is the message addr would handle next.
+func (s *System) peek(addr Addr) (Envelope, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.actors[addr].mb.peek(s.clock.Now())
 }
 
 func (s *System) nextDue() (time.Time, bool) {
@@ -321,7 +409,7 @@ func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 		return env, true
 	}
 	if c.stopped {
-		s.remove(addr, true)
+		s.remove(addr, true, Stopped)
 	}
 	return env, true
 }
@@ -330,7 +418,7 @@ func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 // a message that would create an instance of its keyed actor: that is not meant for the
 // instance that died, so it is delivered again and starts a fresh one. Without this, a
 // claim queued behind a release would be lost.
-func (s *System) remove(addr Addr, redeliver bool) {
+func (s *System) remove(addr Addr, redeliver bool, how End) {
 	s.mu.Lock()
 	e := s.actors[addr]
 	if s.fp != nil && len(e.mb.timers) > 0 {
@@ -343,7 +431,9 @@ func (s *System) remove(addr Addr, redeliver bool) {
 		switch {
 		case m.by == addr: // the watcher ended: it no longer wants to know
 		case m.target == addr:
-			told = append(told, m.notify)
+			n := m.notify
+			n.Ended = how
+			told = append(told, n)
 		default:
 			kept = append(kept, m)
 		}

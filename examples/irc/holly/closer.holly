@@ -5,12 +5,9 @@ messages irc.v1
 // one Close. It is one instance per connection. The first cause creates it in Open and queues
 // a Decide behind the causes already in the mailbox; in Deciding the causes arriving before
 // that Decide are recorded; the Decide chooses by priority, sends the one Close and moves to
-// Closed, which consumes late causes. It ends with Keepalive, which it monitors: Keepalive
-// ends once the connection has, and no cause can follow.
+// Closed, which consumes late causes. ConnSupervisor owns it and ends it with the connection.
 // The order of the Decide handlers is the priority, most to least "bad actor".
 actor CloseArbiter : Statem {
-    uses Keepalive
-
     initial Open
 
     (_ : Init) {
@@ -22,29 +19,21 @@ actor CloseArbiter : Statem {
 
     state Open {
         (c : SendQCause) creates {
-            monitor Keepalive(c.id) { ! Done{ id: c.id } }
-            c.next ! ArbiterUp{ id: c.id }
             sendQ = true
             goto Deciding
             ! Decide{ id: c.id, next: c.next }
         }
         (c : PingCause) creates {
-            monitor Keepalive(c.id) { ! Done{ id: c.id } }
-            c.next ! ArbiterUp{ id: c.id }
             ping = true
             goto Deciding
             ! Decide{ id: c.id, next: c.next }
         }
         (c : SocketCause) creates {
-            monitor Keepalive(c.id) { ! Done{ id: c.id } }
-            c.next ! ArbiterUp{ id: c.id }
             socket = c.reason
             goto Deciding
             ! Decide{ id: c.id, next: c.next }
         }
         (c : QuitCause) creates {
-            monitor Keepalive(c.id) { ! Done{ id: c.id } }
-            c.next ! ArbiterUp{ id: c.id }
             quit = c.reason
             goto Deciding
             ! Decide{ id: c.id, next: c.next }
@@ -82,6 +71,4 @@ actor CloseArbiter : Statem {
         (c : SocketCause) {}
         (c : QuitCause) {}
     }
-
-    (d : Done) { stop }
 }

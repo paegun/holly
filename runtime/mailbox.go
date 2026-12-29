@@ -91,6 +91,17 @@ func (m *mailbox) pop(now time.Time) (Envelope, bool) {
 	return env, true
 }
 
+// peek returns what pop would, without taking it.
+func (m *mailbox) peek(now time.Time) (Envelope, bool) {
+	if m.expired(now) {
+		return m.timers[0].env, true
+	}
+	if len(m.normal) == 0 {
+		return Envelope{}, false
+	}
+	return m.normal[0], true
+}
+
 // nextDue reports the due time of the earliest pending timeout.
 func (m *mailbox) nextDue() (time.Time, bool) {
 	if len(m.timers) == 0 {

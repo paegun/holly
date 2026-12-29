@@ -81,6 +81,15 @@ func flowSend(s *sendSite, to *actor, readsNext, readsID *readSite, ck *checked)
 	if readsNext != nil && s.field("next") == nil {
 		return fail("%s is sent without next:, but actor %s reads msg.next (%s:%d)", s.lit.name, to.path, readsNext.file, readsNext.p.line)
 	}
+	if st := to.store; st != nil && !s.self {
+		// A store reads the key from the identifier, and replies to next.
+		if s.field("id") == nil {
+			return fail("%s is sent to store %s without id:, which is the key", s.lit.name, to.path)
+		}
+		if (s.lit.name == st.get || s.lit.name == st.scan) && s.field("next") == nil {
+			return fail("%s is sent to store %s without next:, where it replies", s.lit.name, to.path)
+		}
+	}
 	keyed := to.archetype == "Statem" && !s.self
 	if readsID == nil && !keyed {
 		return nil
