@@ -11,9 +11,6 @@ type entry struct {
 	actor    Actor
 	mb       mailbox
 	starting bool // a keyed instance whose Init has not finished; it is not scheduled yet
-
-	// creating is the message that created this instance, until it has been handled.
-	creating *Envelope
 }
 
 // System holds actors and their mailboxes. Delivery into a mailbox is safe for
@@ -124,22 +121,57 @@ func (s *System) protect(f func()) (p *panicked) {
 func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
 	s.mu.Lock()
 	s.crashed = append(s.crashed, Crash{Actor: addr, Env: env, Init: init, Value: v})
-	// An instance that crashes in its Init, or handling the message that created it, never
-	// answers that message, so the keyed actor may say how to tell its sender.
-	var unanswered *Envelope
-	var failed func(*Ctx, Envelope)
-	if e := s.actors[addr]; e != nil && e.creating != nil && (init || e.creating.Payload == env.Payload) {
-		unanswered = e.creating
-		failed = s.keyed[Addr(strings.SplitN(string(addr), "#", 2)[0])].k.Failed
+	if s.fp != nil {
+		s.fp.structural = true
 	}
+	if !init {
+		if n := s.sharedNested(addr); n != nil {
+			// A helper shared by every instance of a keyed actor is not the instance's to
+			// lose: it starts again with what was queued for it, minus the message that
+			// crashed it, and its address stays in use.
+			e := s.actors[addr]
+			e.actor = n.New()
+			if s.fp != nil {
+				s.fp.structural = true
+			}
+			s.mu.Unlock()
+			if e.actor.Init != nil {
+				s.protect(func() { e.actor.Init(&Ctx{sys: s, self: addr}, nil) })
+			}
+			return
+		}
+	}
+	failed := s.keyed[Addr(strings.SplitN(string(addr), "#", 2)[0])].k.Failed
 	if s.fp != nil {
 		s.fp.structural = true
 	}
 	s.mu.Unlock()
-	s.remove(addr, !init, Crashed)
-	if unanswered != nil && failed != nil {
-		s.protect(func() { failed(&Ctx{sys: s, self: addr, cur: *unanswered}, *unanswered) })
+	lost := s.remove(addr, !init, Crashed)
+	if failed == nil {
+		return
 	}
+	// The message being handled is gone, and so is whatever was queued behind it. Their
+	// senders may be waiting for an answer that can no longer come, so the keyed actor
+	// may say how to tell each of them.
+	if !init {
+		lost = append([]Envelope{env}, lost...)
+	}
+	for _, m := range lost {
+		s.protect(func() { failed(&Ctx{sys: s, self: addr, cur: m}, m) })
+	}
+}
+
+// sharedNested finds the declaration of addr as a nested actor of a keyed actor, or nil.
+// s.mu must be held.
+func (s *System) sharedNested(addr Addr) *Nested {
+	for _, k := range s.keyed {
+		for i := range k.k.Nested {
+			if k.k.Nested[i].Addr == addr {
+				return &k.k.Nested[i]
+			}
+		}
+	}
+	return nil
 }
 
 // Crashes returns the actors that panicked, in order.
@@ -177,7 +209,7 @@ func (s *System) SpawnKeyed(addr Addr, k Keyed, opts ...SpawnOption) error {
 	nested := k.Nested
 	s.mu.Unlock()
 	for _, n := range nested {
-		if err := s.Spawn(n.Addr, n.Actor); err != nil {
+		if err := s.Spawn(n.Addr, n.New()); err != nil {
 			return err
 		}
 	}
@@ -212,7 +244,7 @@ func (s *System) route(env Envelope) (addr Addr, e *entry, fresh *keyedEntry) {
 	if !k.k.Creates(env.Payload) || s.managed[env.Receiver] {
 		return "", nil, nil
 	}
-	e = &entry{actor: k.k.New(), starting: true, creating: &env}
+	e = &entry{actor: k.k.New(), starting: true}
 	s.actors[inst] = e
 	s.order = append(s.order, inst)
 	return inst, e, &k
@@ -423,11 +455,6 @@ func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 		s.crash(addr, env, false, v.val)
 		return env, true
 	}
-	s.mu.Lock()
-	if e.creating != nil && e.creating.Payload == env.Payload {
-		e.creating = nil
-	}
-	s.mu.Unlock()
 	if c.stopped {
 		s.remove(addr, true, Stopped)
 	}
@@ -437,8 +464,9 @@ func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 // remove drops a stopped actor. What was still queued for it becomes dead letters, except
 // a message that would create an instance of its keyed actor: that is not meant for the
 // instance that died, so it is delivered again and starts a fresh one. Without this, a
-// claim queued behind a release would be lost.
-func (s *System) remove(addr Addr, redeliver bool, how End) {
+// claim queued behind a release would be lost. It returns the messages that became dead
+// letters.
+func (s *System) remove(addr Addr, redeliver bool, how End) []Envelope {
 	s.mu.Lock()
 	e := s.actors[addr]
 	if s.fp != nil && len(e.mb.timers) > 0 {
@@ -468,12 +496,13 @@ func (s *System) remove(addr Addr, redeliver bool, how End) {
 			break
 		}
 	}
-	var again []Envelope
+	var again, lost []Envelope
 	for _, env := range e.mb.drain() {
 		if k, ok := s.keyed[env.Receiver]; ok && redeliver && k.k.Creates(env.Payload) {
 			again = append(again, env)
 		} else {
 			s.dead = append(s.dead, env)
+			lost = append(lost, env)
 		}
 	}
 	s.mu.Unlock()
@@ -483,6 +512,7 @@ func (s *System) remove(addr Addr, redeliver bool, how End) {
 	for _, env := range told {
 		s.deliver(env)
 	}
+	return lost
 }
 
 // monitor registers by's interest in the end of target. When target stops or crashes, notify

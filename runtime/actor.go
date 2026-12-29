@@ -179,12 +179,13 @@ type Keyed struct {
 	Creates func(payload proto.Message) bool
 	Nested  []Nested
 
-	// Failed is called, as from the instance that crashed, when an instance crashes in Init
-	// or in the handler of the message that created it. That message was never answered, so
-	// this is where its sender is told: the runtime made the instance, so the runtime says
-	// when it could not. It runs after the instance has ended, so it holds no state, and it
-	// may only send. The creating message is env.Payload, and env.Next is where it asked
-	// for replies.
+	// Failed is called, as from the instance that crashed, once for each message a crash
+	// lost: the one being handled (none when Init crashed) and those queued behind it that
+	// did not start a new instance. Their senders may be waiting for an answer, so this is
+	// where they are told: the runtime made the instance and knows when it could not
+	// answer, wherever the sender is. It runs after the instance has ended, so it holds no
+	// state, and it may only send. The lost message is env.Payload, and env.Next is where
+	// it asked for replies.
 	Failed func(c *Ctx, env Envelope)
 
 	// A supervisor sets Entry and Children (see Supervisor): messages for its address go
@@ -193,10 +194,11 @@ type Keyed struct {
 	Children []Addr
 }
 
-// Nested is an actor owned by a keyed actor, at its own address.
+// Nested is an actor owned by a keyed actor, at its own address, shared by every instance.
+// New makes it, and makes it again if a crash ends it.
 type Nested struct {
-	Addr  Addr
-	Actor Actor
+	Addr Addr
+	New  func() Actor
 }
 
 // AnyOf combines tests made with Is.

@@ -11,6 +11,18 @@ import (
 func Departure() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.ConnAborted]),
+		Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {
+			switch hm := henv.Payload.(type) {
+			case *ircv1.ConnAborted:
+				m := hm
+				_ = m
+				hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
+			case *ircv1.ConnRecord:
+				m := hm
+				_ = m
+				hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
+			}
+		},
 		New: func() runtime.Actor {
 			hstate := ""
 			_ = hstate

@@ -71,7 +71,7 @@ and its evidence are in leg 4 below. See [index](index.md).
      It repairs the `CloseArbiter` row only.
   3. *Fewer actors per connection.* Fold what can be folded, so there is less to strand.
   4. *Links or monitors.* The Erlang answer; ruled out so far by the user's preference.
-- **Not covered.** Crashes of `Channels`, and two crashes in one run; a crash part-way
+- **Not covered** (since done, see "Leg 4: `Channels` crashes and two crashes"). Crashes of `Channels`, and two crashes in one run; a crash part-way
   through a handler; crashes injected into Go-provided actors beyond `Codec`; and recovery
   expectations for singletons (a crashed `Codec` stays gone).
 
@@ -186,7 +186,7 @@ supervisor within 3,883 runs.
   same class as those to `Keepalive` before.
 - The `Attached`, `KeepaliveDown`, `ConnectionDown`, `ArbiterUp`, `ArbiterDown` and `Done`
   protocol is gone; the supervisor replaces it.
-- Still open: the `NickRegistry` crash in its creating handler, and `Channels` crashes.
+- Still open then: the `NickRegistry` crash in its creating handler, and `Channels` crashes (both since closed, below).
 
 ## Leg 4: storage (**Proposed**, built as a slice; the user asked for "keep that state somewhere")
 
@@ -267,7 +267,7 @@ connection's instance, whose normal release would look the same.
 - **Holly.** `(m : ClaimNick) fails { m.next ! ClaimFailed{ id: m.conn_id } }` in the keyed
   actor. The notice is declared by the actor, not injected, so the message and its identifier
   are the protocol's own; the compiler allows only sends in it, reading only `m` (the
-  instance is gone, so no state), and only for a message the actor `creates` on.
+  instance is gone, so no state), and only for a message the actor handles.
 - **`Connection`.** `ClaimFailed` in `Claiming` sends `Close` ("Internal error") and goes to
   `Unregistered`. The state change matters: `Close` is held while claiming, so without it the
   connection stayed stuck behind its own close. Elsewhere `ClaimFailed` is ignored, since a
@@ -276,5 +276,38 @@ connection's instance, whose normal release would look the same.
   nothing left behind. Tests: `TestKeyedFailedTellsTheCreatorOfAnInstanceThatCrashedCreating`
   (runtime) and `TestCompileFailsHandlerTellsTheCreatorOfACrashedInstance`.
 - **Open.** The notice is best effort, like any send: if the creator's node is unreachable it
-  is lost, and a creator that must not wait forever still wants a timeout. A creating message
-  with no `next` has nobody to tell.
+  is lost, and a creator that must not wait forever still wants a timeout. A message with no
+  `next` has nobody to tell.
+
+## Leg 4: `Channels` crashes and two crashes
+
+The creation notice turned out to be a case of something wider: a crash loses the message it
+was handling, and what was queued behind it, and a sender waiting for an answer is never told.
+`fails` therefore covers any message the actor handles, not only a creating one, and the
+runtime calls it for each message a crash lost (the one being handled, none when `Init`
+crashed, and the queued ones that did not start a new instance).
+
+- **`Channels` crashing in `Left`.** Found in 2 runs: the `Left` is lost, so `Peers` never
+  comes and `Departure` waits. `Channels` now says `(m : Left) fails { m.next ! Peers{ ...,
+  peers: [] } }`: nobody is known any more, so nobody is told. With it, `Channels` crashing
+  in `Left` or in `Join` finds nothing in 300,000 runs each. Neither exhausts, so that is
+  evidence, not proof; crashing anywhere in `Channels` is not exhausted in 3,000,000 runs
+  either, and the single-connection scenario never uses `Delivery`.
+- **A crash of `Delivery` ended channel traffic for good.** `Delivery` is nested, so it is
+  shared by every channel and spawned once, and nothing started it again: afterwards every
+  channel's deliveries were dead letters. Decision: the runtime starts a crashed shared
+  nested actor again, in place. Its address stays in use and the queue behind the crashing
+  message is kept; only that message is lost. This is safe for a helper without state, like
+  `Delivery`, and silently resets one that has any. `TestDeliveryCrashDoesNotEndChannelTrafficForGood`
+  (100 seeds) failed on seed 1 before, and `Nested` now holds a constructor, not an actor.
+- **Two crashes** (`TestExploreTwoCrashesStillLeaveNothingBehind`, 500,000 runs, bounded).
+  Counterexamples were found in layers, each within 115,000 runs:
+  1. `Connection` crashes in `Close`, then `Departure` crashes in `ConnRecord` or
+     `ConnAborted`: the connection's record stays in `ConnState`, because `Departure`
+     is the only thing left that deletes it. Fixed by `fails` handlers on both that send
+     `DeleteConn` (the channels are not told, but the record is freed).
+  2. `ConnState` crashing in `GetConn` leaves `Departure` waiting, and a crash of
+     `ConnSupervisor` leaves `Keepalive` and `CloseArbiter`. Both are runtime code, so they
+     are left out of the crashable set. The first is a store question: a store has no
+     failure reply, and a real backend would fail by I/O error, not by panic.
+  After the fixes, no counterexample in 500,000 runs.

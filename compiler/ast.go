@@ -41,7 +41,7 @@ type actor struct {
 	store     *storeDecl // a Store's declarations
 	init      *handler
 	handlers  []*handler
-	failed    []*handler // `(m : Msg) fails { ... }`: what to send when an instance crashes creating on Msg
+	failed    []*handler // `(m : Msg) fails { ... }`: what to send when a crash loses a Msg
 	pos       pos
 }
 
@@ -103,7 +103,7 @@ type handler struct {
 	pos     pos
 	state   string // the state block holding the handler, or "" for one that applies in every state
 	creates bool   // a message of this type starts a new instance of a keyed actor
-	fails   bool   // the body tells the sender of a creating message of this type that its instance crashed
+	fails   bool   // the body tells the sender of a message of this type that a crash lost it
 }
 
 // withBind is `with x = expr`: a handler-scoped value, evaluated afresh for each message.

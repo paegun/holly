@@ -33,6 +33,15 @@ actor Departure : Keyed {
     (m : ConnAborted) creates {
         ConnState ! GetConn{ id: m.id, next: Departure }
     }
+    // A crash here, or in ConnAborted, would leave the record for good: this is the only
+    // thing left to delete it, the connection having crashed. The channels are not told, but
+    // the record is freed.
+    (m : ConnAborted) fails {
+        ConnState ! DeleteConn{ id: m.id }
+    }
+    (m : ConnRecord) fails {
+        ConnState ! DeleteConn{ id: m.id }
+    }
     (m : ConnMissing) {
         stop
     }

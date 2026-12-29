@@ -22,6 +22,12 @@ actor Channels : Statem {
         nick_of = #[] // connection id to nick
     }
 
+    // A crash loses the channel with its members, and the Left being handled or queued. The
+    // departing connection is waiting for who is left to tell, and nobody is known any more.
+    (m : Left) fails {
+        m.next ! Peers{ id: m.conn_id, peers: [] }
+    }
+
     state Fresh {
         // The first join creates the channel; the joiner is the only one to hear it.
         (m : Join) creates {

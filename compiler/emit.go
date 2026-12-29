@@ -373,7 +373,7 @@ func (e *emitter) actor(a *actor) {
 		if len(a.children) > 0 {
 			e.p("Nested: []runtime.Nested{\n")
 			for _, c := range a.children {
-				e.p("{Addr: %q, Actor: %s()},\n", c.path, goName(c.path))
+				e.p("{Addr: %q, New: %s},\n", c.path, goName(c.path))
 			}
 			e.p("},\n")
 		}

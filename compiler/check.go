@@ -641,15 +641,15 @@ func statem(fname string, a *actor) {
 	for _, h := range a.failed {
 		made := false
 		for _, g := range a.handlers {
-			made = made || (g.creates && g.msg == h.msg)
+			made = made || g.msg == h.msg
 		}
 		switch {
 		case !a.keyed():
 			fail(h.pos, "fails is for a Keyed or Statem actor, which has one instance per key")
 		case !made:
-			fail(h.pos, "fails on %s: actor %s has no handler marked `creates` for it", h.msg, a.name)
+			fail(h.pos, "fails on %s: actor %s has no handler for it", h.msg, a.name)
 		case h.guard != nil || len(h.with) > 0:
-			fail(h.pos, "a fails handler has no guard or with: it runs for every crash of the creating message")
+			fail(h.pos, "a fails handler has no guard or with: it runs for every crash that loses the message")
 		}
 		for _, s := range h.body {
 			if send, ok := s.(*sendStmt); !ok || send.target == nil {

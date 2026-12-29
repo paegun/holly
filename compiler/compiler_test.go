@@ -213,7 +213,7 @@ func TestCompileKeyedIsAKeyedActorWithoutStates(t *testing.T) {
 	}
 }
 
-func TestCompileFailsHandlerTellsTheCreatorOfACrashedInstance(t *testing.T) {
+func TestCompileFailsHandlerTellsTheSenderOfALostMessage(t *testing.T) {
 	out, err := Compile("a.holly", header+`actor K : Keyed {
     uses Connection
     (m : ClaimNick) creates { }
@@ -229,7 +229,7 @@ actor Connection { (m : ClaimFailed) { } }`)
 		}
 	}
 	cases := []struct{ name, actor, want string }{
-		{"not a creating message", "actor A : Keyed { (m : Close) creates { }\n (m : ClaimNick) fails { m.next ! ClaimFailed{} } }", "has no handler marked `creates`"},
+		{"not a handled message", "actor A : Keyed { (m : Close) creates { }\n (m : ClaimNick) fails { m.next ! ClaimFailed{} } }", "has no handler for it"},
 		{"a plain actor", "actor A { (m : ClaimNick) fails { m.next ! ClaimFailed{} } }", "fails is for a Keyed or Statem"},
 		{"in a state", "actor A : Statem { initial S\n state S { (m : ClaimNick) creates { }\n (m : ClaimNick) fails { } } }", "fails belongs to the actor"},
 		{"state change", "actor A : Keyed { (m : ClaimNick) creates { }\n (m : ClaimNick) fails { stop } }", "only sends"},

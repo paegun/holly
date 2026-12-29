@@ -426,7 +426,7 @@ func TestStopRedeliversQueuedCreatingMessagesAndDeadLettersTheRest(t *testing.T)
 	}
 }
 
-func TestKeyedFailedTellsTheCreatorOfAnInstanceThatCrashedCreating(t *testing.T) {
+func TestKeyedFailedTellsTheSendersOfMessagesACrashLost(t *testing.T) {
 	cases := []struct {
 		name       string
 		initCrash  bool
@@ -436,7 +436,8 @@ func TestKeyedFailedTellsTheCreatorOfAnInstanceThatCrashedCreating(t *testing.T)
 	}{
 		{"crash in the creating handler", false, true, nil, 1},
 		{"crash in Init", true, false, nil, 1},
-		{"crash after the instance was made", false, false, []proto.Message{&ircv1.Say{Text: "boom"}}, 0},
+		{"crash in a later handler loses that message", false, false, []proto.Message{&ircv1.Say{Text: "boom"}}, 1},
+		{"messages queued behind a crash are lost too", false, false, []proto.Message{&ircv1.Say{Text: "boom"}, &ircv1.Say{Text: "queued"}}, 2},
 	}
 	for _, c := range cases {
 		sim := NewSim(nil)
@@ -466,7 +467,7 @@ func TestKeyedFailedTellsTheCreatorOfAnInstanceThatCrashedCreating(t *testing.T)
 		})
 		sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Next: "sink", Payload: &ircv1.Decide{}})
 		for _, m := range c.then {
-			sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Payload: m})
+			sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Next: "sink", Payload: m})
 		}
 		sim.RunUntilIdle()
 		if len(told) != c.wantFailed || (c.wantFailed > 0 && told[0] != "a") {
@@ -483,9 +484,11 @@ func TestKeyedActorSpawnsItsNestedActorsOnce(t *testing.T) {
 	var seen []string
 	k := keyedCounter(&seen)
 	hit := 0
-	k.Nested = []Nested{{Addr: "k/helper", Actor: Actor{Handlers: []Handler{
-		On(nil, func(c *Ctx, _ *ircv1.Say, _ Envelope) { hit++ }),
-	}}}}
+	k.Nested = []Nested{{Addr: "k/helper", New: func() Actor {
+		return Actor{Handlers: []Handler{
+			On(nil, func(c *Ctx, _ *ircv1.Say, _ Envelope) { hit++ }),
+		}}
+	}}}
 	if err := sim.Sys.SpawnKeyed("k", k); err != nil {
 		t.Fatal(err)
 	}
@@ -493,6 +496,37 @@ func TestKeyedActorSpawnsItsNestedActorsOnce(t *testing.T) {
 	sim.RunUntilIdle()
 	if hit != 1 {
 		t.Fatalf("nested actor handled %d messages, want 1", hit)
+	}
+}
+
+func TestSharedNestedActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
+	sim := NewSim(nil)
+	var heard []string
+	starts := 0
+	k := keyedCounter(new([]string))
+	k.Nested = []Nested{{Addr: "k/helper", New: func() Actor {
+		starts++
+		return Actor{Handlers: []Handler{
+			On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) {
+				if m.Text == "boom" {
+					panic("boom")
+				}
+				heard = append(heard, m.Text)
+			}),
+		}}
+	}}}
+	if err := sim.Sys.SpawnKeyed("k", k); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"one", "boom", "queued behind", "after"} {
+		sim.Sys.Send(Envelope{Receiver: "k/helper", Payload: &ircv1.Say{Text: text}})
+	}
+	sim.RunUntilIdle()
+	if want := []string{"one", "queued behind", "after"}; !reflect.DeepEqual(heard, want) || starts != 2 {
+		t.Fatalf("heard %q after %d starts, want %q after 2: only the crashing message is lost", heard, starts, want)
+	}
+	if dead := sim.Sys.DeadLetters(); len(dead) != 0 {
+		t.Fatalf("dead letters %v", dead)
 	}
 }
 

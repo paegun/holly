@@ -300,9 +300,8 @@ Coordinator; it stays speculative until something needs a contract.
    states and addresses, and the Supervisor's lack of handlers, made them easy to explore
    exhaustively. The Store, being state shared across instances and reached asynchronously,
    was the hardest and made everything around it cost more to explore.
-6. **Gaps this review leaves open:** (the `NickRegistry` creation race has since been closed); `Channels` crashes and
-   two-crash runs; whether a keyed actor without states should exist, and what to call it;
-   whether Coordinator ever gets a contract; making the write to a store automatic or checkable; and a store used
+6. **Gaps this review leaves open:** (the `NickRegistry` creation race, `Channels` crashes and two-crash runs have since been pursued: see lifecycle-failure.md);
+   a store's failure reply; whether Coordinator ever gets a contract; making the write to a store automatic or checkable; and a store used
    with a real index.
 
 ### Keyed, built

@@ -255,6 +255,8 @@ func TestExploreWhatACrashLeavesBehind(t *testing.T) {
 		{"NickRegistry", nick, "", "", 3000000, ""},
 		{"Codec", nick, "", "", 1000000, ""},
 		{"Departure", nick, "", "", 3000000, ""},
+		{"Channels", joined, "", "", 300000, "Left"},
+		{"Channels", joined, "", "", 300000, "Join"},
 	}
 	for _, c := range cases {
 		res := runtime.Explore{
@@ -294,5 +296,29 @@ func TestExploreWhatACrashLeavesBehind(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Two crashes in one run, in any of the actors written in holly. The runtime's own actors
+// (the supervisor, the store, the driver) are left out: a crash injected there is a fault in
+// the runtime, not in the protocol. Cleanup is where a second crash matters: a connection
+// that crashed is left by Departure from what ConnState remembers, and Departure crashing
+// there must still free that record. Without the fails handlers of Departure this finds a
+// leftover record within 115,000 runs. Too large to exhaust, so a bounded search.
+func TestExploreTwoCrashesStillLeaveNothingBehind(t *testing.T) {
+	res := runtime.Explore{
+		Setup:    ircScenario(map[string][]string{"c1": {"NICK a"}}, "c1"),
+		Check:    noInstancesAndSocketsClosed("c1"),
+		MaxRuns:  500000,
+		MaxSteps: 500,
+		Crashes:  2,
+		CanCrash: func(a runtime.Addr) bool {
+			base := strings.SplitN(string(a), "#", 2)[0]
+			return base != "ConnSupervisor" && base != "ConnState" && base != "Driver"
+		},
+	}.Run()
+	t.Logf("%d runs, exhausted %v, failure %v", res.Runs, res.Exhausted, res.Failure)
+	if res.Failure != nil {
+		t.Errorf("two crashes left something behind: %+v", res)
 	}
 }

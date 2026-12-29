@@ -11,8 +11,16 @@ import (
 func Channels() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.Join], runtime.Is[*ircv1.Say], runtime.Is[*ircv1.Left]),
+		Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {
+			switch hm := henv.Payload.(type) {
+			case *ircv1.Left:
+				m := hm
+				_ = m
+				hctx.Send(henv.Next, &ircv1.Peers{Peers: []string{}}, runtime.WithIdentifiers(m.ConnId))
+			}
+		},
 		Nested: []runtime.Nested{
-			{Addr: "Channels/Delivery", Actor: Channels_Delivery()},
+			{Addr: "Channels/Delivery", New: Channels_Delivery},
 		},
 		New: func() runtime.Actor {
 			hstate := "Fresh"
