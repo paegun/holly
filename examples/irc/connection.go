@@ -27,26 +27,23 @@ const (
 	CloserAddr runtime.Addr = "CloseArbiter"
 )
 
-// Options tunes the server. Zero values mean the defaults.
+// Options tunes the server. Zero values leave the setting unset, so the default in the
+// holly source (Keepalive's Init) applies.
 type Options struct {
-	PingPeriod time.Duration // default 60s
-	MaxMissed  int           // consecutive silent periods before "Ping timeout", default 3
+	PingPeriod time.Duration // PING_PERIOD
+	MaxMissed  int           // MAX_MISSED
 }
 
-// env is the configuration Keepalive's Init reads, with the defaults filled in.
+// env is the environment Keepalive's Init reads: only what is set.
 func (o Options) env() runtime.Env {
-	o = o.withDefaults()
-	return runtime.Env{"PING_PERIOD": o.PingPeriod.String(), "MAX_MISSED": strconv.Itoa(o.MaxMissed)}
-}
-
-func (o Options) withDefaults() Options {
-	if o.PingPeriod <= 0 {
-		o.PingPeriod = 60 * time.Second
+	env := runtime.Env{}
+	if o.PingPeriod > 0 {
+		env["PING_PERIOD"] = o.PingPeriod.String()
 	}
-	if o.MaxMissed <= 0 {
-		o.MaxMissed = 3
+	if o.MaxMissed > 0 {
+		env["MAX_MISSED"] = strconv.Itoa(o.MaxMissed)
 	}
-	return o
+	return env
 }
 
 // Start spawns the IRC actors. The driver must be spawned at DriverAddr and told to

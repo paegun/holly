@@ -80,6 +80,7 @@ type checker struct {
 	file    string
 	pp      *protoPkg
 	state   map[string]*typ
+	envKeys map[string]bool // settings declared by `env`, which are read-only
 	locals  map[string]*typ // with-bindings and loop variables of the handler being checked
 	externs map[string]*externDecl
 	types   map[expr]*typ
@@ -483,6 +484,8 @@ func (c *checker) stmt(s stmt) {
 				c.fail(s.msg.p, "actor %s has no handler for %s", peer.path, s.msg.name)
 			}
 		}
+	case *envStmt:
+		c.fail(s.p, "env %s belongs at the top of Init, before any other statement", s.key)
 	case *cueStmt:
 		c.unify(s.after.position(), c.expr(s.after), tDur, "cue")
 		for _, b := range s.body {
@@ -546,7 +549,58 @@ func (c *checker) monitor(s *monitorStmt) {
 	}
 }
 
+// envDecl declares a setting. The runtime reads and converts it, so the type is one a string
+// can be read as, and a default is a literal.
+func (c *checker) envDecl(s *envStmt) {
+	if !isEnvKey(s.key) {
+		c.fail(s.p, "env %s: a setting is named like an environment variable, in capitals (PING_PERIOD)", s.key)
+	}
+	if c.envKeys[s.key] {
+		c.fail(s.p, "env %s is declared twice", s.key)
+	}
+	var t *typ
+	switch s.typeName {
+	case "string":
+		t = tString
+	case "bool":
+		t = tBool
+	case "int":
+		t = tInt
+	case "duration":
+		t = tDur
+	default:
+		c.fail(s.p, "env %s: a setting is a string, bool, int or duration, not %s", s.key, s.typeName)
+	}
+	if s.def != nil {
+		lit := s.def
+		if u, ok := lit.(*unitExpr); ok {
+			lit = u.x
+		}
+		if l, ok := lit.(*litExpr); !ok || (l.kind != tkInt && l.kind != tkString && l.kind != tkIdent) {
+			c.fail(s.def.position(), "env %s: a default is a literal", s.key)
+		}
+		c.unify(s.def.position(), c.expr(s.def), t, "default of env "+s.key)
+	}
+	c.state[s.key] = t
+	c.envKeys[s.key] = true
+}
+
+func isEnvKey(s string) bool {
+	if s == "" || s[0] < 'A' || s[0] > 'Z' {
+		return false
+	}
+	for _, r := range s {
+		if !(r == '_' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *checker) assign(s *assignStmt) {
+	if id, ok := s.lhs.(*identExpr); ok && c.envKeys[id.name] {
+		c.fail(id.p, "%s is a setting from the environment and cannot be assigned", id.name)
+	}
 	// `x = ...` in Init declares x.
 	if id, ok := s.lhs.(*identExpr); ok && s.op == "=" {
 		if id.name == c.h.varName {
@@ -619,7 +673,16 @@ func (c *checker) handler(h *handler, init bool) {
 	if h.guard != nil {
 		c.unify(h.guard.position(), c.expr(h.guard), tBool, "guard")
 	}
-	for _, s := range h.body {
+	body := h.body
+	for init && len(body) > 0 {
+		e, ok := body[0].(*envStmt)
+		if !ok {
+			break
+		}
+		c.envDecl(e)
+		body = body[1:]
+	}
+	for _, s := range body {
 		c.stmt(s)
 	}
 	for _, w := range h.with {
@@ -713,6 +776,9 @@ func statem(fname string, a *actor) {
 func statelessShape(fail func(pos, string, ...any), a *actor) {
 	if a.init != nil {
 		for _, s := range a.init.body {
+			if _, ok := s.(*envStmt); ok {
+				continue
+			}
 			if as, ok := s.(*assignStmt); !ok || as.op != "=" {
 				fail(s.position(), "Stateless %s: Init only assigns, which is how it reads its configuration", a.name)
 			}
@@ -896,7 +962,7 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 		statem(fname, a)
 		supervisor(fname, a, pp, peers, extActs)
 		store(fname, a, pp)
-		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, types: map[expr]*typ{}, externs: externs,
+		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, envKeys: map[string]bool{}, types: map[expr]*typ{}, externs: externs,
 			self: a, uses: map[string]bool{}, peers: peers, extActs: extActs, refs: map[*identExpr]string{},
 			seenSends: map[*msgLit]bool{}, seenReads: map[*fieldExpr]bool{}}
 		for _, u := range a.uses {
@@ -914,6 +980,9 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 		if a.init != nil {
 			c.handler(a.init, true)
 			for _, s := range a.init.body {
+				if es, ok := s.(*envStmt); ok {
+					order = append(order, es.key)
+				}
 				if as, ok := s.(*assignStmt); ok {
 					if id, ok := as.lhs.(*identExpr); ok && as.op == "=" {
 						order = append(order, id.name)

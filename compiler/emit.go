@@ -220,6 +220,13 @@ func (e *emitter) stmt(s stmt) {
 			return
 		}
 		e.p("hctx.Send(%s, %s)\n", e.expr(s.target), strings.Join(args, ", "))
+	case *envStmt:
+		fn := map[string]string{"string": "EnvString", "bool": "EnvBool", "int": "EnvInt", "duration": "EnvDuration"}[s.typeName]
+		args := fmt.Sprintf("henv, %q", s.key)
+		if s.def != nil {
+			args += ", " + e.expr(s.def)
+		}
+		e.p("%s = runtime.%s(%s)\n", ident(s.key), fn, args)
 	case *cueStmt:
 		for _, b := range s.body {
 			lit, opts := e.msgLit(b.msg)

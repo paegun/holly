@@ -106,9 +106,10 @@ What the grammar needed:
   state; `Options` builds the map and supplies the defaults. This replaces the `Options`
   closure with no new channel besides the message, and no global state. (I first built
   actor constructor parameters; they were a second configuration channel, so they went.)
-  Values are strings, so converting is an extern (`parseDuration`, `atoi`) that panics on a
-  bad value, which fails the spawn. Defaults live in Go; holly has no way to say "if
-  absent" without a handler per combination.
+  Values were strings, so converting was an extern (`parseDuration`, `atoi`) that panicked
+  on a bad value, and defaults lived in Go. **Superseded:** `env KEY type = default` at the
+  top of Init declares a typed setting; the runtime converts it, and the defaults are in the
+  holly source (see GLOSSARY, Settings).
 - **`group Held = A | B | ...`** and `(m : Held) when ...`: one handler per member sharing
   guard and body (so the body may only use envelope fields). The hand-written actor
   stashed, ignored after close and reset liveness with one catch-all closure over *every*

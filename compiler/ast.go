@@ -211,6 +211,14 @@ type (
 		msg    *msgLit
 		p      pos
 	}
+	// envStmt is `env KEY type = default` at the top of Init: a typed, read-only setting read
+	// from the environment. With no default the key is required.
+	envStmt struct {
+		key      string
+		typeName string
+		def      expr // nil when the key is required
+		p        pos
+	}
 	// cueStmt is `cue d { ! Msg{...} }`: the self-sends in the body are delivered after d,
 	// through the timeout queue.
 	cueStmt struct {
@@ -245,4 +253,5 @@ func (s *gotoStmt) position() pos     { return s.p }
 func (s *postponeStmt) position() pos { return s.p }
 func (s *stopStmt) position() pos     { return s.p }
 func (s *cueStmt) position() pos      { return s.p }
+func (s *envStmt) position() pos      { return s.p }
 func (s *monitorStmt) position() pos  { return s.p }

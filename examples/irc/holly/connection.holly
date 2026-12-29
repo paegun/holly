@@ -9,8 +9,6 @@ extern fold(string) string
 extern isChannel(string) bool
 extern firstWord(string) string
 extern joinNames(strings) string
-extern parseDuration(string) duration
-extern atoi(string) int
 
 // Everything a Connection handles except the replies that end a nick claim.
 group Held = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | Close | Reply | Raw | Joined

@@ -722,3 +722,30 @@ func TestAMonitorEndsWithItsWatcher(t *testing.T) {
 		t.Fatalf("told %d, dead %v: a watcher that has ended is not told, and nothing is sent to it", told, sim.Sys.DeadLetters())
 	}
 }
+
+func TestEnvReadersUseDefaultsConvertAndRejectWhatTheyCannotRead(t *testing.T) {
+	env := Env{"D": "90s", "N": "7", "B": "true", "S": "x", "BAD": "soon"}
+	if got := EnvDuration(env, "D", time.Second); got != 90*time.Second {
+		t.Errorf("duration = %v", got)
+	}
+	if got := EnvDuration(env, "ABSENT", time.Second); got != time.Second {
+		t.Errorf("default duration = %v", got)
+	}
+	if EnvInt(env, "N", 1) != 7 || EnvInt(env, "ABSENT", 3) != 3 || !EnvBool(env, "B", false) || EnvString(env, "S") != "x" {
+		t.Error("a typed setting is read wrong")
+	}
+	panics := func(f func()) (msg string) {
+		defer func() { msg = fmt.Sprint(recover()) }()
+		f()
+		return "no panic"
+	}
+	if m := panics(func() { EnvString(env, "ABSENT") }); m != "env ABSENT is required" {
+		t.Errorf("required: %s", m)
+	}
+	if m := panics(func() { EnvDuration(env, "BAD", time.Second) }); !strings.Contains(m, "env BAD") {
+		t.Errorf("bad duration: %s", m)
+	}
+	if m := panics(func() { EnvInt(env, "BAD", 1) }); !strings.Contains(m, "env BAD") {
+		t.Errorf("bad int: %s", m)
+	}
+}

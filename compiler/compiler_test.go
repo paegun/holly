@@ -774,3 +774,48 @@ actor U : Statem {
 		}
 	}
 }
+
+func TestCompileEnvSettingsAreTypedReadOnlyAndCapitalised(t *testing.T) {
+	src := header + `actor A {
+    (env : Init) {
+        env PING_PERIOD duration = 60 seconds
+        env MAX_MISSED int = 3
+        env NAME string
+        env LOUD bool = false
+        missed = 0
+    }
+    (m : CmdNick) when missed >= MAX_MISSED { cue PING_PERIOD { ! PingDue{ id: m.id } } }
+}`
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"PING_PERIOD time.Duration",
+		`PING_PERIOD = runtime.EnvDuration(henv, "PING_PERIOD", (60)*time.Second)`,
+		`MAX_MISSED = runtime.EnvInt(henv, "MAX_MISSED", 3)`,
+		`NAME = runtime.EnvString(henv, "NAME")`,
+		`LOUD = runtime.EnvBool(henv, "LOUD", false)`,
+		"hctx.CueSelf(PING_PERIOD,",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	cases := []struct{ name, body, want string }{
+		{"assigned", "(env : Init) { env N int = 1 }\n(m : CmdNick) { N = 2 }", "N is a setting from the environment and cannot be assigned"},
+		{"not at the top", "(env : Init) { x = 1\nenv N int = 1 }", "belongs at the top of Init"},
+		{"lower case", "(env : Init) { env period int = 1 }", "named like an environment variable"},
+		{"bad type", "(env : Init) { env N bytes }", "a string, bool, int or duration"},
+		{"default of another type", "(env : Init) { env N int = \"x\" }", "default of env N"},
+		{"default that is not a literal", "(env : Init) { env N int = 1 + 1 }", "a default is a literal"},
+		{"twice", "(env : Init) { env N int = 1\nenv N int = 2 }", "declared twice"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+"actor B {\n"+c.body+"\n}")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}

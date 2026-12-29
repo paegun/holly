@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -281,4 +283,63 @@ func Remove[T comparable](l []T, x T) []T {
 		}
 	}
 	return l
+}
+
+// The Env readers are what an Init handler's `env KEY type = default` compiles to. A key that
+// is absent takes the default, and with no default it is required. A value that cannot be read
+// as the type is a configuration error, so it panics and the actor fails at spawn.
+
+func envValue(env Env, key string, hasDefault bool) (string, bool) {
+	v, ok := env[key]
+	if !ok && !hasDefault {
+		panic(fmt.Errorf("env %s is required", key))
+	}
+	return v, ok
+}
+
+// EnvString reads a string setting; at most one default may be given.
+func EnvString(env Env, key string, def ...string) string {
+	if v, ok := envValue(env, key, len(def) > 0); ok {
+		return v
+	}
+	return def[0]
+}
+
+// EnvInt reads an int setting.
+func EnvInt(env Env, key string, def ...int) int {
+	v, ok := envValue(env, key, len(def) > 0)
+	if !ok {
+		return def[0]
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		panic(fmt.Errorf("env %s: %w", key, err))
+	}
+	return n
+}
+
+// EnvBool reads a bool setting.
+func EnvBool(env Env, key string, def ...bool) bool {
+	v, ok := envValue(env, key, len(def) > 0)
+	if !ok {
+		return def[0]
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		panic(fmt.Errorf("env %s: %w", key, err))
+	}
+	return b
+}
+
+// EnvDuration reads a duration setting written as a Go duration such as 90s.
+func EnvDuration(env Env, key string, def ...time.Duration) time.Duration {
+	v, ok := envValue(env, key, len(def) > 0)
+	if !ok {
+		return def[0]
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		panic(fmt.Errorf("env %s: %w", key, err))
+	}
+	return d
 }

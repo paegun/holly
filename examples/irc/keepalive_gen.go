@@ -17,27 +17,27 @@ func Keepalive() runtime.Keyed {
 			hstate := ""
 			_ = hstate
 			var (
-				ping_period time.Duration
-				max_missed  int
+				PING_PERIOD time.Duration
+				MAX_MISSED  int
 				missed      int
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
-					ping_period = parseDuration(henv["PING_PERIOD"])
-					max_missed = atoi(henv["MAX_MISSED"])
+					PING_PERIOD = runtime.EnvDuration(henv, "PING_PERIOD", (60)*time.Second)
+					MAX_MISSED = runtime.EnvInt(henv, "MAX_MISSED", 3)
 					missed = 0
 				},
 				Handlers: []runtime.Handler{
-					runtime.On(func(m *ircv1.PingDue, henv runtime.Envelope) bool { return ((missed + 1) >= max_missed) }, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
+					runtime.On(func(m *ircv1.PingDue, henv runtime.Envelope) bool { return ((missed + 1) >= MAX_MISSED) }, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.PingCause{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
 						missed += 1
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PING", Params: []string{serverHost()}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
-						hctx.CueSelf(ping_period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(PING_PERIOD, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnOpened, henv runtime.Envelope) {
-						hctx.CueSelf(ping_period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(PING_PERIOD, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Connection"), &ircv1.ConnOpened{Remote: m.Remote}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.FrameReceived, henv runtime.Envelope) {

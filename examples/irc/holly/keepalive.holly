@@ -4,8 +4,6 @@ messages irc.v1
 extern actor Codec
 extern actor Driver
 extern serverHost() string
-extern parseDuration(string) duration
-extern atoi(string) int
 
 // Keepalive is the liveness role of one connection, and the entry point for the driver's
 // events: Driver -> Keepalive -> Codec -> Connection. It owns the ping schedule, so the
@@ -18,24 +16,24 @@ actor Keepalive : Keyed {
     uses Connection
     uses CloseArbiter
 
-    // The environment holds PING_PERIOD (a Go duration) and MAX_MISSED, as strings.
+    // Settings come from the environment, and the defaults are here, not in Go.
     (env : Init) {
-        ping_period = parseDuration(env["PING_PERIOD"])
-        max_missed = atoi(env["MAX_MISSED"])
+        env PING_PERIOD duration = 60 seconds // silence before a PING
+        env MAX_MISSED  int      = 3          // silent periods in a row before "Ping timeout"
         missed = 0 // ping periods in a row with no inbound traffic
     }
 
-    (m : PingDue) when missed + 1 >= max_missed {
+    (m : PingDue) when missed + 1 >= MAX_MISSED {
         CloseArbiter ! PingCause{ id: m.id, next: Connection }
     }
     (m : PingDue) {
         missed += 1
         Codec ! Raw{ id: m.id, next: Driver, verb: "PING", params: [serverHost()] }
-        cue ping_period { ! PingDue{ id: m.id } }
+        cue PING_PERIOD { ! PingDue{ id: m.id } }
     }
 
     (m : ConnOpened) creates {
-        cue ping_period { ! PingDue{ id: m.id } }
+        cue PING_PERIOD { ! PingDue{ id: m.id } }
         Connection ! ConnOpened{ id: m.id, remote: m.remote }
     }
 

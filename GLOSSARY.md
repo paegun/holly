@@ -166,10 +166,20 @@ configuration and by message `identifiers`.
 ## Interop boundary
 
 `extern name(types) ret` declares a Go function that holly may call. It is the interop
-boundary: string handling and parsing that holly does not provide (for example `fold`,
-`parseDuration`) live in Go behind it. Types are `string`, `bool`, `int`, `address`,
+boundary: string handling and parsing that holly does not provide (for example `fold`)
+live in Go behind it. Types are `string`, `bool`, `int`, `address`,
 `duration`, `bytes` and `strings` (a list of string). Externs should not carry protocol
 structure. Addressing collaborators is not an extern: it is `uses`.
+
+## Settings
+
+`env KEY type = default` declares a setting at the top of the `(env : Init)` handler, which is
+where an actor reads its twelve-factor configuration. `KEY` is the environment variable name,
+in capitals; the type is `string`, `bool`, `int` or `duration`; the default is a literal
+(`60 seconds` for a duration). With no default the key is required. The runtime converts the
+string, and a missing required key or a value that cannot be read fails the actor at spawn.
+A setting is a read-only name in the actor's handlers. The defaults are in the holly source;
+the Go caller supplies only overrides.
 
 ## Lists, durations and operators
 

@@ -477,6 +477,21 @@ func (p *parser) cue(start token) stmt {
 	return s
 }
 
+// envDecl parses `env KEY type` and `env KEY type = default`, where a duration default may be
+// a count and unit such as `60 seconds`.
+func (p *parser) envDecl(start token) stmt {
+	key := p.ident("setting name")
+	s := &envStmt{key: key.text, typeName: p.ident("setting type").text, p: start.pos}
+	if p.acceptSym("=") {
+		s.def = p.expr()
+		if t := p.cur(); t.kind == tkIdent && timeUnits[t.text] != "" {
+			p.next()
+			s.def = &unitExpr{x: s.def, unit: timeUnits[t.text], p: t.pos}
+		}
+	}
+	return s
+}
+
 // monitor parses `monitor Target { ! Msg{...} }` and `monitor Target(key) { ! Msg{...} }`.
 func (p *parser) monitor(start token) stmt {
 	name := p.ident("actor name")
@@ -509,6 +524,10 @@ func (p *parser) stmt() stmt {
 	if p.isWord("monitor") && p.toks[p.i+1].kind == tkIdent {
 		p.next()
 		return p.monitor(start)
+	}
+	if p.isWord("env") && p.toks[p.i+1].kind == tkIdent && p.toks[p.i+2].kind == tkIdent {
+		p.next()
+		return p.envDecl(start)
 	}
 	if p.isWord("postpone") && p.endsStmt(p.i+1) {
 		p.next()
@@ -682,7 +701,8 @@ func (p *parser) primary() expr {
 		if t.text == "true" || t.text == "false" {
 			return &litExpr{kind: tkIdent, val: t.text, p: t.pos}
 		}
-		if isUpper(t.text) && p.isSym("{") {
+		// An all-capitals name is a setting, as in `cue PING_PERIOD {`, never a message.
+		if isUpper(t.text) && !isEnvKey(t.text) && p.isSym("{") {
 			return p.msgBody(t)
 		}
 		if isUpper(t.text) && p.isSym("/") {
