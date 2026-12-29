@@ -12,7 +12,7 @@ func Departure() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.ConnAborted]),
 		New: func() runtime.Actor {
-			hstate := "Leaving"
+			hstate := ""
 			_ = hstate
 			var (
 				waiting     int
@@ -28,15 +28,10 @@ func Departure() runtime.Keyed {
 					told = []string{}
 				},
 				Handlers: []runtime.Handler{
-					runtime.On(func(m *ircv1.Depart, henv runtime.Envelope) bool {
-						if hstate != "Leaving" {
-							return false
-						}
-						return (len(m.Channels) == 0)
-					}, func(hctx *runtime.Ctx, m *ircv1.Depart, henv runtime.Envelope) {
+					runtime.On(func(m *ircv1.Depart, henv runtime.Envelope) bool { return (len(m.Channels) == 0) }, func(hctx *runtime.Ctx, m *ircv1.Depart, henv runtime.Envelope) {
 						hctx.Stop()
 					}),
-					runtime.On(func(m *ircv1.Depart, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.Depart, henv runtime.Envelope) {
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Depart, henv runtime.Envelope) {
 						waiting = len(m.Channels)
 						gone_nick = m.Nick
 						gone_reason = m.Reason
@@ -45,22 +40,17 @@ func Departure() runtime.Keyed {
 							hctx.Send(runtime.Addr("Channels"), &ircv1.Left{ConnId: henv.ID()}, runtime.WithIdentifiers(c), runtime.WithNext(runtime.Addr("Departure")))
 						}
 					}),
-					runtime.On(func(m *ircv1.ConnAborted, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.ConnAborted, henv runtime.Envelope) {
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnAborted, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.GetConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")))
 					}),
-					runtime.On(func(m *ircv1.ConnMissing, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.ConnMissing, henv runtime.Envelope) {
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnMissing, henv runtime.Envelope) {
 						hctx.Stop()
 					}),
-					runtime.On(func(m *ircv1.ConnRecord, henv runtime.Envelope) bool {
-						if hstate != "Leaving" {
-							return false
-						}
-						return (len(m.Channels) == 0)
-					}, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
+					runtime.On(func(m *ircv1.ConnRecord, henv runtime.Envelope) bool { return (len(m.Channels) == 0) }, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Stop()
 					}),
-					runtime.On(func(m *ircv1.ConnRecord, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnRecord, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.DeleteConn{}, runtime.WithIdentifiers(henv.ID()))
 						waiting = len(m.Channels)
 						gone_nick = m.Nick
@@ -70,37 +60,27 @@ func Departure() runtime.Keyed {
 							hctx.Send(runtime.Addr("Channels"), &ircv1.Left{ConnId: henv.ID()}, runtime.WithIdentifiers(c), runtime.WithNext(runtime.Addr("Departure")))
 						}
 					}),
-					runtime.On(func(m *ircv1.Peers, henv runtime.Envelope) bool {
-						if hstate != "Leaving" {
-							return false
-						}
-						return (waiting == 1)
-					}, func(hctx *runtime.Ctx, m *ircv1.Peers, henv runtime.Envelope) {
+					runtime.On(func(m *ircv1.Peers, henv runtime.Envelope) bool { return (waiting == 1) }, func(hctx *runtime.Ctx, m *ircv1.Peers, henv runtime.Envelope) {
 						for _, p := range m.Peers {
 							_ = p
 							hctx.SendSelf(&ircv1.QuitNotice{To: p, Gone: henv.ID(), Nick: gone_nick, Reason: gone_reason}, runtime.WithIdentifiers(henv.ID()))
 						}
 						hctx.SendSelf(&ircv1.Finished{}, runtime.WithIdentifiers(henv.ID()))
 					}),
-					runtime.On(func(m *ircv1.Peers, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.Peers, henv runtime.Envelope) {
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Peers, henv runtime.Envelope) {
 						waiting -= 1
 						for _, p := range m.Peers {
 							_ = p
 							hctx.SendSelf(&ircv1.QuitNotice{To: p, Gone: henv.ID(), Nick: gone_nick, Reason: gone_reason}, runtime.WithIdentifiers(henv.ID()))
 						}
 					}),
-					runtime.On(func(m *ircv1.QuitNotice, henv runtime.Envelope) bool {
-						if hstate != "Leaving" {
-							return false
-						}
-						return runtime.Contains(told, m.To)
-					}, func(hctx *runtime.Ctx, m *ircv1.QuitNotice, henv runtime.Envelope) {
+					runtime.On(func(m *ircv1.QuitNotice, henv runtime.Envelope) bool { return runtime.Contains(told, m.To) }, func(hctx *runtime.Ctx, m *ircv1.QuitNotice, henv runtime.Envelope) {
 					}),
-					runtime.On(func(m *ircv1.QuitNotice, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.QuitNotice, henv runtime.Envelope) {
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.QuitNotice, henv runtime.Envelope) {
 						told = append(told, m.To)
 						hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Nick, Verb: "QUIT", Params: []string{m.Reason}}, runtime.WithIdentifiers(m.To))
 					}),
-					runtime.On(func(m *ircv1.Finished, henv runtime.Envelope) bool { return hstate == "Leaving" }, func(hctx *runtime.Ctx, m *ircv1.Finished, henv runtime.Envelope) {
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Finished, henv runtime.Envelope) {
 						hctx.Stop()
 					}),
 				},

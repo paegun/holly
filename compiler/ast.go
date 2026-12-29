@@ -24,6 +24,10 @@ type externActor struct {
 	pos  pos
 }
 
+// keyed reports whether the actor has one instance per key: a Keyed, or a Statem, which is a
+// Keyed with states.
+func (a *actor) keyed() bool { return a != nil && (a.archetype == "Keyed" || a.archetype == "Statem") }
+
 type actor struct {
 	name      string
 	path      string // Name, or Parent/Name when nested

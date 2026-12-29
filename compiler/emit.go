@@ -348,7 +348,7 @@ func (e *emitter) actor(a *actor) {
 		return
 	}
 	fn := goName(a.path)
-	statem := a.archetype == "Statem"
+	statem := a.keyed()
 	if statem {
 		var creates []string
 		for _, h := range a.handlers {

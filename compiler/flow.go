@@ -90,7 +90,7 @@ func flowSend(s *sendSite, to *actor, readsNext, readsID *readSite, ck *checked)
 			return fail("%s is sent to store %s without next:, where it replies", s.lit.name, to.path)
 		}
 	}
-	keyed := to.archetype == "Statem" && !s.self
+	keyed := to.keyed() && !s.self
 	if readsID == nil && !keyed {
 		return nil
 	}

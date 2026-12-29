@@ -136,7 +136,7 @@ a judgement is marked **Hypothesis**.
 
 | | Statem | Supervisor | Store | Coordinator |
 | --- | --- | --- | --- | --- |
-| IRC actors | `Connection`, `Keepalive`, `CloseArbiter`, `NickRegistry`, `Channels`, `Departure` | `ConnSupervisor` | `ConnState` | none (was `Channels/Delivery`, now a plain actor) |
+| IRC actors | `Connection`, `CloseArbiter`, `NickRegistry`, `Channels` (Statem); `Keepalive`, `Departure` (Keyed) | `ConnSupervisor` | `ConnState` | none (was `Channels/Delivery`, now a plain actor) |
 | Declares | `initial`, `state`, `creates`, `goto`, `postpone`, `stop` | `starts`, `entry`, `child X stop: A crash: B`, `abort` | `value`, `get`/`missing`, `delete`, `scan`/`done`, `index` | nothing |
 | Handlers | yes, per state | none | none | yes |
 | What the compiler and runtime enforce | keyed routing by one identifier; per-key instances; dead letters for a missing key; creation-after-end warnings; lifecycle check | atomic child start, reverse-order stop, crash policy, abort messages, children must be keyed Statems | `id:` and `next:` on sends, reply shapes, index fields, a `Backend` seam | nothing: it is a plain actor |
@@ -170,9 +170,9 @@ a judgement is marked **Hypothesis**.
   use it only for the key. The IRC protocol needed the first idea in all six and the second
   in four. **Hypothesis, shared by the user:** they are separable, and a keyed actor without
   states would be an honest archetype for those two. **Decided (user): it is `Keyed`, a
-  separate archetype that `Statem` implies**, not a modifier such as `keyed actor`. Not
-  built: `Departure` and `Keepalive` would become `: Keyed`, and a Statem keeps its states on
-  top of the key. Names weighed: Cell, Lane, Tenant, Lease, Spawned, PerKey and Mortal. The
+  separate archetype that `Statem` implies**, not a modifier such as `keyed actor`. **Built:**
+  `Departure` and `Keepalive` are `: Keyed` (their single `state` block is gone), and a
+  Statem keeps its states on top of the key. Names weighed: Cell, Lane, Tenant, Lease, Spawned, PerKey and Mortal. The
   user rejected *Entity* (Orleans' word, which implies domain data persistence) and
   *Instance* (it reads as object-oriented), and found *Spawn* OTP-adjacent but perhaps
   conveying more than it should. OTP's gen_statem has no key (an instance is a process, and
@@ -304,3 +304,13 @@ Coordinator; it stays speculative until something needs a contract.
    two-crash runs; whether a keyed actor without states should exist, and what to call it;
    whether Coordinator ever gets a contract; making the write to a store automatic or checkable; and a store used
    with a real index.
+
+### Keyed, built
+
+`actor X : Keyed` is a keyed actor with no states: `creates` and `stop` and routing by one
+identifier, as in a Statem; `initial`, `state`, `goto` and `postpone` stay Statem-only. The
+compiler's `actor.keyed()` is true of both, so routing, the flow check, the monitor check,
+the lifecycle (creation-after-end) check and supervision treat them alike. A Keyed needs a
+`creates` handler. `Departure` and `Keepalive` moved to it; their generated code lost the
+state guards (`departure_gen.go` and `keepalive_gen.go` are about 25 lines shorter), and the
+full suite passes unchanged, including the crash table and the supervisor checks.

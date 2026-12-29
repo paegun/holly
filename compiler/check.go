@@ -475,7 +475,9 @@ func (c *checker) stmt(s stmt) {
 	case *postponeStmt:
 		c.statemOnly(s.p, "postpone")
 	case *stopStmt:
-		c.statemOnly(s.p, "stop")
+		if !c.self.keyed() {
+			c.fail(s.p, "stop is for a Keyed or Statem actor (declare it `actor %s : Keyed`)", c.self.name)
+		}
 	case *assignStmt:
 		c.assign(s)
 	case *forStmt:
@@ -504,7 +506,7 @@ func (c *checker) monitor(s *monitorStmt) {
 	if path == "" {
 		c.fail(id.p, "monitor target %s must be an actor", id.name)
 	}
-	keyed := c.peers[path] != nil && c.peers[path].archetype == "Statem"
+	keyed := c.peers[path].keyed()
 	switch {
 	case keyed && s.key == nil:
 		c.fail(id.p, "%s is keyed: monitor %s(key) names the instance", path, id.name)
@@ -632,13 +634,16 @@ func statem(fname string, a *actor) {
 	creates := false
 	for _, h := range a.handlers {
 		creates = creates || h.creates
-		if h.creates && a.archetype != "Statem" {
-			fail(h.pos, "creates is for a Statem actor, which has one instance per key")
+		if h.creates && !a.keyed() {
+			fail(h.pos, "creates is for a Keyed or Statem actor, which has one instance per key")
 		}
 	}
 	if a.archetype != "Statem" {
 		if len(a.states) > 0 || a.initial != "" {
 			fail(a.pos, "states are for a Statem actor (declare it `actor %s : Statem`)", a.name)
+		}
+		if a.archetype == "Keyed" && !creates {
+			fail(a.pos, "Keyed %s has no handler marked `creates`, so no instance could ever start", a.name)
 		}
 		return
 	}
@@ -681,8 +686,8 @@ func supervisor(fname string, a *actor, pp *protoPkg, peers map[string]*actor, e
 	for _, c := range s.children {
 		child, ok := peers[c.name]
 		switch {
-		case !ok || child.archetype != "Statem":
-			fail(c.pos, "child %s must be a keyed (Statem) actor of the program", c.name)
+		case !ok || !child.keyed():
+			fail(c.pos, "child %s must be a keyed (Keyed or Statem) actor of the program", c.name)
 		case seen[c.name]:
 			fail(c.pos, "child %s is listed twice", c.name)
 		case c.name == a.name:

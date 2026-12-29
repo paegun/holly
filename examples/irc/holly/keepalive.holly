@@ -12,13 +12,11 @@ extern atoi(string) int
 // rule "any inbound traffic proves liveness" is written once, where the traffic arrives,
 // and Connection knows nothing of pings. A reset is applied as the event is dequeued, ahead
 // of any PingDue queued behind it.
-actor Keepalive : Statem {
+actor Keepalive : Keyed {
     uses Codec
     uses Driver
     uses Connection
     uses CloseArbiter
-
-    initial Watching
 
     // The environment holds PING_PERIOD (a Go duration) and MAX_MISSED, as strings.
     (env : Init) {
@@ -27,15 +25,13 @@ actor Keepalive : Statem {
         missed = 0 // ping periods in a row with no inbound traffic
     }
 
-    state Watching {
-        (m : PingDue) when missed + 1 >= max_missed {
-            CloseArbiter ! PingCause{ id: m.id, next: Connection }
-        }
-        (m : PingDue) {
-            missed += 1
-            Codec ! Raw{ id: m.id, next: Driver, verb: "PING", params: [serverHost()] }
-            cue ping_period { ! PingDue{ id: m.id } }
-        }
+    (m : PingDue) when missed + 1 >= max_missed {
+        CloseArbiter ! PingCause{ id: m.id, next: Connection }
+    }
+    (m : PingDue) {
+        missed += 1
+        Codec ! Raw{ id: m.id, next: Driver, verb: "PING", params: [serverHost()] }
+        cue ping_period { ! PingDue{ id: m.id } }
     }
 
     (m : ConnOpened) creates {

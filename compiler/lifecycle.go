@@ -114,7 +114,7 @@ func lifecycle(order []*checkedFile, peers map[string]*actor) []Warning {
 	var out []Warning
 	for _, p := range paths {
 		k := peers[p]
-		if k.archetype != "Statem" || supervised[k.path] {
+		if !k.keyed() || supervised[k.path] {
 			continue
 		}
 		creates, ends := map[string]bool{}, map[string]bool{}

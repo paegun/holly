@@ -186,6 +186,33 @@ func TestCompileRejectsBadDomains(t *testing.T) {
 	}
 }
 
+func TestCompileKeyedIsAKeyedActorWithoutStates(t *testing.T) {
+	out, err := Compile("a.holly", header+`actor K : Keyed {
+    (m : CmdNick) creates { }
+    (m : Close) { stop }
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"func K() runtime.Keyed", "Creates: runtime.AnyOf(runtime.Is[*ircv1.CmdNick])"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	cases := []struct{ name, actor, want string }{
+		{"no creates", "actor A : Keyed { (m : Close) { stop } }", "Keyed A has no handler marked `creates`"},
+		{"states", "actor A : Keyed { initial X\n state X { (m : Close) creates {} } }", "states are for a Statem"},
+		{"goto", "actor A : Keyed { (m : Close) creates { goto X } }", "goto is for a Statem"},
+		{"stop in a plain actor", "actor A { (m : Close) { stop } }", "stop is for a Keyed or Statem"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+c.actor)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestCompileRejectsBadStatems(t *testing.T) {
 	cases := []struct{ name, actor, want string }{
 		{"state outside a Statem", "actor A { state X { (m : Close) {} } }", "states are for a Statem"},
@@ -564,7 +591,7 @@ actor P { (m : Close) { } }
 	cases := []struct{ name, body, want string }{
 		{"no starts", "entry K\n child K stop: stop_all crash: stop_all", "needs `starts Msg`"},
 		{"no entry", "starts ConnOpened\n child K stop: stop_all crash: stop_all", "needs `entry Child`"},
-		{"entry not a child", "starts ConnOpened\n entry K\n child P stop: ignore crash: ignore", "must be a keyed (Statem) actor"},
+		{"entry not a child", "starts ConnOpened\n entry K\n child P stop: ignore crash: ignore", "must be a keyed (Keyed or Statem) actor"},
 		{"unknown message", "starts Nope\n entry K\n child K stop: stop_all crash: stop_all", "not a message"},
 		{"duplicate child", "starts ConnOpened\n entry K\n child K stop: ignore crash: ignore\n child K stop: ignore crash: ignore", "listed twice"},
 		{"bad action", "starts ConnOpened\n entry K\n child K stop: explode crash: ignore", "unknown action explode"},

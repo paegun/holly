@@ -14,7 +14,7 @@ func Keepalive() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.ConnOpened]),
 		New: func() runtime.Actor {
-			hstate := "Watching"
+			hstate := ""
 			_ = hstate
 			var (
 				ping_period time.Duration
@@ -28,15 +28,10 @@ func Keepalive() runtime.Keyed {
 					missed = 0
 				},
 				Handlers: []runtime.Handler{
-					runtime.On(func(m *ircv1.PingDue, henv runtime.Envelope) bool {
-						if hstate != "Watching" {
-							return false
-						}
-						return ((missed + 1) >= max_missed)
-					}, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
+					runtime.On(func(m *ircv1.PingDue, henv runtime.Envelope) bool { return ((missed + 1) >= max_missed) }, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.PingCause{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 					}),
-					runtime.On(func(m *ircv1.PingDue, henv runtime.Envelope) bool { return hstate == "Watching" }, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
 						missed += 1
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PING", Params: []string{serverHost()}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 						hctx.CueSelf(ping_period, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))

@@ -5,12 +5,10 @@ messages irc.v1
 // [connId]). It leaves every channel the connection was in, collects who remains in each,
 // and tells each of those peers once, however many channels they shared. It ends when the
 // last channel has answered and the notices are out.
-actor Departure : Statem {
+actor Departure : Keyed {
     uses Channels
     uses Connection
     uses ConnState
-
-    initial Leaving
 
     (_ : Init) {
         waiting = 0 // channels yet to answer
@@ -19,61 +17,59 @@ actor Departure : Statem {
         told = []   // peers already told
     }
 
-    state Leaving {
-        (m : Depart) creates when #m.channels = 0 {
-            stop
+    (m : Depart) creates when #m.channels = 0 {
+        stop
+    }
+    (m : Depart) creates {
+        waiting = #m.channels
+        gone_nick = m.nick
+        gone_reason = m.reason
+        c \in m.channels {
+            Channels ! Left{ id: c, conn_id: m.id, next: Departure }
         }
-        (m : Depart) creates {
-            waiting = #m.channels
-            gone_nick = m.nick
-            gone_reason = m.reason
-            c \in m.channels {
-                Channels ! Left{ id: c, conn_id: m.id, next: Departure }
-            }
+    }
+    // The connection ended in a crash, so it could not say who it was. ConnState holds
+    // what it last knew, and Departure leaves for it from that.
+    (m : ConnAborted) creates {
+        ConnState ! GetConn{ id: m.id, next: Departure }
+    }
+    (m : ConnMissing) {
+        stop
+    }
+    (m : ConnRecord) when #m.channels = 0 {
+        ConnState ! DeleteConn{ id: m.id }
+        stop
+    }
+    (m : ConnRecord) {
+        ConnState ! DeleteConn{ id: m.id }
+        waiting = #m.channels
+        gone_nick = m.nick
+        gone_reason = "Internal error"
+        c \in m.channels {
+            Channels ! Left{ id: c, conn_id: m.id, next: Departure }
         }
-        // The connection ended in a crash, so it could not say who it was. ConnState holds
-        // what it last knew, and Departure leaves for it from that.
-        (m : ConnAborted) creates {
-            ConnState ! GetConn{ id: m.id, next: Departure }
+    }
+    // The last answer is followed by Finished, which queues behind the notices it makes.
+    (m : Peers) when waiting = 1 {
+        p \in m.peers {
+            ! QuitNotice{ id: m.id, to: p, gone: m.id, nick: gone_nick, reason: gone_reason }
         }
-        (m : ConnMissing) {
-            stop
+        ! Finished{ id: m.id }
+    }
+    (m : Peers) {
+        waiting -= 1
+        p \in m.peers {
+            ! QuitNotice{ id: m.id, to: p, gone: m.id, nick: gone_nick, reason: gone_reason }
         }
-        (m : ConnRecord) when #m.channels = 0 {
-            ConnState ! DeleteConn{ id: m.id }
-            stop
-        }
-        (m : ConnRecord) {
-            ConnState ! DeleteConn{ id: m.id }
-            waiting = #m.channels
-            gone_nick = m.nick
-            gone_reason = "Internal error"
-            c \in m.channels {
-                Channels ! Left{ id: c, conn_id: m.id, next: Departure }
-            }
-        }
-        // The last answer is followed by Finished, which queues behind the notices it makes.
-        (m : Peers) when waiting = 1 {
-            p \in m.peers {
-                ! QuitNotice{ id: m.id, to: p, gone: m.id, nick: gone_nick, reason: gone_reason }
-            }
-            ! Finished{ id: m.id }
-        }
-        (m : Peers) {
-            waiting -= 1
-            p \in m.peers {
-                ! QuitNotice{ id: m.id, to: p, gone: m.id, nick: gone_nick, reason: gone_reason }
-            }
-        }
-        // A peer sharing several channels with the departing connection hears one QUIT.
-        (m : QuitNotice) when m.to \in told {
-        }
-        (m : QuitNotice) {
-            told += m.to
-            Connection ! Raw{ id: m.to, prefix: m.nick, verb: "QUIT", params: [m.reason] }
-        }
-        (m : Finished) {
-            stop
-        }
+    }
+    // A peer sharing several channels with the departing connection hears one QUIT.
+    (m : QuitNotice) when m.to \in told {
+    }
+    (m : QuitNotice) {
+        told += m.to
+        Connection ! Raw{ id: m.to, prefix: m.nick, verb: "QUIT", params: [m.reason] }
+    }
+    (m : Finished) {
+        stop
     }
 }
