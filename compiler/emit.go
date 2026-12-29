@@ -386,6 +386,10 @@ func (e *emitter) actor(a *actor) {
 		e.p("hstate := %q\n_ = hstate\n", a.initial)
 	} else {
 		e.p("// %s is compiled from %s.\nfunc %s() runtime.Actor {\n", fn, e.src, fn)
+		if a.stateless() {
+			// Made again by the runtime after a crash, so what Init assigns is read again.
+			e.p("return runtime.Stateless(func() runtime.Actor {\n")
+		}
 	}
 	if len(e.ck.order) > 0 {
 		e.p("var (\n")
@@ -395,9 +399,6 @@ func (e *emitter) actor(a *actor) {
 		e.p(")\n")
 	}
 	e.p("return runtime.Actor{\n")
-	if a.stateless() {
-		e.p("Restart: %s,\n", fn)
-	}
 	owns := len(a.children) > 0 && !statem
 	if a.init != nil || owns {
 		e.p("Init: func(hctx *runtime.Ctx, henv runtime.Env) {\n")
@@ -436,6 +437,10 @@ func (e *emitter) actor(a *actor) {
 	}
 	if statem {
 		e.p("},\n}\n},\n}\n}\n\n")
+		return
+	}
+	if a.stateless() {
+		e.p("},\n}\n})\n}\n\n")
 		return
 	}
 	e.p("},\n}\n}\n\n")

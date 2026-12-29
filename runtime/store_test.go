@@ -32,6 +32,7 @@ func connStore(t *testing.T, opts ...StoreOption) (*Sim, *[]string) {
 		}),
 		On(nil, func(c *Ctx, m *ircv1.ConnMissing, env Envelope) { got = append(got, "missing "+env.ID()) }),
 		On(nil, func(c *Ctx, m *ircv1.ScanDone, env Envelope) { got = append(got, "done "+env.ID()) }),
+		On(nil, func(c *Ctx, m *ircv1.ConnFailed, env Envelope) { got = append(got, "failed "+env.ID()) }),
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -109,5 +110,28 @@ func TestStoreUsesTheBackendItIsGiven(t *testing.T) {
 	b.Scan("", "", func(k string, _ []byte) bool { keys = append(keys, k); return true })
 	if want := "i/by_channel/#a\x00c1 i/by_nick/ann\x00c1 p/c1"; strings.Join(keys, " ") != want {
 		t.Errorf("keyspace %q, want %q", strings.Join(keys, " "), want)
+	}
+}
+
+func TestStoreCrashKeepsItsRecordsAndLeavesAFailedPutUnapplied(t *testing.T) {
+	b := NewMemBackend()
+	sim, got := connStore(t, WithBackend(b))
+	put(sim, "c1", "ann", "#a")
+	// A NUL byte in an indexed value makes the store panic, after the old entries would have
+	// been deleted by a put that did not check first.
+	sim.Sys.Send(Envelope{Sender: "Probe", Receiver: "Conns", Identifiers: []string{"c1"},
+		Payload: &ircv1.ConnRecord{Nick: "bob", Channels: []string{"#x\x00"}}, Failed: &ircv1.ConnFailed{}})
+	sim.RunUntilIdle()
+	if n := len(sim.Sys.Crashes()); n != 1 {
+		t.Fatalf("%d crashes, want 1", n)
+	}
+	ask(sim, "c1", &ircv1.GetConn{})
+	var keys []string
+	b.Scan("", "", func(k string, _ []byte) bool { keys = append(keys, k); return true })
+	if want := "i/by_channel/#a\x00c1 i/by_nick/ann\x00c1 p/c1"; strings.Join(keys, " ") != want {
+		t.Errorf("keyspace %q, want %q", strings.Join(keys, " "), want)
+	}
+	if want := []string{"failed c1", "c1=ann[#a]"}; !reflect.DeepEqual(*got, want) {
+		t.Errorf("got %v, want %v: the store should have come back with its records", *got, want)
 	}
 }

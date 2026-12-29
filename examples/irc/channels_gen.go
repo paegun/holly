@@ -141,20 +141,21 @@ func Channels() runtime.Keyed {
 
 // Channels_Delivery is compiled from channels.holly.
 func Channels_Delivery() runtime.Actor {
-	return runtime.Actor{
-		Restart: Channels_Delivery,
-		Handlers: []runtime.Handler{
-			runtime.On(func(m *ircv1.Deliver, henv runtime.Envelope) bool { return (m.To == m.Except) }, func(hctx *runtime.Ctx, m *ircv1.Deliver, henv runtime.Envelope) {
-			}),
-			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Deliver, henv runtime.Envelope) {
-				hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params}, runtime.WithIdentifiers(m.To))
-			}),
-			runtime.On(func(m *ircv1.PartNotice, henv runtime.Envelope) bool { return (m.Reason == "") }, func(hctx *runtime.Ctx, m *ircv1.PartNotice, henv runtime.Envelope) {
-				hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Nick, Verb: "PART", Params: []string{m.Channel}}, runtime.WithIdentifiers(m.To))
-			}),
-			runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PartNotice, henv runtime.Envelope) {
-				hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Nick, Verb: "PART", Params: []string{m.Channel, m.Reason}}, runtime.WithIdentifiers(m.To))
-			}),
-		},
-	}
+	return runtime.Stateless(func() runtime.Actor {
+		return runtime.Actor{
+			Handlers: []runtime.Handler{
+				runtime.On(func(m *ircv1.Deliver, henv runtime.Envelope) bool { return (m.To == m.Except) }, func(hctx *runtime.Ctx, m *ircv1.Deliver, henv runtime.Envelope) {
+				}),
+				runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Deliver, henv runtime.Envelope) {
+					hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params}, runtime.WithIdentifiers(m.To))
+				}),
+				runtime.On(func(m *ircv1.PartNotice, henv runtime.Envelope) bool { return (m.Reason == "") }, func(hctx *runtime.Ctx, m *ircv1.PartNotice, henv runtime.Envelope) {
+					hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Nick, Verb: "PART", Params: []string{m.Channel}}, runtime.WithIdentifiers(m.To))
+				}),
+				runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PartNotice, henv runtime.Envelope) {
+					hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Nick, Verb: "PART", Params: []string{m.Channel, m.Reason}}, runtime.WithIdentifiers(m.To))
+				}),
+			},
+		}
+	})
 }

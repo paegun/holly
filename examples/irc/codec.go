@@ -91,12 +91,16 @@ func formatRaw(m *ircv1.Raw) []byte {
 	return []byte(":" + prefix + " " + m.Verb + formatParams(m.Params))
 }
 
-// Codec translates between frames and command messages. It has no state, which is what
-// Restart says: a crash starts it again and loses only the frame being handled, as a
-// holly `Stateless` actor would. Replies go to the actor named in next, which the sender
+// Codec translates between frames and command messages. It has no state, so it is
+// Stateless: a crash starts it again and loses only the frame being handled, as for a holly
+// `Stateless` actor. Replies go to the actor named in next, which the sender
 // sets, so the codec needs no addresses.
 func Codec() runtime.Actor {
-	return runtime.Actor{Restart: Codec, Handlers: []runtime.Handler{
+	return runtime.Stateless(func() runtime.Actor { return codec() })
+}
+
+func codec() runtime.Actor {
+	return runtime.Actor{Handlers: []runtime.Handler{
 		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.FrameReceived, env runtime.Envelope) {
 			if cmd := parse(m.Frame); cmd != nil {
 				c.Send(env.Next, cmd, runtime.WithIdentifiers(env.Identifiers...))

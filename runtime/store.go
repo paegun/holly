@@ -114,7 +114,13 @@ func Store(spec StoreSpec, opts ...StoreOption) Actor {
 	if cfg.backend == nil {
 		cfg.backend = NewMemBackend()
 	}
+	// The data is in the backend, not in the actor, so a crash makes the actor again over
+	// the same backend and every record is kept.
 	b := cfg.backend
+	return Stateless(func() Actor { return newStore(spec, b) })
+}
+
+func newStore(spec StoreSpec, b Backend) Actor {
 	vd := spec.Value.ProtoReflect().Descriptor()
 	fields := map[string]protoreflect.FieldDescriptor{}
 	for _, ix := range spec.Indexes {
@@ -171,17 +177,22 @@ func Store(spec StoreSpec, opts ...StoreOption) Actor {
 		if strings.Contains(key, "\x00") {
 			panic("store: a key may not hold a NUL byte")
 		}
+		// Everything that can panic happens before the first write, so a crash in a put
+		// leaves the store as it was.
+		var stale []string
 		if old, ok := load(key); ok {
-			for _, e := range entries(old, key) {
-				b.Delete(e)
-			}
+			stale = entries(old, key)
 		}
 		raw, err := marshal.Marshal(m)
 		if err != nil {
 			panic(fmt.Sprintf("store: %v", err))
 		}
+		fresh := entries(m, key)
+		for _, e := range stale {
+			b.Delete(e)
+		}
 		b.Put(primary+key, raw)
-		for _, e := range entries(m, key) {
+		for _, e := range fresh {
 			b.Put(e, nil)
 		}
 	}

@@ -424,7 +424,7 @@ func TestStatelessActorChangesNothingAfterInitAndRestartsInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(out["a.holly"]), "Restart: Relay,") {
+	if !strings.Contains(string(out["a.holly"]), "runtime.Stateless(func() runtime.Actor") {
 		t.Errorf("a Stateless actor is not made restartable:\n%s", out["a.holly"])
 	}
 	cases := []struct{ name, body, want string }{

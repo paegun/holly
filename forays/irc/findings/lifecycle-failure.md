@@ -305,14 +305,14 @@ crashed, and the queued ones that did not start a new instance).
   an actor held state, so restart-in-place was a convention. `actor Delivery : Stateless`
   is checked: `Init` only assigns (it reads configuration, which a restart reads again), and
   handlers only send: no assignment to state, no `cue`, no `monitor`, no states. The compiler
-  emits `Restart: Delivery` and the runtime restarts any such actor after a handler crash
+  emits `runtime.Stateless(func() ...)` and the runtime restarts any such actor after a handler crash
   (not an `Init` crash, which a restart would repeat). It is not special to nesting: a top
   level `Stateless` restarts the same way. The reverse rule closes the gap this found: a
   nested actor of a keyed owner is shared by every instance, so it must be `Stateless` or
   the compiler rejects it. Not covered: monitors of a restarted actor are not told, as its
   address continues.
 - **`Codec` restarts.** It is the only other IRC actor without state, but it is hand-written
-  Go, so the compiler cannot check it: it sets `Restart: Codec` by hand. Its crash-table row
+  Go, so the compiler cannot check it: it calls `runtime.Stateless` by hand. Its crash-table row
   still exhausts with nothing left behind, now in 395,765 runs (237,088 before), because the
   connection carries on after losing the one frame. Every other IRC actor is keyed or a
   runtime actor and keeps per-key state, so none is a `Stateless` candidate.
@@ -345,6 +345,20 @@ crashed, and the queued ones that did not start a new instance).
   seed 1 without it). A delete is different: `Connection` and most of `Departure`'s deletes
   are followed at once by `stop`, so a notice would have nowhere to go; only the delete in
   `Departure`'s `ConnRecord` handler, which goes on, sets `failed: ConnDeleteFailed{}`, and
-  all it can do is carry on, as nothing else would free that record. Not covered: the
-  store does not come back after a crash, and `Backend` still has no error return, which
-  belongs to the durable foray.
+  all it can do is carry on, as nothing else would free that record.
+- **The store comes back.** A `Store` is a `Stateless` actor whose state is its `Backend`, so
+  a crash makes it again over the same backend: records are kept, queued requests are
+  answered, and only the crashing one is lost, with its `failed:` notice. `put` now works out
+  everything that can panic before its first write, so a crash in a put leaves the store as
+  it was (`TestStoreCrashKeepsItsRecordsAndLeavesAFailedPutUnapplied`, which fails without
+  the restart). `runtime.Stateless(make)` is the Go form of the archetype: generated code,
+  `Codec` and `Store` all use it, so the archetype is named in the Go as well as in holly.
+  **Found, not fixed:** with the store alive after a crash, a `DeleteConn` it loses leaves
+  that record for good, because every sender of a delete stops straight after sending it
+  (see above), so it cannot hear `failed:`. The explorer finds it in 24,625 runs once
+  `ConnState` is crashable, so `ConnState` stays out of the two-crash run's crashable set.
+  Options, not chosen: `Departure` does every delete and retries on `failed:` (unbounded if
+  the store always fails); records expire; or a leaked record for a closed connection is
+  accepted, since ids are unique and it harms nothing but memory. Not covered: a crash loop
+  on a backend that always panics (each message lost, each told), and `Backend` still has no
+  error return, which belongs to the durable foray.

@@ -503,10 +503,9 @@ func TestStatelessActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
 	sim := NewSim(nil)
 	var heard []string
 	starts := 0
-	var make func() Actor
-	make = func() Actor {
+	make := func() Actor {
 		starts++
-		return Actor{Restart: make, Handlers: []Handler{
+		return Actor{Handlers: []Handler{
 			On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) {
 				if m.Text == "boom" {
 					panic("boom")
@@ -515,7 +514,7 @@ func TestStatelessActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
 			}),
 		}}
 	}
-	if err := sim.Sys.Spawn("helper", make()); err != nil {
+	if err := sim.Sys.Spawn("helper", Stateless(make)); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"one", "boom", "queued behind", "after"} {

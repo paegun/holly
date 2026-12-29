@@ -32,11 +32,22 @@ type Actor struct {
 	Init     func(c *Ctx, env Env)
 	Handlers []Handler
 
-	// Restart, when set, makes a Stateless actor again: a crash in a handler starts it
-	// afresh in place, keeping its mailbox and address, and only the crashing message is
-	// lost. It is for actors with nothing to lose, so it is never used after an Init crash,
-	// which a restart would only repeat.
+	// Restart is set by Stateless, and by nothing else: a crash in a handler makes the
+	// actor again with it, in place, keeping its mailbox and address, so only the crashing
+	// message is lost. It is never used after an Init crash, which a restart would only
+	// repeat.
 	Restart func() Actor
+}
+
+// Stateless is the archetype of an actor with nothing to lose to a crash: it changes nothing
+// after Init, or what it changes lives outside it, as a Store's does in its Backend. make
+// builds it, and builds it again after a crash in a handler, in place, with its mailbox and
+// address kept and only the crashing message lost. holly's `Stateless` actors compile to a
+// call of this, and the compiler checks the claim; a Go actor makes it by hand.
+func Stateless(make func() Actor) Actor {
+	a := make()
+	a.Restart = make
+	return a
 }
 
 // On builds a handler for payload type T. guard may be nil, meaning always. It is the
