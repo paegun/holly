@@ -23,7 +23,7 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [compiler.md](compiler.md) | 3 | M6 notes |
 | [leg4-inputs.md](leg4-inputs.md) | 3 to 4 | M7 synthesis |
 | [archetypes.md](archetypes.md) | 4 | M3 to M5 notes; review of Statem, Supervisor, Store and Coordinator (leg 4) |
-| [testing.md](testing.md) | 5 | M1 to M5 notes |
+| [testing.md](testing.md) | 5 | M1 to M5 notes; leg 5 assessment |
 | [lifecycle-failure.md](lifecycle-failure.md) | 6 | M7 review; crash model, orphan evidence, monitors, supervision and storage (leg 4) |
 | [boundaries.md](boundaries.md) | 7 | M7 review |
 | [distribution.md](distribution.md) | 8 | M7 hypotheses only |
