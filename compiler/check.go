@@ -657,6 +657,12 @@ func statem(fname string, a *actor) {
 			}
 		}
 	}
+	if a.stateless() {
+		statelessShape(fail, a)
+	}
+	if a.parent.keyed() && !a.stateless() {
+		fail(a.pos, "%s is shared by every instance of %s, so a crash would end it for all of them: declare it `actor %s : Stateless`", a.path, a.parent.name, a.name)
+	}
 	if a.archetype != "Statem" {
 		if len(a.states) > 0 || a.initial != "" {
 			fail(a.pos, "states are for a Statem actor (declare it `actor %s : Statem`)", a.name)
@@ -675,6 +681,37 @@ func statem(fname string, a *actor) {
 		fail(a.pos, "Statem %s: initial state %s is not declared", a.name, a.initial)
 	case !creates:
 		fail(a.pos, "Statem %s has no handler marked `creates`, so no instance could ever start", a.name)
+	}
+}
+
+// statelessShape checks that a Stateless actor changes nothing once it is running. Its Init
+// may only assign, which is how it reads configuration, and its handlers may only send: no
+// assignment to state, and no cue or monitor, whose registrations a restart would lose.
+func statelessShape(fail func(pos, string, ...any), a *actor) {
+	if a.init != nil {
+		for _, s := range a.init.body {
+			if as, ok := s.(*assignStmt); !ok || as.op != "=" {
+				fail(s.position(), "Stateless %s: Init only assigns, which is how it reads its configuration", a.name)
+			}
+		}
+	}
+	var walk func(body []stmt)
+	walk = func(body []stmt) {
+		for _, s := range body {
+			switch s := s.(type) {
+			case *assignStmt:
+				fail(s.p, "Stateless %s changes no state after Init (declare it `actor %s : Statem` or `Keyed` to keep state)", a.name, a.name)
+			case *cueStmt:
+				fail(s.p, "Stateless %s sets no timers: a restart would lose them", a.name)
+			case *monitorStmt:
+				fail(s.p, "Stateless %s monitors nothing: a restart would lose it", a.name)
+			case *forStmt:
+				walk(s.body)
+			}
+		}
+	}
+	for _, h := range a.handlers {
+		walk(h.body)
 	}
 }
 

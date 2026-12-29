@@ -499,14 +499,14 @@ func TestKeyedActorSpawnsItsNestedActorsOnce(t *testing.T) {
 	}
 }
 
-func TestSharedNestedActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
+func TestStatelessActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
 	sim := NewSim(nil)
 	var heard []string
 	starts := 0
-	k := keyedCounter(new([]string))
-	k.Nested = []Nested{{Addr: "k/helper", New: func() Actor {
+	var make func() Actor
+	make = func() Actor {
 		starts++
-		return Actor{Handlers: []Handler{
+		return Actor{Restart: make, Handlers: []Handler{
 			On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) {
 				if m.Text == "boom" {
 					panic("boom")
@@ -514,12 +514,12 @@ func TestSharedNestedActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
 				heard = append(heard, m.Text)
 			}),
 		}}
-	}}}
-	if err := sim.Sys.SpawnKeyed("k", k); err != nil {
+	}
+	if err := sim.Sys.Spawn("helper", make()); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"one", "boom", "queued behind", "after"} {
-		sim.Sys.Send(Envelope{Receiver: "k/helper", Payload: &ircv1.Say{Text: text}})
+		sim.Sys.Send(Envelope{Receiver: "helper", Payload: &ircv1.Say{Text: text}})
 	}
 	sim.RunUntilIdle()
 	if want := []string{"one", "queued behind", "after"}; !reflect.DeepEqual(heard, want) || starts != 2 {

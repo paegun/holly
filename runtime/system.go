@@ -125,15 +125,10 @@ func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
 		s.fp.structural = true
 	}
 	if !init {
-		if n := s.sharedNested(addr); n != nil {
-			// A helper shared by every instance of a keyed actor is not the instance's to
-			// lose: it starts again with what was queued for it, minus the message that
-			// crashed it, and its address stays in use.
-			e := s.actors[addr]
-			e.actor = n.New()
-			if s.fp != nil {
-				s.fp.structural = true
-			}
+		if e := s.actors[addr]; e != nil && e.actor.Restart != nil {
+			// A Stateless actor has nothing to lose: it starts again with what was queued
+			// for it, minus the message that crashed it, and its address stays in use.
+			e.actor = e.actor.Restart()
 			s.mu.Unlock()
 			if e.actor.Init != nil {
 				s.protect(func() { e.actor.Init(&Ctx{sys: s, self: addr}, nil) })
@@ -159,19 +154,6 @@ func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
 	for _, m := range lost {
 		s.protect(func() { failed(&Ctx{sys: s, self: addr, cur: m}, m) })
 	}
-}
-
-// sharedNested finds the declaration of addr as a nested actor of a keyed actor, or nil.
-// s.mu must be held.
-func (s *System) sharedNested(addr Addr) *Nested {
-	for _, k := range s.keyed {
-		for i := range k.k.Nested {
-			if k.k.Nested[i].Addr == addr {
-				return &k.k.Nested[i]
-			}
-		}
-	}
-	return nil
 }
 
 // Crashes returns the actors that panicked, in order.

@@ -295,11 +295,27 @@ crashed, and the queued ones that did not start a new instance).
   either, and the single-connection scenario never uses `Delivery`.
 - **A crash of `Delivery` ended channel traffic for good.** `Delivery` is nested, so it is
   shared by every channel and spawned once, and nothing started it again: afterwards every
-  channel's deliveries were dead letters. Decision: the runtime starts a crashed shared
-  nested actor again, in place. Its address stays in use and the queue behind the crashing
-  message is kept; only that message is lost. This is safe for a helper without state, like
-  `Delivery`, and silently resets one that has any. `TestDeliveryCrashDoesNotEndChannelTrafficForGood`
-  (100 seeds) failed on seed 1 before, and `Nested` now holds a constructor, not an actor.
+  channel's deliveries were dead letters. Decision: the runtime starts a crashed actor
+  again, in place. Its address stays in use and the queue behind the crashing message is
+  kept; only that message is lost. That is safe only for an actor with nothing to lose, and
+  silently resets one that has any, so it was first applied to every shared nested actor and
+  then made a declared archetype: `Stateless` (below). `TestDeliveryCrashDoesNotEndChannelTrafficForGood`
+  (100 seeds) failed on seed 1 before.
+- **`Stateless` makes the restart rule checkable.** Nothing but reading `Init` said whether
+  an actor held state, so restart-in-place was a convention. `actor Delivery : Stateless`
+  is checked: `Init` only assigns (it reads configuration, which a restart reads again), and
+  handlers only send: no assignment to state, no `cue`, no `monitor`, no states. The compiler
+  emits `Restart: Delivery` and the runtime restarts any such actor after a handler crash
+  (not an `Init` crash, which a restart would repeat). It is not special to nesting: a top
+  level `Stateless` restarts the same way. The reverse rule closes the gap this found: a
+  nested actor of a keyed owner is shared by every instance, so it must be `Stateless` or
+  the compiler rejects it. Not covered: monitors of a restarted actor are not told, as its
+  address continues.
+- **`Codec` restarts.** It is the only other IRC actor without state, but it is hand-written
+  Go, so the compiler cannot check it: it sets `Restart: Codec` by hand. Its crash-table row
+  still exhausts with nothing left behind, now in 395,765 runs (237,088 before), because the
+  connection carries on after losing the one frame. Every other IRC actor is keyed or a
+  runtime actor and keeps per-key state, so none is a `Stateless` candidate.
 - **Two crashes** (`TestExploreTwoCrashesStillLeaveNothingBehind`, 500,000 runs, bounded).
   Counterexamples were found in layers, each within 115,000 runs:
   1. `Connection` crashes in `Close`, then `Departure` crashes in `ConnRecord` or

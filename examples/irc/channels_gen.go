@@ -142,6 +142,7 @@ func Channels() runtime.Keyed {
 // Channels_Delivery is compiled from channels.holly.
 func Channels_Delivery() runtime.Actor {
 	return runtime.Actor{
+		Restart: Channels_Delivery,
 		Handlers: []runtime.Handler{
 			runtime.On(func(m *ircv1.Deliver, henv runtime.Envelope) bool { return (m.To == m.Except) }, func(hctx *runtime.Ctx, m *ircv1.Deliver, henv runtime.Envelope) {
 			}),

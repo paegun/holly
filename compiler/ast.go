@@ -28,6 +28,10 @@ type externActor struct {
 // Keyed with states.
 func (a *actor) keyed() bool { return a != nil && (a.archetype == "Keyed" || a.archetype == "Statem") }
 
+// stateless reports whether the actor changes nothing after Init, so a crash can start it
+// again in place.
+func (a *actor) stateless() bool { return a != nil && a.archetype == "Stateless" }
+
 type actor struct {
 	name      string
 	path      string // Name, or Parent/Name when nested

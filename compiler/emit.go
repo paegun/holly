@@ -390,6 +390,9 @@ func (e *emitter) actor(a *actor) {
 		e.p(")\n")
 	}
 	e.p("return runtime.Actor{\n")
+	if a.stateless() {
+		e.p("Restart: %s,\n", fn)
+	}
 	owns := len(a.children) > 0 && !statem
 	if a.init != nil || owns {
 		e.p("Init: func(hctx *runtime.Ctx, henv runtime.Env) {\n")

@@ -261,7 +261,7 @@ last member leaves) and a new `Departure#connId`. No actor holds an id-keyed map
   and starts a fresh one; the rest are dead letters. A runtime test and the S1 quit test
   fail without it.
 - **Nested actors under a keyed owner** are shared: `Channels/Delivery` is spawned once with
-  `Channels` (`Keyed.Nested`), not per instance. `Delivery` is stateless now.
+  `Channels` (`Keyed.Nested`), not per instance. `Delivery` is `: Stateless`, which the compiler checks, and the compiler rejects a shared nested actor that is not.
 - **Evidence.** All tests pass with `-race`, and `-count=12` on `examples/irc`. A second
   property test, `TestNoNickChannelOrDepartureActorOutlivesTheClients` (40 seeds, three
   clients, shared channels, a message to a missing channel, mixed quit/close/part), asserts

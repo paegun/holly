@@ -416,6 +416,32 @@ func TestNestedActorsAreNamespacedAndPrivate(t *testing.T) {
 	}
 }
 
+func TestStatelessActorChangesNothingAfterInitAndRestartsInPlace(t *testing.T) {
+	compile := func(body string) (map[string][]byte, error) {
+		return CompileAll([]Source{{"a.holly", header + body}})
+	}
+	out, err := compile("actor Relay : Stateless {\n(_ : Init) {\nprefix = \"x\"\n}\n(m : CmdNick) { Relay ! CmdQuit{} }\n(m : CmdQuit) {}\n}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out["a.holly"]), "Restart: Relay,") {
+		t.Errorf("a Stateless actor is not made restartable:\n%s", out["a.holly"])
+	}
+	cases := []struct{ name, body, want string }{
+		{"assigns in a handler", "actor R : Stateless {\n(_ : Init) {\nseen = #[]\n}\n(m : CmdNick) {\nseen[m.id] = 1\n}\n}", "changes no state after Init"},
+		{"sends from Init", "actor R : Stateless {\n(_ : Init) {\n! CmdQuit{}\n}\n(m : CmdQuit) {}\n}", "Init only assigns"},
+		{"cue", "actor R : Stateless {\n(m : CmdQuit) {\ncue 1 second {\n! CmdQuit{}\n}\n}\n}", "sets no timers"},
+		{"states", "actor R : Stateless {\ninitial A\nstate A {\n}\n(m : CmdQuit) {}\n}", "states are for a Statem"},
+		{"shared nested of a keyed actor", "actor K : Keyed {\n(m : CmdNick) creates {}\ninternal actor H {\n(m : CmdQuit) {}\n}\n}", "declare it `actor H : Stateless`"},
+	}
+	for _, c := range cases {
+		_, err := compile(c.body)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestFlowChecksNextAndIdAcrossTheCompileSet(t *testing.T) {
 	reader := Source{"b.holly", header + `actor B {
     (m : CmdNick) { m.next ! Reply{ id: m.id, code: "1" } }

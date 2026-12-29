@@ -31,6 +31,12 @@ func WithEnv(env Env) SpawnOption { return func(c *spawnConfig) { c.env = env } 
 type Actor struct {
 	Init     func(c *Ctx, env Env)
 	Handlers []Handler
+
+	// Restart, when set, makes a Stateless actor again: a crash in a handler starts it
+	// afresh in place, keeping its mailbox and address, and only the crashing message is
+	// lost. It is for actors with nothing to lose, so it is never used after an Init crash,
+	// which a restart would only repeat.
+	Restart func() Actor
 }
 
 // On builds a handler for payload type T. guard may be nil, meaning always. It is the
@@ -195,7 +201,7 @@ type Keyed struct {
 }
 
 // Nested is an actor owned by a keyed actor, at its own address, shared by every instance.
-// New makes it, and makes it again if a crash ends it.
+// New makes it.
 type Nested struct {
 	Addr Addr
 	New  func() Actor
