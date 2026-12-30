@@ -324,6 +324,16 @@ The gaps, none fixed yet:
 4. **Duplication** is built but not probed yet (**Hypothesis**: a duplicated `Left` is answered by
    `NoChannel`, which is what `late` is for, and a duplicated `Join` is the open question).
 
+**The property first.** P2 (membership agreement) is now a check, `membershipAgrees`: a probe joins
+each live channel to learn whom it lists, and that is compared with what ConnState records, both
+ways. A *ghost* is a member whose connection does not list the channel (so nothing outlives its
+connection); *missing* is a channel a connection lists that does not list it. Faithful and
+reordering links: 0 violations. Lossy links at 20%, 100 seeds: it fails in 49, 10 of them ghosts and
+41 missing (a lost `Join`). Five of the observed ghosts are not P2 violations: the client's
+connection is still alive, stuck in `Draining`, so the property holds, and what they break is
+that a closing connection ends (gap 2). The probe now asserts the property *fails*, so it will
+tell us when the gaps are closed.
+
 Candidate fixes to choose from, none built: an acknowledge-and-retry layer written in holly over
 the lossy link (and so a deadline on `Draining`), a monitor from the channel to each member
 connection so a member that is gone is removed (which the placement work already has for node

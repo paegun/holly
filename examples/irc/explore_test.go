@@ -2,6 +2,7 @@ package irc_test
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 
@@ -82,6 +83,67 @@ func storedRecords(s *runtime.Sim) []string {
 	s.Sys.Send(runtime.Envelope{Receiver: irc.StateAddr, Identifiers: []string{"probe"}, Next: "Probe", Payload: &ircv1.ScanConn{}})
 	s.RunUntilIdle()
 	return got
+}
+
+// membershipAgrees is P2, membership agreement: a connection is in a channel if and only if
+// the channel is in what ConnState remembers of that connection. It is asked once the system is
+// terminal, and reports what disagrees: a "ghost" is a member the channel lists whose connection
+// does not list the channel (so no member outlives its connection), and "missing" is a channel a
+// connection lists that does not list it. The channel keeps its members to itself, so a probe
+// joins each live channel, which is told whom it holds, and the probe is not counted. It
+// changes the channels, so it is the last thing a test does.
+func membershipAgrees(s *runtime.Sim) (ghosts, missing []string) {
+	const probeNick = "~probe"
+	recorded := map[string]bool{} // "nick channel"
+	var channels []string
+	probe := runtime.Actor{Handlers: []runtime.Handler{
+		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.ConnRecord, env runtime.Envelope) {
+			for _, ch := range m.Channels {
+				recorded[m.Nick+" "+ch] = true
+			}
+		}),
+	}}
+	if err := s.Sys.Spawn("MembershipProbe", probe); err != nil {
+		panic(err)
+	}
+	s.Sys.Send(runtime.Envelope{Receiver: irc.StateAddr, Identifiers: []string{"probe"}, Next: "MembershipProbe", Payload: &ircv1.ScanConn{}})
+	s.RunUntilIdle()
+	listed := map[string]bool{}
+	names := runtime.Actor{Handlers: []runtime.Handler{
+		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.Joined, env runtime.Envelope) {
+			for _, n := range m.Members {
+				if n != probeNick {
+					listed[n+" "+m.Channel] = true
+				}
+			}
+		}),
+	}}
+	if err := s.Sys.Spawn("NamesProbe", names); err != nil {
+		panic(err)
+	}
+	for _, a := range s.Sys.Live() {
+		if key, ok := strings.CutPrefix(string(a), "Channels#"); ok {
+			channels = append(channels, key)
+		}
+	}
+	for _, key := range channels {
+		s.Sys.Send(runtime.Envelope{Receiver: "Channels", Identifiers: []string{key}, Next: "NamesProbe",
+			Payload: &ircv1.Join{ConnId: "probe", Nick: probeNick, Channel: key}})
+	}
+	s.RunUntilIdle()
+	for k := range listed {
+		if !recorded[k] {
+			ghosts = append(ghosts, k)
+		}
+	}
+	for k := range recorded {
+		if !listed[k] {
+			missing = append(missing, k)
+		}
+	}
+	sort.Strings(ghosts)
+	sort.Strings(missing)
+	return ghosts, missing
 }
 
 // socketClosed asks the stand-in driver whether it was told to close the socket of id.

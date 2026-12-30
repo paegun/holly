@@ -89,7 +89,7 @@ established. "By construction" means the mechanism makes it true and nothing che
 | Property | Static | Execution | Exploration |
 | --- | --- | --- | --- |
 | P1 nick uniqueness | by construction: one keyed `NickRegistry` instance per folded nick | **S2 tests** | **simultaneous claims, 25 seeds** |
-| P2 membership agreement | none | S3, crash-after-join | none: the two copies (`joined`, `Channels` members) are never compared |
+| P2 membership agreement | none (no property language) | S3, crash-after-join; `membershipAgrees` compares what each live channel lists with what ConnState records, both ways, after every departure race seed | reordering links, 100 seeds: holds. Lossy links (20%): fails in 49 of 100 seeds (the gap to close) |
 | P3 delivery exactly once | none | **S4, e2e many clients** | none |
 | P4 per-sender order | rests on the runtime's per-pair FIFO | S4 | none (see below) |
 | P5 release on disconnect | partial: `Keyed` plus `stop`, the lifecycle warning, `fails`, `Stateless` shape | S1 tests | **no instance outlives a connection, under every schedule and one or two crashes; sockets closed; `ConnState` empty** |

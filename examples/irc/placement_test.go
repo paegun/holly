@@ -313,6 +313,9 @@ func leaveAtOnce(t *testing.T, seed uint64, cfg netsim.Config) (overtaken, ghost
 			}
 		}
 	}
+	if g, m := membershipAgrees(c.sim); len(g)+len(m) != 0 {
+		t.Errorf("seed %d, reorder=%v: P2 ghosts %v, missing %v", seed, cfg.Reorder, g, m)
+	}
 	return overtaken, strings.Contains(names, "ghost"), names
 }
 
@@ -332,7 +335,7 @@ func TestADepartureNeverOvertakesTheJoinItFollows(t *testing.T) {
 // network from the moment after registration, and an observer on n1 join afterwards. It
 // reports what became of it: whether the client was told it had joined, whether the observer
 // was told of the departed client, and whether instances were left once nothing could run.
-func lossyJoin(t *testing.T, seed uint64, loss float64) (joined, ghost bool, left []string) {
+func lossyJoin(t *testing.T, seed uint64, loss float64) (joined, ghost bool, left, ghosts, missing []string) {
 	t.Helper()
 	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
 	c.network(t, netsim.Config{Loss: loss, Seed: seed})
@@ -361,7 +364,8 @@ func lossyJoin(t *testing.T, seed uint64, loss float64) (joined, ghost bool, lef
 			left = append(left, string(addr))
 		}
 	}
-	return joined, ghost, left
+	ghosts, missing = membershipAgrees(c.sim)
+	return joined, ghost, left, ghosts, missing
 }
 
 // TestProbeWhatALossyNetworkDoesToAJoinAndALeave is a probe, not a guarantee: the application
@@ -371,17 +375,25 @@ func TestProbeWhatALossyNetworkDoesToAJoinAndALeave(t *testing.T) {
 	const seeds = 100
 	for _, loss := range []float64{0, 0.2} {
 		outcomes := map[string]int{}
+		violated := 0
 		for seed := uint64(0); seed < seeds; seed++ {
-			joined, ghost, left := lossyJoin(t, seed, loss)
+			joined, ghost, left, ghosts, missing := lossyJoin(t, seed, loss)
+			if len(ghosts)+len(missing) != 0 {
+				violated++
+			}
 			sort.Strings(left)
-			key := fmt.Sprintf("joined=%v ghost=%v left=%v", joined, ghost, left)
+			key := fmt.Sprintf("joined=%v ghost=%v left=%v P2 ghosts=%v missing=%v", joined, ghost, left, ghosts, missing)
 			outcomes[key]++
-			if loss == 0 && (!joined || ghost || len(left) != 2) {
+			if loss == 0 && (!joined || ghost || len(left) != 2 || len(ghosts)+len(missing) != 0) {
 				t.Errorf("seed %d on a faithful network: %s", seed, key)
 			}
 		}
 		for _, k := range sortedKeys2(outcomes) {
 			t.Logf("loss %.1f: %3d of %d  %s", loss, outcomes[k], seeds, k)
+		}
+		t.Logf("loss %.1f: P2 (membership agreement) fails in %d of %d seeds", loss, violated, seeds)
+		if loss > 0 && violated == 0 {
+			t.Error("no seed broke P2: the gaps are closed, or the property no longer sees them; turn this probe into a guarantee")
 		}
 	}
 }
