@@ -175,6 +175,13 @@ func (c *cluster) network(t *testing.T, cfg netsim.Config) {
 	}
 }
 
+// lapse lets d of virtual time pass, and the system settle, for the deadlines to expire.
+func (c *cluster) lapse(t *testing.T, d time.Duration) {
+	t.Helper()
+	c.sim.Advance(d)
+	c.nodes[c.order[0]].settle(t)
+}
+
 func (c *cluster) dial(t *testing.T, node string) *client { return c.nodes[node].dial(t) }
 
 // lose declares the node lost: its actors end, and its sockets close.
@@ -373,6 +380,9 @@ func lossyJoin(t *testing.T, seed uint64, loss float64, reliable bool, lost *int
 			left = append(left, string(addr))
 		}
 	}
+	// A closing connection gives up on a join, then its departure on a channel, each after 5s.
+	c.lapse(t, 6*time.Second)
+	c.lapse(t, 6*time.Second)
 	unreleased = connectionEnds(c.sim, "n0.c1")
 	ghosts, missing = membershipAgrees(c.sim)
 	if lost != nil {
@@ -383,7 +393,8 @@ func lossyJoin(t *testing.T, seed uint64, loss float64, reliable bool, lost *int
 
 // TestProbeWhatALossyNetworkDoesToAJoinAndALeave is a probe, not a guarantee: the application
 // has no retry, so a message lost is a gap, and this reports the gaps by what a client and an
-// observer would see. Only the faithful network is held to a result.
+// observer would see. Only the faithful network is held to a result in P2, and every network
+// in P5: a connection ends after its deadline, whatever was lost.
 func TestProbeWhatALossyNetworkDoesToAJoinAndALeave(t *testing.T) {
 	const seeds = 100
 	for _, loss := range []float64{0, 0.2} {
@@ -409,8 +420,8 @@ func TestProbeWhatALossyNetworkDoesToAJoinAndALeave(t *testing.T) {
 		}
 		t.Logf("loss %.1f: P2 (membership agreement) fails in %d of %d seeds", loss, violated, seeds)
 		t.Logf("loss %.1f: P5 (release on disconnect) fails in %d of %d seeds", loss, unended, seeds)
-		if loss > 0 && unended == 0 {
-			t.Error("no seed broke P5: the gaps are closed, or the property no longer sees them; turn this probe into a guarantee")
+		if unended != 0 {
+			t.Errorf("loss %.1f: P5 fails in %d seeds, though a closing connection gives up on a join after a deadline", loss, unended)
 		}
 		if loss > 0 && violated == 0 {
 			t.Error("no seed broke P2: the gaps are closed, or the property no longer sees them; turn this probe into a guarantee")
@@ -518,46 +529,66 @@ func TestAStreamClosesTheGapsALossyNetworkOpens(t *testing.T) {
 	}
 }
 
-// TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost loses the Left that tells
-// the channel its member went: the second message to cross nodes after the client closes (found
-// by trying each, and the test shows it is that one by failing without the monitor). The channel
-// still learns of it from its monitor of the connection, so no ghost is left in it, which an
-// observer who joins afterwards would be told of.
+// TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost loses each of the first few
+// messages to cross nodes after the client closes, in turn. Where that is the Left that tells the
+// channel its member went (the one that leaves the departure waiting), two things hold: the
+// channel still learns of it from its monitor of the connection, so no ghost is left in it,
+// which an observer who joins afterwards would be told of, and the departure gives up on the
+// Left after its deadline and ends. The test fails without the monitor and without the deadline.
 func TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost(t *testing.T) {
-	c := newCluster(t, nil, "n0", "n1", "n2")
-	c.network(t, netsim.Config{MaxDrops: 1})
-	c.sim.Sys.SetBudget("drop", 0)
-	channel := ""
-	for i := 0; channel == ""; i++ {
-		if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
-			channel = ch
+	found := 0
+	for nth := 1; nth <= 6; nth++ {
+		c := newCluster(t, nil, "n0", "n1", "n2")
+		c.network(t, netsim.Config{MaxDrops: 1})
+		c.sim.Sys.SetBudget("drop", 0)
+		channel := ""
+		for i := 0; channel == ""; i++ {
+			if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
+				channel = ch
+			}
+		}
+		a, b := c.dial(t, "n0"), c.dial(t, "n1")
+		a.register("ghost")
+		b.register("obs")
+		a.send("JOIN " + channel)
+		a.recv()
+		asked := 0
+		c.sim.Sys.SetBudget("drop", -1)
+		c.sim.Sys.SetPicker(func(labels []string) int {
+			asked++
+			if asked == nth {
+				return 1
+			}
+			return 0
+		})
+		a.close()
+		waiting := func() (out []string) {
+			for _, addr := range c.sim.Sys.Live() {
+				if strings.HasPrefix(string(addr), "Departure#") {
+					out = append(out, string(addr))
+				}
+			}
+			return out
+		}
+		if len(waiting()) == 0 {
+			continue // the message lost was not the Left
+		}
+		found++
+		c.lapse(t, 6*time.Second)
+		if got := waiting(); len(got) != 0 {
+			t.Errorf("message %d: a departure still waits for the lost Left after its deadline: %v", nth, got)
+		}
+		b.send("JOIN " + channel)
+		for _, l := range b.recv() {
+			if strings.Contains(l, " 353 ") && strings.Contains(l, "ghost") {
+				t.Errorf("message %d: the observer was told of a member that had gone: %q", nth, l)
+			}
+		}
+		if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
+			t.Errorf("message %d: P2: ghosts %v, missing %v", nth, ghosts, missing)
 		}
 	}
-	a, b := c.dial(t, "n0"), c.dial(t, "n1")
-	a.register("ghost")
-	b.register("obs")
-	a.send("JOIN " + channel)
-	a.recv()
-	asked := 0
-	c.sim.Sys.SetBudget("drop", -1)
-	c.sim.Sys.SetPicker(func(labels []string) int {
-		asked++
-		if asked == 2 {
-			return 1
-		}
-		return 0
-	})
-	a.close()
-	if lost, _ := c.sim.Sys.Faults(); lost != 1 {
-		t.Fatalf("%d messages were lost, want the Left alone", lost)
-	}
-	b.send("JOIN " + channel)
-	for _, l := range b.recv() {
-		if strings.Contains(l, " 353 ") && strings.Contains(l, "ghost") {
-			t.Errorf("the observer was told of a member that had gone: %q", l)
-		}
-	}
-	if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
-		t.Errorf("P2: ghosts %v, missing %v", ghosts, missing)
+	if found != 1 {
+		t.Fatalf("%d of the messages left a departure waiting, want the Left alone", found)
 	}
 }

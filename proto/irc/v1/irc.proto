@@ -225,6 +225,13 @@ message ScanDone {}
 // crash. Departure reads what ConnState holds of it and leaves for it.
 message ConnAborted {}
 
+// Connection to itself (identifiers: [connId]): the joins a closing connection waited for were
+// not all answered in time.
+message DrainExpired {}
+
+// Departure to itself (identifiers: [connId]): the channels did not all answer a Left in time.
+message LeaveExpired {}
+
 // Departure to itself, after the notices of one departure (identifiers: [connId]).
 message Finished {}
 

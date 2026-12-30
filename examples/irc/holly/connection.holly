@@ -32,6 +32,7 @@ actor Connection : Statem {
 
     (env : Init) {
         env SERVER_HOST string = "holly.local"
+        env DRAIN_TIMEOUT duration = 5 seconds // how long a closing connection waits for its joins to be answered
         nick = "*"       // until a nick is claimed, so it is always the reply target
         pending = ""     // nick being claimed
         claimed = false
@@ -194,8 +195,17 @@ actor Connection : Statem {
     }
 
     // A close that finds joins unanswered waits for them, so that it leaves only channels it is
-    // in. Nothing else is acted on meanwhile: the client is gone.
+    // in. Nothing else is acted on meanwhile: the client is gone. It does not wait for ever: a
+    // join that is not answered in time is given up. The channel may yet take it, and the
+    // member it makes is removed when this connection ends, which the channel monitors.
     state Draining {
+        (m : DrainExpired) {
+            c \in joining {
+                joined -= c
+            }
+            joining = []
+            ! Close{ id: m.id, reason: close_reason }
+        }
         (m : Joined) when #joining = 1 {
             joining -= Channels.key(m.channel)
             ! Close{ id: m.id, reason: close_reason }
@@ -260,6 +270,7 @@ actor Connection : Statem {
     // A close with joins still unanswered waits for them in Draining.
     (m : Close) when #joining > 0 {
         close_reason = m.reason
+        cue DRAIN_TIMEOUT { ! DrainExpired{ id: m.id } }
         goto Draining
     }
     // Close runs once: it hands the departure on and deletes the connection's record, then

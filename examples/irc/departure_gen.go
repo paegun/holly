@@ -3,6 +3,8 @@
 package irc
 
 import (
+	"time"
+
 	ircv1 "github.com/paegun/holly/proto/irc/v1"
 	"github.com/paegun/holly/runtime"
 )
@@ -11,6 +13,15 @@ import (
 func Departure() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.ConnAborted]),
+		Late: func(payload runtime.Message) (runtime.Addr, bool) {
+			switch payload.(type) {
+			case *ircv1.Peers:
+				return runtime.DevNull, true
+			case *ircv1.LeaveExpired:
+				return runtime.DevNull, true
+			}
+			return "", false
+		},
 		Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {
 			switch hm := henv.Payload.(type) {
 			case *ircv1.ConnAborted:
@@ -27,14 +38,16 @@ func Departure() runtime.Keyed {
 			hstate := ""
 			_ = hstate
 			var (
-				pending     int
-				waiting     int
-				gone_nick   string
-				gone_reason string
-				told        []string
+				LEAVE_TIMEOUT time.Duration
+				pending       int
+				waiting       int
+				gone_nick     string
+				gone_reason   string
+				told          []string
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
+					LEAVE_TIMEOUT = runtime.EnvDuration(henv, "LEAVE_TIMEOUT", (5)*time.Second)
 					pending = 0
 					waiting = 0
 					gone_nick = ""
@@ -50,10 +63,15 @@ func Departure() runtime.Keyed {
 						waiting = len(m.Channels)
 						gone_nick = m.Nick
 						gone_reason = m.Reason
+						hctx.CueSelf(LEAVE_TIMEOUT, &ircv1.LeaveExpired{}, runtime.WithIdentifiers(henv.ID()))
 						for _, c := range m.Channels {
 							_ = c
 							hctx.Send(runtime.Addr("Channels"), &ircv1.Left{ConnId: henv.ID()}, runtime.WithIdentifiers(c), runtime.WithNext(runtime.Addr("Departure")))
 						}
+					}),
+					runtime.On(func(m *ircv1.LeaveExpired, henv runtime.Envelope) bool { return (waiting > 0) }, func(hctx *runtime.Ctx, m *ircv1.LeaveExpired, henv runtime.Envelope) {
+						waiting = 0
+						hctx.SendSelf(&ircv1.Finished{}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnAborted, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.GetConn{}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Departure")), runtime.WithFailed(&ircv1.ConnFailed{}))
@@ -90,6 +108,7 @@ func Departure() runtime.Keyed {
 						waiting = len(m.Channels)
 						gone_nick = m.Nick
 						gone_reason = "Internal error"
+						hctx.CueSelf(LEAVE_TIMEOUT, &ircv1.LeaveExpired{}, runtime.WithIdentifiers(henv.ID()))
 						for _, c := range m.Channels {
 							_ = c
 							hctx.Send(runtime.Addr("Channels"), &ircv1.Left{ConnId: henv.ID()}, runtime.WithIdentifiers(c), runtime.WithNext(runtime.Addr("Departure")))

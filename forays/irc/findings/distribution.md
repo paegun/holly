@@ -423,3 +423,28 @@ letter too. A message queued behind a `stop` is now late as one arriving after i
 addressed to an ended instance (a monitor's notice) takes the `late` path of its actor. The
 channel says `(m : MemberDown) late DevNull`. A runtime test
 (`TestAMessageQueuedBehindAStopIsLateAsOneAfterItIs`) fails without the change.
+
+## Deadlines: `Draining` and the departure's wait
+
+A wait for another actor that can be lost now has a deadline, written with `cue` (the one
+delayed-send form, so it is already the reusable piece: a shared "deadline" actor would need a
+typed message for each expiry, which holly does not have, so each waiter names its own).
+
+- **`Draining`** (`connection.holly`): a closing connection waits for its unanswered joins, and
+  `DRAIN_TIMEOUT` (5 seconds) gives them up. It drops them from `joined` and closes, so the
+  departure leaves only the channels it is in. A join the channel takes after that makes a
+  member, which the channel's monitor removes when the connection ends.
+- **`Departure`** (`departure.holly`): `LEAVE_TIMEOUT` (5 seconds) gives up on the channels that
+  have not answered a `Left`, and finishes. An answer that comes after is told to the peers if the
+  departure is still there, and dropped (`late DevNull`) if not.
+
+Measured: on the lossy probe (no stream, 20% loss, 100 seeds) P5 fails in 0 seeds, where it failed
+in 32 before, once virtual time has passed the deadlines; the probe's P5 assertion is now a
+guarantee at every loss. P2 fails in 30 seeds, all the observer's own lost `Join` (gap 3) but
+three, which are a lost `MemberDown`. `TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost`
+loses each of the first messages in turn and, for the one that is the `Left`, requires that no
+ghost is left and that the departure ends after its deadline; it fails without either.
+
+What a deadline gives up is knowledge, not safety: the peers of a channel that did not answer are
+not told of the `QUIT`. Over a stream the `Left` is retried until delivered, so the deadline is for
+what a stream cannot help, a channel that is not there to answer (a lost node, a partition).

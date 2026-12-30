@@ -3,6 +3,8 @@
 package irc
 
 import (
+	"time"
+
 	ircv1 "github.com/paegun/holly/proto/irc/v1"
 	"github.com/paegun/holly/runtime"
 )
@@ -15,18 +17,20 @@ func Connection() runtime.Keyed {
 			hstate := "Unregistered"
 			_ = hstate
 			var (
-				SERVER_HOST  string
-				nick         string
-				pending      string
-				claimed      bool
-				has_user     bool
-				joined       []string
-				joining      []string
-				close_reason string
+				SERVER_HOST   string
+				DRAIN_TIMEOUT time.Duration
+				nick          string
+				pending       string
+				claimed       bool
+				has_user      bool
+				joined        []string
+				joining       []string
+				close_reason  string
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 					SERVER_HOST = runtime.EnvString(henv, "SERVER_HOST", "holly.local")
+					DRAIN_TIMEOUT = runtime.EnvDuration(henv, "DRAIN_TIMEOUT", (5)*time.Second)
 					nick = "*"
 					pending = ""
 					claimed = false
@@ -331,6 +335,14 @@ func Connection() runtime.Keyed {
 					}),
 					runtime.On(func(m *ircv1.JoinFailed, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.JoinFailed, henv runtime.Envelope) {
 					}),
+					runtime.On(func(m *ircv1.DrainExpired, henv runtime.Envelope) bool { return hstate == "Draining" }, func(hctx *runtime.Ctx, m *ircv1.DrainExpired, henv runtime.Envelope) {
+						for _, c := range joining {
+							_ = c
+							joined = runtime.Remove(joined, c)
+						}
+						joining = []string{}
+						hctx.SendSelf(&ircv1.Close{Reason: close_reason}, runtime.WithIdentifiers(henv.ID()))
+					}),
 					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool {
 						if hstate != "Draining" {
 							return false
@@ -410,6 +422,7 @@ func Connection() runtime.Keyed {
 					}),
 					runtime.On(func(m *ircv1.Close, henv runtime.Envelope) bool { return (len(joining) > 0) }, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
 						close_reason = m.Reason
+						hctx.CueSelf(DRAIN_TIMEOUT, &ircv1.DrainExpired{}, runtime.WithIdentifiers(henv.ID()))
 						if hstate != "Draining" {
 							hstate = "Draining"
 							hctx.RetryPostponed()
