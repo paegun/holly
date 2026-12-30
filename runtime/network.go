@@ -12,6 +12,7 @@ import (
 const (
 	LinkAddr   Addr = "Link"
 	FlightAddr Addr = "Flight"
+	StreamAddr Addr = "Stream"
 	EgressAddr Addr = "Egress"
 )
 
@@ -25,6 +26,11 @@ type network struct {
 	extra  map[uint64]int // copies of a message in flight still to be delivered after the next
 	lost   int
 	copied int
+	// entry is the actor a message that crosses nodes is first handed to. With a stream it is
+	// the reliable layer over the link, and then a message in flight stays until it is
+	// delivered, however often an attempt to carry it is lost, and is delivered once.
+	entry  Addr
+	stream bool
 }
 
 // carry takes env into flight from node from to node to. It returns the lane, which keys the
@@ -52,21 +58,29 @@ func (n *network) take(seq uint64) (Envelope, bool) {
 	return env, ok
 }
 
+// drop loses an attempt to carry a message. The message is freed only if nothing will try again.
 func (n *network) drop(seq uint64) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if _, ok := n.flying[seq]; ok {
 		n.lost++
 	}
+	if n.stream {
+		return
+	}
 	delete(n.flying, seq)
 	delete(n.extra, seq)
 }
 
+// dup carries a message twice. With a stream the second copy finds the message delivered,
+// which is how the stream drops a duplicate.
 func (n *network) dup(seq uint64) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if _, ok := n.flying[seq]; ok {
-		n.extra[seq]++
+		if !n.stream {
+			n.extra[seq]++
+		}
 		n.copied++
 	}
 }
@@ -105,6 +119,18 @@ func (s *System) InFlight() int {
 // handles the message as it would have, with its sender, and the message is lost as one for a
 // lost node is if it arrives after the loss. Notices that cross nodes go through it as well.
 func (s *System) Network() error {
+	return s.network(LinkAddr, false)
+}
+
+// NetworkWithStream is Network with a reliable layer over the links: the keyed actor Stream,
+// one per direction, which the caller must have spawned as well (netsim.Start does). It hands
+// the link one message at a time, and again until the receiver has said it was delivered,
+// so the receiver gets each message once, in order, whatever the link loses or duplicates.
+func (s *System) NetworkWithStream() error {
+	return s.network(StreamAddr, true)
+}
+
+func (s *System) network(entry Addr, stream bool) error {
 	s.mu.Lock()
 	t := s.traffic
 	if t == nil || s.net != nil {
@@ -114,11 +140,11 @@ func (s *System) Network() error {
 		}
 		return fmt.Errorf("runtime: Network is already on")
 	}
-	s.net = &network{flying: map[uint64]Envelope{}, extra: map[uint64]int{}}
+	s.net = &network{flying: map[uint64]Envelope{}, extra: map[uint64]int{}, entry: entry, stream: stream}
 	n := s.net
 	s.mu.Unlock()
 	t.mu.Lock()
-	for _, a := range []Addr{LinkAddr, FlightAddr, EgressAddr} {
+	for _, a := range []Addr{LinkAddr, FlightAddr, StreamAddr, EgressAddr} {
 		t.float[a] = true
 	}
 	t.mu.Unlock()
@@ -127,6 +153,9 @@ func (s *System) Network() error {
 			if env, ok := n.take(m.Seq); ok {
 				env.wired = true
 				s.deliver(env)
+			}
+			if n.stream && m.Lane != "" {
+				c.Send(StreamAddr, &netv1.Delivered{Seq: m.Seq}, WithIdentifiers(m.Lane))
 			}
 		}),
 		On(nil, func(c *Ctx, m *netv1.Drop, _ Envelope) { n.drop(m.Seq) }),

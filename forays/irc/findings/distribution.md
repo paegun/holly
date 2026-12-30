@@ -353,7 +353,39 @@ is every fan-out: a `Raw` or `PRIVMSG` carries no identity, so a repeat is a new
 protocol must give them one, or a layer must remove duplicates before the actors see them (as TCP
 does). Which of the two is a decision, listed below.
 
-Candidate fixes to choose from, none built: an acknowledge-and-retry layer written in holly over
-the lossy link (and so a deadline on `Draining`), a monitor from the channel to each member
-connection so a member that is gone is removed (which the placement work already has for node
-loss), or both. Each is a decision for the user.
+Candidate fixes were an acknowledge-and-retry layer written in holly over the lossy link, a monitor
+from the channel to each member connection, or both. The user chose the layer for the network's
+faults (below), since reliability must not bleed into every protocol, and kept the monitor for what
+it is for: a lifetime tie between actors, which a reliable link does not express.
+
+## A reliable layer over the link (`Stream`)
+
+`Config.Reliable` puts a `Stream` (holly, `netsim/holly/link.holly`) over each directed link, as TCP
+is over IP: a protocol above it is written as though the network lost and repeated nothing, and a
+link that does is not its concern. A `Statem` per lane, with two states. `Idle` takes the next
+`Wire`, hands it to the `Link` (the unchanged medium, with its `choose`) and sets a timer, and goes
+to `Sending`. `Sending` postpones further `Wire`s (so order is kept: one message on the link at a
+time), sends the message again when the timer (`Retry`, RTO 100ms by default, on the virtual clock)
+finds it still unanswered, and goes back to `Idle` on `Delivered`, which `Egress` sends for every
+copy it is released, even one it had already delivered. The tell can be lost too (a `choose` with
+the same `drop` label and so the same budget and weight), so the receiver tells again.
+
+What the runtime does differently with a stream: a message in flight stays until it is delivered,
+whatever is lost, and a copy released after that finds nothing to deliver, which is the removal of
+a duplicate. `System.NetworkWithStream` is what `netsim.Start` calls.
+
+`TestAStreamMakesALossyDuplicatingLinkReliable` (40 seeds, 40% loss and 40% duplication, 15
+messages: each arrives once and in order), `TestAStreamRetriesAfterTheFirstAttemptIsLost`, and
+`TestAStreamClosesTheGapsALossyNetworkOpens`, which runs the probes above unchanged over a stream.
+There `JOIN`/`PART` complete in 40 of 40 seeds at 20% loss and 20% duplication (92 messages lost,
+none visible), P2 and P5 hold, and a duplicating network gives the clients exactly the session
+they have over a faithful one (one `PRIVMSG`, one `JOIN`, one `QUIT`). The application protocols
+were not changed for it. The gaps 1 to 4 above are closed at the link, so the probe tests keep
+their lossy run on a link without a stream as the record of what is being protected against.
+The test harness lets virtual time pass while a message is in flight (`server.rto`).
+
+Limits, not yet handled: a stream retries for ever, so a partition (a link that loses everything) is
+a run that never ends, and needs a give-up that tells the sender (`Failed`) as a lost node does;
+stop-and-wait holds a lane to one message per round trip, which a window would relax; and the
+lifetime ties (the monitor, a `Left` that arrives after its member was removed, which is a `late`)
+are still to do, because a stream cannot say that a connection ended.

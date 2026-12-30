@@ -19,6 +19,12 @@ type Config struct {
 	MaxDrops, MaxDups int
 	Loss, Dup         float64
 	Seed              uint64
+
+	// Reliable puts a stream over each link (holly/link.holly, Stream): a message lost is sent
+	// again after RTO, and one delivered twice is delivered once, so a receiver sees what it
+	// would over a link that is not lossy, in order, though later.
+	Reliable bool
+	RTO      time.Duration // how long a stream waits for the tell of a delivery; 100ms if zero
 }
 
 // Start sends the messages that cross nodes of the placement given to sys.Place through
@@ -48,6 +54,16 @@ func Start(sys *runtime.System, cfg Config) error {
 	}
 	if err := sys.SpawnKeyed(runtime.FlightAddr, Flight(), runtime.WithEnv(env)); err != nil {
 		return err
+	}
+	if cfg.Reliable {
+		if cfg.RTO == 0 {
+			cfg.RTO = 100 * time.Millisecond
+		}
+		env["RTO"] = cfg.RTO.String()
+		if err := sys.SpawnKeyed(runtime.StreamAddr, Stream(), runtime.WithEnv(env)); err != nil {
+			return err
+		}
+		return sys.NetworkWithStream()
 	}
 	return sys.Network()
 }

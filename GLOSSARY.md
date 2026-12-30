@@ -204,6 +204,9 @@ ordered by default and loses nothing; `REORDER` lets messages overtake one anoth
 scheduler (and so the explorer) chooses. It is a model of the transport, not of a particular
 network, and it is opt-in. With faults on it is UDP-like: a message may be lost (silently, with
 no `Failed`, unlike one for a lost node) or delivered twice, each bounded by a budget.
+With `Config.Reliable`, a `Stream` (holly) over each link sends a message again until the
+receiver says it was delivered, one at a time, so the receiver gets each once and in order: the
+protocols above it stay unaware of what the link loses.
 
 ## choose
 

@@ -309,7 +309,7 @@ func (s *System) deliver(env Envelope) {
 	if remote && !onLostNode && s.net != nil {
 		lane, wire := s.net.carry(env, from, to)
 		s.mu.Unlock()
-		s.deliver(Envelope{Receiver: LinkAddr, Identifiers: []string{lane}, Payload: wire, wired: true})
+		s.deliver(Envelope{Receiver: s.net.entry, Identifiers: []string{lane}, Payload: wire, wired: true})
 		return
 	}
 	if !onLostNode {

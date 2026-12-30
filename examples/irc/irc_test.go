@@ -16,7 +16,8 @@ type server struct {
 	sim    *runtime.Sim
 	fake   *fakenet.Net
 	driver *tcpsentinel.Driver
-	peers  []*server // the other nodes of a cluster sharing sim, whose drivers settle must also wait for
+	peers  []*server     // the other nodes of a cluster sharing sim, whose drivers settle must also wait for
+	rto    time.Duration // with a stream over the links, how long settle lets a lost message wait to be sent again
 }
 
 func newServer(t *testing.T, choose runtime.Chooser) *server {
@@ -48,7 +49,7 @@ func newServerWith(t *testing.T, choose runtime.Chooser, opts irc.Options) *serv
 func (s *server) settle(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for {
+	for rounds := 0; ; {
 		s.sim.RunUntilIdle()
 		for _, n := range append([]*server{s}, s.peers...) {
 			for n.driver.Pending() != 0 {
@@ -59,6 +60,12 @@ func (s *server) settle(t *testing.T) {
 			}
 		}
 		if s.sim.RunUntilIdle() == 0 {
+			// A message still in flight is one the stream has not seen delivered: let it try again.
+			if s.rto > 0 && s.sim.Sys.InFlight() > 0 && rounds < 2000 {
+				rounds++
+				s.sim.Advance(s.rto)
+				continue
+			}
 			return
 		}
 	}

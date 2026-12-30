@@ -49,7 +49,54 @@ actor Link : Keyed {
         cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
     }
     (m : Matured) {
-        Egress ! Release{ seq: m.seq }
+        Egress ! Release{ seq: m.seq, lane: m.id }
+    }
+}
+
+// Stream is the reliable layer over a Link, one instance per direction (identifiers is
+// [lane]), as TCP is over IP: the protocols above it send as though the network lost and
+// repeated nothing, and a link that does is no concern of theirs. It hands the link one
+// message at a time, in the order it got them, and sends that one again after RTO until
+// the receiver says it has it (Delivered, which Egress sends, however often the message was
+// delivered: the receiver drops a repeat). So the receiver gets each message once and in
+// order. The tell of a delivery can be lost as well, which is why the receiver tells again.
+actor Stream : Statem {
+    uses Link
+
+    initial Idle
+
+    (env : Init) {
+        env RTO duration = 100 milliseconds // how long to wait for the tell before sending again
+        cur = 0   // the message on the link
+        tag = ""  // its tag, which differs for each attempt
+    }
+
+    state Idle {
+        (m : Wire) creates {
+            cur = m.seq
+            tag = m.tag
+            Link ! Wire{ id: m.id, seq: m.seq, tag: m.tag }
+            cue RTO { ! Retry{ id: m.id, seq: m.seq } }
+            goto Sending
+        }
+    }
+    state Sending {
+        (m : Wire) {
+            postpone
+        }
+        (m : Retry) when m.seq = cur {
+            tag = tag + "r"
+            Link ! Wire{ id: m.id, seq: m.seq, tag: tag }
+            cue RTO { ! Retry{ id: m.id, seq: m.seq } }
+        }
+        (m : Delivered) when m.seq = cur {
+            choose {
+                told {
+                    goto Idle
+                }
+                drop { }
+            }
+        }
     }
 }
 
@@ -66,7 +113,7 @@ actor Flight : Keyed {
         cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
     }
     (m : Matured) {
-        Egress ! Release{ seq: m.seq }
+        Egress ! Release{ seq: m.seq, lane: m.id }
         stop
     }
 }

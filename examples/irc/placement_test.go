@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/paegun/holly/driver/tcpsentinel"
 	"github.com/paegun/holly/driver/tcpsentinel/fakenet"
@@ -166,6 +167,11 @@ func (c *cluster) network(t *testing.T, cfg netsim.Config) {
 	t.Helper()
 	if err := netsim.Start(c.sim.Sys, cfg); err != nil {
 		t.Fatal(err)
+	}
+	if cfg.Reliable {
+		for _, n := range c.nodes {
+			n.rto = 100 * time.Millisecond
+		}
 	}
 }
 
@@ -338,10 +344,10 @@ func TestADepartureNeverOvertakesTheJoinItFollows(t *testing.T) {
 // network from the moment after registration, and an observer on n1 join afterwards. It
 // reports what became of it: whether the client was told it had joined, whether the observer
 // was told of the departed client, and whether instances were left once nothing could run.
-func lossyJoin(t *testing.T, seed uint64, loss float64) (joined, ghost bool, left, ghosts, missing, unreleased []string) {
+func lossyJoin(t *testing.T, seed uint64, loss float64, reliable bool, lost *int) (joined, ghost bool, left, ghosts, missing, unreleased []string) {
 	t.Helper()
 	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
-	c.network(t, netsim.Config{Loss: loss, Seed: seed})
+	c.network(t, netsim.Config{Loss: loss, Dup: dupOf(loss, reliable), Seed: seed, Reliable: reliable})
 	c.sim.Sys.SetBudget("drop", 0)
 	channel := ""
 	for i := 0; channel == ""; i++ {
@@ -369,6 +375,9 @@ func lossyJoin(t *testing.T, seed uint64, loss float64) (joined, ghost bool, lef
 	}
 	unreleased = connectionEnds(c.sim, "n0.c1")
 	ghosts, missing = membershipAgrees(c.sim)
+	if lost != nil {
+		*lost, _ = c.sim.Sys.Faults()
+	}
 	return joined, ghost, left, ghosts, missing, unreleased
 }
 
@@ -381,7 +390,7 @@ func TestProbeWhatALossyNetworkDoesToAJoinAndALeave(t *testing.T) {
 		outcomes := map[string]int{}
 		violated, unended := 0, 0
 		for seed := uint64(0); seed < seeds; seed++ {
-			joined, ghost, left, ghosts, missing, unreleased := lossyJoin(t, seed, loss)
+			joined, ghost, left, ghosts, missing, unreleased := lossyJoin(t, seed, loss, false, nil)
 			if len(ghosts)+len(missing) != 0 {
 				violated++
 			}
@@ -409,6 +418,15 @@ func TestProbeWhatALossyNetworkDoesToAJoinAndALeave(t *testing.T) {
 	}
 }
 
+// dupOf makes a reliable network duplicate as much as it loses, which the probes of a link
+// that is not reliable leave to dupSession.
+func dupOf(loss float64, reliable bool) float64 {
+	if reliable {
+		return loss
+	}
+	return 0
+}
+
 func sortedKeys2(m map[string]int) []string {
 	var out []string
 	for k := range m {
@@ -421,10 +439,10 @@ func sortedKeys2(m map[string]int) []string {
 // dupSession runs a short session on a network that delivers every message that crosses nodes
 // twice: two clients register, join a channel that lives on n2, one speaks, and it drops. It
 // reports what each client was told, and what P2 and P5 say once it is over.
-func dupSession(t *testing.T, seed uint64) (a, b []string, ghosts, missing, unreleased []string) {
+func dupSession(t *testing.T, seed uint64, reliable bool) (a, b []string, ghosts, missing, unreleased []string) {
 	t.Helper()
 	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
-	c.network(t, netsim.Config{Dup: 1, Seed: seed})
+	c.network(t, netsim.Config{Dup: 1, Seed: seed, Reliable: reliable})
 	channel := ""
 	for i := 0; channel == ""; i++ {
 		if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
@@ -451,10 +469,51 @@ func TestProbeWhatADuplicatingNetworkDoesToASession(t *testing.T) {
 	const seeds = 50
 	outcomes := map[string]int{}
 	for seed := uint64(0); seed < seeds; seed++ {
-		a, b, g, m, u := dupSession(t, seed)
+		a, b, g, m, u := dupSession(t, seed, false)
 		outcomes[fmt.Sprintf("a=%q\n    b=%q\n    P2 ghosts=%v missing=%v P5 %v", a, b, g, m, u)]++
 	}
 	for _, k := range sortedKeys2(outcomes) {
 		t.Logf("%2d of %d: %s", outcomes[k], seeds, k)
+	}
+}
+
+// TestAStreamClosesTheGapsALossyNetworkOpens is the probes above with a stream over each
+// link: the application has no retry, yet a join and a leave lose nothing and a message is
+// delivered once, for the loss and duplication a link may have. It is the same session and
+// the same properties as the probes, now held to a result.
+func TestAStreamClosesTheGapsALossyNetworkOpens(t *testing.T) {
+	const seeds = 40
+	losses := 0
+	for seed := uint64(0); seed < seeds; seed++ {
+		var lost int
+		joined, ghost, left, ghosts, missing, unreleased := lossyJoin(t, seed, 0.2, true, &lost)
+		losses += lost
+		if !joined || ghost || len(left) != 2 || len(ghosts)+len(missing)+len(unreleased) != 0 {
+			t.Errorf("seed %d, lossy and reliable: joined=%v ghost=%v left=%v P2 ghosts=%v missing=%v P5 %v", seed, joined, ghost, left, ghosts, missing, unreleased)
+		}
+	}
+	if losses == 0 {
+		t.Fatal("the network lost nothing, so this shows nothing")
+	}
+	t.Logf("%d messages lost over %d seeds, and each join and leave still completed", losses, seeds)
+	faithful := map[string]int{}
+	for seed := uint64(0); seed < seeds; seed++ {
+		a, b, ghosts, missing, unreleased := dupSession(t, seed, true)
+		if len(ghosts)+len(missing)+len(unreleased) != 0 {
+			t.Errorf("seed %d, duplicating and reliable: P2 ghosts=%v missing=%v P5 %v", seed, ghosts, missing, unreleased)
+		}
+		faithful[fmt.Sprintf("a=%q b=%q", a, b)]++
+	}
+	if len(faithful) != 1 {
+		for _, k := range sortedKeys2(faithful) {
+			t.Errorf("%2d of %d: %s", faithful[k], seeds, k)
+		}
+		t.Error("a duplicating network changed what the clients saw, so the sessions differ")
+	}
+	for k := range faithful {
+		t.Log(k)
+		if strings.Count(k, "PRIVMSG") != 1 {
+			t.Error("the message was not delivered exactly once")
+		}
 	}
 }

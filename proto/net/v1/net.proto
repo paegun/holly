@@ -21,6 +21,18 @@ message Matured {
 // Release asks Egress to deliver a message in flight to its receiver.
 message Release {
   uint64 seq = 1;
+  string lane = 2;  // the link that carried it, which a stream tells it was delivered
+}
+
+// Delivered tells the stream of a lane that the receiver has the message, though it may have
+// had it before.
+message Delivered {
+  uint64 seq = 1;
+}
+
+// Retry is a stream's own timer: the message it carries may be lost, so it sends it again.
+message Retry {
+  uint64 seq = 1;
 }
 
 // Drop asks Egress to discard a message in flight: it is lost, and nobody is told.

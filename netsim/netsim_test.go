@@ -184,3 +184,43 @@ func TestABudgetOfNothingKeepsALinkFaithful(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+func TestAStreamMakesALossyDuplicatingLinkReliable(t *testing.T) {
+	for seed := uint64(1); seed <= 40; seed++ {
+		sim, got, _ := twoNodes(t, runtime.SeededChooser(seed), netsim.Config{Loss: 0.4, Dup: 0.4, Seed: seed, Reliable: true})
+		sendN(sim, 15)
+		sim.RunUntilIdle()
+		for sim.AdvanceToNextTimer() {
+			sim.RunUntilIdle()
+		}
+		lost, dup := sim.Sys.Faults()
+		if len(*got) != 15 || !inOrder(*got) || sim.Sys.InFlight() != 0 {
+			t.Fatalf("seed %d: arrived %v with %d in flight (%d lost, %d duplicated)", seed, *got, sim.Sys.InFlight(), lost, dup)
+		}
+		for i, s := range *got {
+			if s != uint64(i+1) {
+				t.Fatalf("seed %d: arrived %v, want each once", seed, *got)
+			}
+		}
+		if seed == 1 && lost == 0 {
+			t.Fatalf("seed %d lost nothing, so the test shows nothing", seed)
+		}
+	}
+}
+
+func TestAStreamRetriesAfterTheFirstAttemptIsLost(t *testing.T) {
+	sim, got, _ := twoNodes(t, nil, netsim.Config{MaxDrops: 1, Reliable: true})
+	sim.Sys.SetPicker(func(labels []string) int { return len(labels) - 1 })
+	sendN(sim, 1)
+	sim.RunUntilIdle()
+	if len(*got) != 0 {
+		t.Fatalf("arrived %v before the stream could retry", *got)
+	}
+	for sim.AdvanceToNextTimer() {
+		sim.RunUntilIdle()
+	}
+	lost, _ := sim.Sys.Faults()
+	if len(*got) != 1 || lost == 0 {
+		t.Fatalf("arrived %v, %d lost; want the one message after a retry", *got, lost)
+	}
+}

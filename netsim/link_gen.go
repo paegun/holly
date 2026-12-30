@@ -53,7 +53,70 @@ func Link() runtime.Keyed {
 						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Matured, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq))})
+						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq)), Lane: henv.ID()})
+					}),
+				},
+			}
+		},
+	}
+}
+
+// Stream is compiled from link.holly. It has one instance per key.
+func Stream() runtime.Keyed {
+	return runtime.Keyed{
+		Creates: runtime.AnyOf(runtime.Is[*netv1.Wire]),
+		New: func() runtime.Actor {
+			hstate := "Idle"
+			_ = hstate
+			var (
+				RTO time.Duration
+				cur int
+				tag string
+			)
+			return runtime.Actor{
+				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
+					RTO = runtime.EnvDuration(henv, "RTO", (100)*time.Millisecond)
+					cur = 0
+					tag = ""
+				},
+				Handlers: []runtime.Handler{
+					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return hstate == "Idle" }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						cur = int(m.Seq)
+						tag = m.Tag
+						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(RTO, &netv1.Retry{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
+						if hstate != "Sending" {
+							hstate = "Sending"
+							hctx.RetryPostponed()
+						}
+					}),
+					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return hstate == "Sending" }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						hctx.Postpone()
+					}),
+					runtime.On(func(m *netv1.Retry, henv runtime.Envelope) bool {
+						if hstate != "Sending" {
+							return false
+						}
+						return (int(m.Seq) == cur)
+					}, func(hctx *runtime.Ctx, m *netv1.Retry, henv runtime.Envelope) {
+						tag = (tag + "r")
+						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: tag}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(RTO, &netv1.Retry{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *netv1.Delivered, henv runtime.Envelope) bool {
+						if hstate != "Sending" {
+							return false
+						}
+						return (int(m.Seq) == cur)
+					}, func(hctx *runtime.Ctx, m *netv1.Delivered, henv runtime.Envelope) {
+						switch hctx.Choose("told", "drop") {
+						case 0:
+							if hstate != "Idle" {
+								hstate = "Idle"
+								hctx.RetryPostponed()
+							}
+						case 1:
+						}
 					}),
 				},
 			}
@@ -80,7 +143,7 @@ func Flight() runtime.Keyed {
 						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Matured, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq))})
+						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq)), Lane: henv.ID()})
 						hctx.Stop()
 					}),
 				},
