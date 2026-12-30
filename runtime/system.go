@@ -32,6 +32,7 @@ type System struct {
 	watch   []monitor     // who is told when an actor ends
 	wake    chan struct{} // signalled on every delivery, for the Runner
 	fp      *footprint    // when set, records what the running step does (see Explore)
+	traffic *Traffic      // when set, counts messages by the nodes they would cross (see Place)
 }
 
 // monitor is a request to be sent notify when target ends.
@@ -293,6 +294,9 @@ func (s *System) canonAddr(a Addr) Addr {
 func (s *System) deliver(env Envelope) {
 	s.mu.Lock()
 	env = s.canon(env)
+	if s.traffic != nil {
+		s.traffic.observe(env)
+	}
 	addr, e, fresh := s.route(env)
 	if e == nil {
 		if s.fp != nil {
@@ -454,6 +458,9 @@ func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 		return Envelope{}, false
 	}
 	c := &Ctx{sys: s, self: addr, cur: env}
+	if s.traffic != nil {
+		s.traffic.begin(addr, env)
+	}
 	if v := s.protect(func() {
 		if inject {
 			panic(injectedCrash)
@@ -543,4 +550,15 @@ func (s *System) monitor(by, target Addr, notify Envelope) {
 	}
 	s.mu.Unlock()
 	s.deliver(notify)
+}
+
+// Place starts counting the messages sent from now on by whether they would cross nodes
+// under p. It only counts: delivery is unchanged, so it can be turned on for any scenario.
+func (s *System) Place(p *Placement) *Traffic {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := &Traffic{p: p, pins: map[Addr]string{}, ByPair: map[string]int{},
+		keyed: func(base Addr) bool { _, ok := s.keyed[base]; return ok }} // called with s.mu held, from deliver
+	s.traffic = t
+	return t
 }

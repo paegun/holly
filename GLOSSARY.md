@@ -183,6 +183,18 @@ the table. The runtime applies it to the identifiers of every message and monito
 `Channels#Foo` and `Channels#foo` are one instance whoever sends. `Actor.key(x)` is the same mapping
 as an expression of type `string`, for a caller that compares keys itself.
 
+## Placement
+
+Where an instance runs, as two mappings kept apart. **Partition:** `hash(routing key) mod
+partitions`, on the key after its casemap, so spellings of one key share a partition and actors
+with the same identifier are colocated. **Ring:** which node owns each partition, on a
+consistent-hash ring, so a change of nodes moves only the partitions whose owner changed. The
+partition count and the hash (a name from a registry, default `fnv1a`) are chosen by the
+deployment in the environment, not in holly source. Changing either re-shards everything.
+Stateless actors have no placement of their own: they run where their work is. In this
+repository placement is only simulated (`System.Place`, which counts messages that would cross
+nodes); nothing is sent between nodes.
+
 ## Settings
 
 `env KEY type = default` declares a setting at the top of the `(env : Init)` handler, which is
