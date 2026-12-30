@@ -73,8 +73,17 @@ func Channels() runtime.Keyed {
 						if hstate != "Open" {
 							return false
 						}
+						names := []string{}
+						_ = names
 						return runtime.Contains(members, m.ConnId)
 					}, func(hctx *runtime.Ctx, m *ircv1.Join, henv runtime.Envelope) {
+						names := []string{}
+						_ = names
+						for _, c := range members {
+							_ = c
+							names = append(names, nick_of[c])
+						}
+						hctx.Send(henv.Next, &ircv1.Joined{Channel: henv.ID(), Members: names}, runtime.WithIdentifiers(m.ConnId))
 					}),
 					runtime.On(func(m *ircv1.Join, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.Join, henv runtime.Envelope) {
 						names := []string{}

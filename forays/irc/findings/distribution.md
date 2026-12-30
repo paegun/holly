@@ -321,8 +321,7 @@ The gaps, none fixed yet:
 2. **A lost `Join`/`Joined`** hangs a closing connection in `Draining`, and an alive connection
    never learns its join failed.
 3. **The observer's lost `Join`** is silent: no `353`, no error.
-4. **Duplication** is built but not probed yet (**Hypothesis**: a duplicated `Left` is answered by
-   `NoChannel`, which is what `late` is for, and a duplicated `Join` is the open question).
+4. **Duplication** is probed below.
 
 **The property first.** P2 (membership agreement) is now a check, `membershipAgrees`: a probe joins
 each live channel to learn whom it lists, and that is compared with what ConnState records, both
@@ -341,6 +340,18 @@ seeds where the join or its answer was lost and the connection waits in `Drainin
 ghosts above that P2 does not see are here). Both properties are asked after the system is quiet,
 and a monitor from the channel to its members (the lean) would close P2's ghosts but not P5's
 hang: that one needs a deadline on `Draining`, so the two properties point at two fixes.
+
+**Duplication, probed (`TestProbeWhatADuplicatingNetworkDoesToASession`).** Every message that
+crosses nodes is delivered twice, two clients register, join a channel on n2, one speaks and drops.
+P2 and P5 hold in 50 of 50 seeds, but the clients see repeats: `ann JOIN` and `bob JOIN` twice,
+`PRIVMSG` four times (a duplicated `Say`, each fanned out and each notice duplicated again), and
+`QUIT` twice. What was made idempotent is quiet: a duplicated `Join` is answered as a first one
+is (no split between created and existing: the sender keeps no copy, so it need not know), and a
+`Joined` for a join that is not open is not told to the client again (one `353` per join).
+What cannot be made idempotent by the receiver is a notice with nothing to recognise it by, which
+is every fan-out: a `Raw` or `PRIVMSG` carries no identity, so a repeat is a new message. So the
+protocol must give them one, or a layer must remove duplicates before the actors see them (as TCP
+does). Which of the two is a decision, listed below.
 
 Candidate fixes to choose from, none built: an acknowledge-and-retry layer written in holly over
 the lossy link (and so a deadline on `Draining`), a monitor from the channel to each member

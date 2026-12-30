@@ -417,3 +417,44 @@ func sortedKeys2(m map[string]int) []string {
 	sort.Strings(out)
 	return out
 }
+
+// dupSession runs a short session on a network that delivers every message that crosses nodes
+// twice: two clients register, join a channel that lives on n2, one speaks, and it drops. It
+// reports what each client was told, and what P2 and P5 say once it is over.
+func dupSession(t *testing.T, seed uint64) (a, b []string, ghosts, missing, unreleased []string) {
+	t.Helper()
+	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
+	c.network(t, netsim.Config{Dup: 1, Seed: seed})
+	channel := ""
+	for i := 0; channel == ""; i++ {
+		if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
+			channel = ch
+		}
+	}
+	ca, cb := c.dial(t, "n0"), c.dial(t, "n1")
+	ca.write("NICK ann", "USER ann 0 * :ann")
+	cb.write("NICK bob", "USER bob 0 * :bob")
+	ca.send("JOIN " + channel)
+	cb.send("JOIN " + channel)
+	ca.send("PRIVMSG " + channel + " :hello")
+	a = append(a, ca.recv()...)
+	ca.close()
+	b = append(b, cb.recv()...)
+	unreleased = connectionEnds(c.sim, "n0.c1")
+	ghosts, missing = membershipAgrees(c.sim)
+	return a, b, ghosts, missing, unreleased
+}
+
+// TestProbeWhatADuplicatingNetworkDoesToASession reports the outcomes by what the clients
+// were told; a duplicate must change nothing a client sees.
+func TestProbeWhatADuplicatingNetworkDoesToASession(t *testing.T) {
+	const seeds = 50
+	outcomes := map[string]int{}
+	for seed := uint64(0); seed < seeds; seed++ {
+		a, b, g, m, u := dupSession(t, seed)
+		outcomes[fmt.Sprintf("a=%q\n    b=%q\n    P2 ghosts=%v missing=%v P5 %v", a, b, g, m, u)]++
+	}
+	for _, k := range sortedKeys2(outcomes) {
+		t.Logf("%2d of %d: %s", outcomes[k], seeds, k)
+	}
+}

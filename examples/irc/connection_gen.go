@@ -223,6 +223,13 @@ func Connection() runtime.Keyed {
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "437", Params: []string{nick, m.Channel, "Channel is temporarily unavailable"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
+					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool {
+						if hstate != "Registered" {
+							return false
+						}
+						return !runtime.Contains(joining, casemap_rfc2812(m.Channel))
+					}, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
+					}),
 					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
 						joining = runtime.Remove(joining, casemap_rfc2812(m.Channel))
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "353", Params: []string{nick, "=", m.Channel, joinNames(m.Members)}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))

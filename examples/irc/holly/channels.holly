@@ -60,7 +60,14 @@ actor Channels : Statem {
     }
 
     state Open {
-        (m : Join) when m.conn_id \in members {
+        // A Join from a member is answered as a first one is, and announced to no one: the
+        // sender cannot tell a join that happened now from one that already had, and does
+        // not need to, because it keeps no copy of the answer.
+        (m : Join) with names = [] when m.conn_id \in members {
+            c \in members {
+                names += nick_of[c]
+            }
+            m.next ! Joined{ id: m.conn_id, channel: m.id, members: names }
         }
         (m : Join) with names = [] {
             nick_of[m.conn_id] = m.nick

@@ -139,6 +139,10 @@ actor Connection : Statem {
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
             Codec ! Reply{ id: m.id, next: Driver, code: "437", params: [nick, m.channel, "Channel is temporarily unavailable"] }
         }
+        // An answer to a join that is not open is a repeat (the join was answered, or the
+        // connection has left the channel since): it is not told to the client again.
+        (m : Joined) when Channels.key(m.channel) \notin joining {
+        }
         (m : Joined) {
             joining -= Channels.key(m.channel)
             Codec ! Reply{ id: m.id, next: Driver, code: "353", params: [nick, "=", m.channel, joinNames(m.members)] }
