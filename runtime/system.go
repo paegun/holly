@@ -33,6 +33,7 @@ type System struct {
 	wake    chan struct{} // signalled on every delivery, for the Runner
 	fp      *footprint    // when set, records what the running step does (see Explore)
 	traffic *Traffic      // when set, counts messages by the nodes they would cross (see Place)
+	net     *network      // when set, messages that cross nodes go through it (see Network)
 }
 
 // monitor is a request to be sent notify when target ends.
@@ -294,15 +295,35 @@ func (s *System) canonAddr(a Addr) Addr {
 func (s *System) deliver(env Envelope) {
 	s.mu.Lock()
 	env = s.canon(env)
-	if s.traffic != nil {
-		s.traffic.observe(env)
-	}
 	var addr Addr
 	var e *entry
 	var fresh *keyedEntry
+	var from, to string
+	var remote bool
+	if s.traffic != nil && !env.wired {
+		from, to, remote = s.traffic.observe(env)
+	}
 	onLostNode := s.traffic != nil && s.traffic.toLost(env)
+	if remote && !onLostNode && s.net != nil {
+		lane, wire := s.net.carry(env, from, to)
+		s.mu.Unlock()
+		s.deliver(Envelope{Receiver: LinkAddr, Identifiers: []string{lane}, Payload: wire, wired: true})
+		return
+	}
 	if !onLostNode {
 		addr, e, fresh = s.route(env)
+	}
+	if e == nil && !onLostNode {
+		if k, ok := s.keyed[env.Receiver]; ok && k.k.Late != nil {
+			if to, late := k.k.Late(env.Payload); late {
+				s.mu.Unlock()
+				if to != DevNull {
+					env.Receiver = to
+					s.deliver(env)
+				}
+				return
+			}
+		}
 	}
 	if e == nil {
 		if s.fp != nil {
@@ -574,7 +595,7 @@ func (s *System) monitor(by, target Addr, notify Envelope) {
 func (s *System) Place(p *Placement) *Traffic {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := &Traffic{p: p, pins: map[Addr]string{}, origin: map[Addr]bool{}, lost: map[string]bool{}, ByPair: map[string]int{},
+	t := &Traffic{p: p, pins: map[Addr]string{}, origin: map[Addr]bool{}, float: map[Addr]bool{}, lost: map[string]bool{}, ByPair: map[string]int{},
 		keyed: func(base Addr) bool { _, ok := s.keyed[base]; return ok }} // called with s.mu held, from deliver
 	s.traffic = t
 	return t

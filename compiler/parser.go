@@ -324,6 +324,9 @@ func (p *parser) actor(parent *actor) *actor {
 				if h.fails {
 					p.fail(p.cur(), "fails belongs to the actor, not to a state: the instance is gone when it runs")
 				}
+				if h.late != "" {
+					p.fail(p.cur(), "late belongs to the actor, not to a state: there is no instance, so no state")
+				}
 				h.state = name.text
 				a.handlers = append(a.handlers, h)
 				p.skipNLs()
@@ -339,6 +342,8 @@ func (p *parser) actor(parent *actor) *actor {
 					p.fail(p.cur(), "actor %s has two Init handlers", a.name)
 				}
 				a.init = h
+			} else if h.late != "" {
+				a.lates = append(a.lates, h)
 			} else if h.fails {
 				a.failed = append(a.failed, h)
 			} else {
@@ -452,6 +457,11 @@ func (p *parser) handler() *handler {
 	case p.isWord("fails"):
 		p.next()
 		h.fails = true
+	case p.isWord("late"):
+		// `late Actor` has no body: the message is not handled here, but by Actor.
+		p.next()
+		h.late = p.actorRef()
+		return h
 	}
 	for p.isWord("with") {
 		w := p.next()

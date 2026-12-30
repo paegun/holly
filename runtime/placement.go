@@ -155,7 +155,8 @@ type Traffic struct {
 	pins   map[Addr]string
 	origin map[Addr]bool // actors placed by the node named in their key
 	lost   map[string]bool
-	cur    string // the node a floating actor's current handler is running on, if known
+	float  map[Addr]bool // actors outside the placement, such as the network's
+	cur    string        // the node a floating actor's current handler is running on, if known
 	Local  int
 	Remote int
 	ByPair map[string]int // "Sender -> Receiver" by actor name, remote messages only
@@ -184,6 +185,9 @@ func (t *Traffic) Origin(bases ...Addr) {
 
 func (t *Traffic) fixed(a Addr) (string, bool) {
 	base, key, inst := strings.Cut(string(a), "#")
+	if t.float[Addr(base)] {
+		return "", false
+	}
 	if inst && t.origin[Addr(base)] {
 		node, _, ok := strings.Cut(key, ".")
 		return node, ok
@@ -210,24 +214,29 @@ func name(a Addr) string {
 	return base
 }
 
-func (t *Traffic) observe(env Envelope) {
+// observe counts env, and reports the nodes it goes from and to when it crosses them.
+func (t *Traffic) observe(env Envelope) (from, to string, remote bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	to := env.Receiver
-	if len(env.Identifiers) == 1 && t.keyed(to) {
-		to = Addr(string(to) + "#" + env.Identifiers[0])
+	rcv := env.Receiver
+	if len(env.Identifiers) == 1 && t.keyed(rcv) {
+		rcv = Addr(string(rcv) + "#" + env.Identifiers[0])
+	}
+	if t.float[Addr(name(env.Sender))] || t.float[Addr(name(rcv))] {
+		return "", "", false
 	}
 	from, fromKnown := t.fixed(env.Sender)
 	if !fromKnown && t.cur != "" {
 		from, fromKnown = t.cur, true
 	}
-	toNode, toKnown := t.fixed(to)
-	if !fromKnown || !toKnown || from == toNode {
+	to, toKnown := t.fixed(rcv)
+	if !fromKnown || !toKnown || from == to {
 		t.Local++
-		return
+		return "", "", false
 	}
 	t.Remote++
-	t.ByPair[name(env.Sender)+" -> "+name(to)]++
+	t.ByPair[name(env.Sender)+" -> "+name(rcv)]++
+	return from, to, true
 }
 
 // toLost reports whether env is for an actor on a lost node.
@@ -243,4 +252,11 @@ func (t *Traffic) toLost(env Envelope) bool {
 	}
 	n, ok := t.fixed(to)
 	return ok && t.lost[n]
+}
+
+// Traffic is the counts being kept by Place, or nil.
+func (s *System) Traffic() *Traffic {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.traffic
 }

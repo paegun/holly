@@ -9,6 +9,8 @@ import (
 	"github.com/paegun/holly/driver/tcpsentinel"
 	"github.com/paegun/holly/driver/tcpsentinel/fakenet"
 	"github.com/paegun/holly/examples/irc"
+	"github.com/paegun/holly/netsim"
+	ircv1 "github.com/paegun/holly/proto/irc/v1"
 	"github.com/paegun/holly/runtime"
 )
 
@@ -159,6 +161,14 @@ func newCluster(t *testing.T, choose runtime.Chooser, nodes ...string) *cluster 
 	return c
 }
 
+// network sends what crosses nodes through links of cfg.
+func (c *cluster) network(t *testing.T, cfg netsim.Config) {
+	t.Helper()
+	if err := netsim.Start(c.sim.Sys, cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (c *cluster) dial(t *testing.T, node string) *client { return c.nodes[node].dial(t) }
 
 // lose declares the node lost: its actors end, and its sockets close.
@@ -261,4 +271,59 @@ func nodeLoss(t *testing.T, choose runtime.Chooser) {
 	x.expect(":holly.local 437 x #room :Channel is temporarily unavailable")
 	x.send("JOIN #room")
 	x.expect(":holly.local 437 x #room :Channel is temporarily unavailable")
+}
+
+// leaveAtOnce has a client on n0 join a channel that lives elsewhere and drop in the same
+// breath, then has an observer on n1 join it. It reports whether the channel handled the
+// leave before the join, and whether the observer was told of a member that is gone. The join
+// and the departure's leave reach the channel from different actors, so the link does not
+// order them: the connection does, by leaving only once its joins are answered.
+func leaveAtOnce(t *testing.T, seed uint64, cfg netsim.Config) (overtaken, ghost bool, names string) {
+	t.Helper()
+	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
+	c.network(t, cfg)
+	channel := ""
+	for i := 0; channel == ""; i++ {
+		if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
+			channel = ch
+		}
+	}
+	a, b := c.dial(t, "n0"), c.dial(t, "n1")
+	a.register("ghost")
+	b.register("obs")
+	a.write("JOIN " + channel)
+	a.close()
+	b.send("JOIN " + channel)
+	for _, l := range b.recv() {
+		if strings.Contains(l, " 353 ") {
+			names = l
+		}
+	}
+	left := false
+	for _, d := range c.sim.Trace {
+		if !strings.HasPrefix(string(d.Actor), "Channels#") {
+			continue
+		}
+		switch m := d.Env.Payload.(type) {
+		case *ircv1.Left:
+			left = true
+		case *ircv1.Join:
+			if left && m.Nick == "ghost" {
+				overtaken = true
+			}
+		}
+	}
+	return overtaken, strings.Contains(names, "ghost"), names
+}
+
+func TestADepartureNeverOvertakesTheJoinItFollows(t *testing.T) {
+	const seeds = 100
+	for _, cfg := range []netsim.Config{{}, {Reorder: true}} {
+		for seed := uint64(0); seed < seeds; seed++ {
+			o, g, names := leaveAtOnce(t, seed, cfg)
+			if o || g {
+				t.Errorf("seed %d, reorder=%v: leave before join=%v, listed=%q", seed, cfg.Reorder, o, names)
+			}
+		}
+	}
 }

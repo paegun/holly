@@ -863,3 +863,41 @@ func TestCasemapKeysAreCheckedAndCompiledToRoutingFunctions(t *testing.T) {
 		}
 	}
 }
+
+func TestLateRedirectsAMessageForAMissingInstanceToAnActor(t *testing.T) {
+	out, err := Compile("a.holly", header+`actor K : Keyed {
+    uses ./Sink
+    (m : CmdNick) creates { }
+    (m : Close) { stop }
+    (m : Close) late Sink
+    internal actor Sink : Stateless { (m : Close) { } }
+}
+actor D : Keyed {
+    (m : CmdNick) creates { }
+    (m : Close) { stop }
+    (m : Close) late DevNull
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Late: func(payload runtime.Message)", "runtime.DevNull", "K/Sink"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestLateRejections(t *testing.T) {
+	cases := []struct{ name, actor, want string }{
+		{"creating message", "actor A : Keyed { (m : CmdNick) creates { }\n (m : CmdNick) late DevNull }", "creates an instance"},
+		{"no handler", "actor A : Keyed { (m : CmdNick) creates { }\n (m : Close) late DevNull }", "has no handler for it"},
+		{"not keyed", "actor A { (m : Close) { }\n (m : Close) late DevNull }", "late is for a Keyed or Statem"},
+		{"unknown target", "actor A : Keyed { (m : CmdNick) creates { }\n (m : Close) { stop }\n (m : Close) late Nobody }", "no such actor"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+c.actor)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}

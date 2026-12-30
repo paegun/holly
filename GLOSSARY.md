@@ -195,6 +195,23 @@ Stateless actors have no placement of their own: they run where their work is. I
 repository placement is only simulated (`System.Place`, which counts messages that would cross
 nodes); nothing is sent between nodes.
 
+## Simulated network
+
+With `System.Network` (the `netsim` package), a message that crosses nodes is carried by actors
+written in holly: a `Link` per direction between two nodes, which decides when the message is
+delivered. The message stays in the runtime and the link handles a token for it. A link is
+ordered by default and loses nothing; `REORDER` lets messages overtake one another, which the
+scheduler (and so the explorer) chooses. It is a model of the transport, not of a particular
+network, and it is opt-in.
+
+## late
+
+`(m : Left) late Actor` on a Keyed or Statem actor: a `Left` that finds no instance (and is not
+for a lost node) is delivered inline to `Actor`, which handles it, with sender and identifiers
+kept. It is for the message that is expected to be dead, so the protocol answers it instead of
+the runtime reporting a dead letter. `late DevNull` drops it silently. A `creates` message is
+never late.
+
 ## Settings
 
 `env KEY type = default` declares a setting at the top of the `(env : Init)` handler, which is

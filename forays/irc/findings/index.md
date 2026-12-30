@@ -26,6 +26,6 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [testing.md](testing.md) | 5 | M1 to M5 notes; leg 5 assessment |
 | [lifecycle-failure.md](lifecycle-failure.md) | 6 | leg 6 complete (see its status section); M7 review; crash model, orphan evidence, monitors, supervision and storage (leg 4) |
 | [boundaries.md](boundaries.md) | 7 | M7 review; leg 7 running table and decisions |
-| [distribution.md](distribution.md) | 8 | placement decided; first pass built and measured (simulated ring) |
+| [distribution.md](distribution.md) | 8 | placement decided; first pass built and measured (simulated ring, origin placement, node loss); the network simulated as actors, reorder found a join/leave race |
 | [awkward-cases.md](awkward-cases.md) | all | M7 review |
 | [retrospective.md](retrospective.md) | 9 | not started |

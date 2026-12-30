@@ -64,6 +64,7 @@ type actor struct {
 	keyMap    string // `key casemap name`: how identifiers become the routing key
 	keyPos    pos
 	failed    []*handler // `(m : Msg) fails { ... }`: what to send when a crash loses a Msg
+	lates     []*handler // `(m : Msg) late Actor`: where a Msg goes that finds no instance
 	pos       pos
 }
 
@@ -117,15 +118,17 @@ type usesDecl struct {
 }
 
 type handler struct {
-	varName string
-	msg     string
-	with    []withBind
-	guard   expr
-	body    []stmt
-	pos     pos
-	state   string // the state block holding the handler, or "" for one that applies in every state
-	creates bool   // a message of this type starts a new instance of a keyed actor
-	fails   bool   // the body tells the sender of a message of this type that a crash lost it
+	varName  string
+	msg      string
+	with     []withBind
+	guard    expr
+	body     []stmt
+	pos      pos
+	state    string // the state block holding the handler, or "" for one that applies in every state
+	creates  bool   // a message of this type starts a new instance of a keyed actor
+	fails    bool   // the body tells the sender of a message of this type that a crash lost it
+	late     string // `late Actor`: the actor a message of this type goes to when no instance exists, or DevNull
+	latePath string // the path of the actor late names, set by the checker
 }
 
 // withBind is `with x = expr`: a handler-scoped value, evaluated afresh for each message.

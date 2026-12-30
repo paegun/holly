@@ -6,13 +6,15 @@ messages irc.v1
 // members: the last member leaving ends it. Members are lists in join order, because
 // iterating a set or a map directly would make replay nondeterministic.
 //
-// A Fresh channel answers anything about a channel that does not exist, then ends, so a
-// caller is never left waiting. There is no `if`. A case of the protocol is a handler with
+// A Fresh channel answers a Say about a channel that does not exist, then ends, so a caller
+// is never left waiting. A Left for one is late, and NoChannel answers it, so that it does
+// not make the channel. There is no `if`. A case of the protocol is a handler with
 // a guard, and a decision about one recipient (skip the sender, omit an empty reason) is a
 // guard in Delivery, which every channel shares.
 actor Channels : Statem {
     key casemap rfc2812
     uses ./Delivery
+    uses ./NoChannel
     uses Connection
 
     initial Fresh
@@ -33,6 +35,9 @@ actor Channels : Statem {
     (m : Join) fails {
         m.next ! JoinFailed{ id: m.conn_id, channel: m.channel }
     }
+    // A Left for a channel that is not there (it ended, or was lost): the connection is
+    // answered, with nobody to tell. It does not make the channel.
+    (m : Left) late NoChannel
     // A Say that could not be taken: its sender is told, as for a channel it may not send to.
     (m : Say) fails {
         Connection ! Reply{ id: m.conn_id, code: "404", params: [m.nick, m.id, "Cannot send to channel"] }
@@ -50,10 +55,6 @@ actor Channels : Statem {
         }
         (m : Say) creates {
             Connection ! Reply{ id: m.conn_id, code: "403", params: [m.nick, m.id, "No such channel"] }
-            stop
-        }
-        (m : Left) creates {
-            m.next ! Peers{ id: m.conn_id, peers: [] }
             stop
         }
     }
@@ -106,6 +107,13 @@ actor Channels : Statem {
         (m : Left) {
             members -= m.conn_id
             m.next ! Peers{ id: m.conn_id, peers: members }
+        }
+    }
+
+    // NoChannel answers a departing connection for a channel that does not exist.
+    internal actor NoChannel : Stateless {
+        (m : Left) {
+            m.next ! Peers{ id: m.conn_id, peers: [] }
         }
     }
 

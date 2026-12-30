@@ -11,6 +11,10 @@ extern joinNames(strings) string
 // Everything a Connection handles except the replies that end a nick claim.
 group Held = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | Close | Reply | Raw | Joined | JoinFailed
 
+// What a Connection that is closing but still waits for joins to be answered drops: all of Held
+// but the replies it waits for, and Close, which it must be able to take again.
+group Dropped = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | Reply | Raw
+
 // Connection is every client's protocol progress, one state machine per connection. The
 // connection id is the key: identifiers is [connId], and each instance has its own mailbox,
 // state and variables. The ConnOpened that creates an instance is the first message it
@@ -33,6 +37,8 @@ actor Connection : Statem {
         claimed = false
         has_user = false
         joined = []      // folded channel names, in join order
+        joining = []     // those whose join has not been answered
+        close_reason = "" // why it is closing, while it waits for them
     }
 
     // Nick and user may come in either order. Registration completes with the second.
@@ -118,19 +124,23 @@ actor Connection : Statem {
         }
         (m : CmdJoin) when Channels.key(m.channel) \in joined {
         }
-        // Membership is recorded when the join is sent, not when Joined returns, so a quick
-        // PART or a disconnect is ordered behind the join on the channel's mailbox.
+        // Membership is recorded when the join is sent, and the join is open until it is
+        // answered: the connection does not leave a channel before then (see Close), so the
+        // leave cannot reach the channel ahead of the join, whatever the network does.
         (m : CmdJoin) {
             joined += Channels.key(m.channel)
+            joining += Channels.key(m.channel)
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
             Channels ! Join{ id: m.channel, conn_id: m.id, nick: nick, channel: m.channel, next: Connection }
         }
         (m : JoinFailed) {
             joined -= Channels.key(m.channel)
+            joining -= Channels.key(m.channel)
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
             Codec ! Reply{ id: m.id, next: Driver, code: "437", params: [nick, m.channel, "Channel is temporarily unavailable"] }
         }
         (m : Joined) {
+            joining -= Channels.key(m.channel)
             Codec ! Reply{ id: m.id, next: Driver, code: "353", params: [nick, "=", m.channel, joinNames(m.members)] }
             Codec ! Reply{ id: m.id, next: Driver, code: "366", params: [nick, m.channel, "End of NAMES list"] }
         }
@@ -179,6 +189,29 @@ actor Connection : Statem {
         }
     }
 
+    // A close that finds joins unanswered waits for them, so that it leaves only channels it is
+    // in. Nothing else is acted on meanwhile: the client is gone.
+    state Draining {
+        (m : Joined) when #joining = 1 {
+            joining -= Channels.key(m.channel)
+            ! Close{ id: m.id, reason: close_reason }
+        }
+        (m : Joined) {
+            joining -= Channels.key(m.channel)
+        }
+        (m : JoinFailed) when #joining = 1 {
+            joined -= Channels.key(m.channel)
+            joining -= Channels.key(m.channel)
+            ! Close{ id: m.id, reason: close_reason }
+        }
+        (m : JoinFailed) {
+            joined -= Channels.key(m.channel)
+            joining -= Channels.key(m.channel)
+        }
+        (m : Dropped) {
+        }
+    }
+
     // Keepalive is the entry point for the driver's events and forwards them here.
     (m : ConnOpened) creates {
     }
@@ -219,6 +252,11 @@ actor Connection : Statem {
     }
     (m : SocketClosed) {
         CloseArbiter ! SocketCause{ id: m.id, next: Connection, reason: "Connection closed" }
+    }
+    // A close with joins still unanswered waits for them in Draining.
+    (m : Close) when #joining > 0 {
+        close_reason = m.reason
+        goto Draining
     }
     // Close runs once: it hands the departure on and deletes the connection's record, then
     // waits in Closing for the store to say so, so the delete comes after this connection's

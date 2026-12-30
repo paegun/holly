@@ -210,6 +210,12 @@ type Keyed struct {
 	// an instance by a spelling the actor does not treat as the same.
 	Canon func(key string) string
 
+	// Late, if set, says where a message goes that is for an instance that does not exist
+	// and does not start one, instead of becoming a dead letter: the address it is delivered
+	// to, with its sender and identifiers as they were, or DevNull to drop it. It reports false
+	// for a message that is not expected late. It is `(m : Msg) late Actor`.
+	Late func(payload proto.Message) (Addr, bool)
+
 	// Failed is called, as from the instance that crashed, once for each message a crash
 	// lost: the one being handled (none when Init crashed) and those queued behind it that
 	// did not start a new instance. Their senders may be waiting for an answer, so this is

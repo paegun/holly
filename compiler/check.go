@@ -753,6 +753,23 @@ func statem(fname string, a *actor) {
 			}
 		}
 	}
+	for _, h := range a.lates {
+		handled, creating := false, false
+		for _, g := range a.handlers {
+			if g.msg == h.msg {
+				handled = true
+				creating = creating || g.creates
+			}
+		}
+		switch {
+		case !a.keyed():
+			fail(h.pos, "late is for a Keyed or Statem actor, which has one instance per key")
+		case !handled:
+			fail(h.pos, "late on %s: actor %s has no handler for it", h.msg, a.name)
+		case creating:
+			fail(h.pos, "late on %s: a handler of %s creates an instance for it, so it is never late", h.msg, a.name)
+		}
+	}
 	if a.stateless() {
 		statelessShape(fail, a)
 	}
@@ -984,6 +1001,31 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 				c.fail(u.pos, "uses %s: %s is private to actor %s", u.name, path, peers[path].parent.path)
 			}
 			c.uses[path] = true
+		}
+		for _, h := range a.lates {
+			if h.late == "DevNull" {
+				h.latePath = "DevNull"
+				continue
+			}
+			path, ok := c.resolve(h.late)
+			switch {
+			case !ok:
+				c.fail(h.pos, "late %s: no such actor", h.late)
+			case !c.visible(path):
+				c.fail(h.pos, "late %s: %s is private to actor %s", h.late, path, peers[path].parent.path)
+			case path != a.path && !c.uses[path]:
+				c.fail(h.pos, "late %s: %s is not in the uses of actor %s", h.late, path, a.path)
+			}
+			if t := peers[path]; t != nil {
+				handled := false
+				for _, g := range t.handlers {
+					handled = handled || g.msg == h.msg
+				}
+				if !handled {
+					c.fail(h.pos, "late %s: %s has no handler for %s", h.late, path, h.msg)
+				}
+			}
+			h.latePath = path
 		}
 
 		var order []string

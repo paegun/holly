@@ -11,6 +11,7 @@ import (
 	// Bootstrap shortcut: the compiler links the proto packages it can compile against and
 	// reads their descriptors from the registry, instead of parsing .proto files.
 	_ "github.com/paegun/holly/proto/irc/v1"
+	_ "github.com/paegun/holly/proto/net/v1"
 )
 
 // protoPkg is a proto package's messages and the Go package that holds their types.

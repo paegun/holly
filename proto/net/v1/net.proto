@@ -1,0 +1,24 @@
+// Payloads between the runtime and the simulated network (forays/irc/findings/distribution.md).
+// A message that crosses nodes stays in the runtime while it is in flight, and the actors of
+// the network handle its token, so they can order, delay and lose it without seeing it.
+syntax = "proto3";
+
+package net.v1;
+
+option go_package = "github.com/paegun/holly/proto/net/v1;netv1";
+
+// Wire is a message handed to the link for a directed pair of nodes (identifiers: [lane]).
+message Wire {
+  uint64 seq = 1;  // the token of the message in flight
+  string tag = 2;  // unique to this message, the key of its Flight
+}
+
+// Matured is a message in flight whose delay is over.
+message Matured {
+  uint64 seq = 1;
+}
+
+// Release asks Egress to deliver a message in flight to its receiver.
+message Release {
+  uint64 seq = 1;
+}

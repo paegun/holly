@@ -10,8 +10,15 @@ import (
 // Channels is compiled from channels.holly. It has one instance per key.
 func Channels() runtime.Keyed {
 	return runtime.Keyed{
-		Creates: runtime.AnyOf(runtime.Is[*ircv1.Join], runtime.Is[*ircv1.Say], runtime.Is[*ircv1.Left]),
+		Creates: runtime.AnyOf(runtime.Is[*ircv1.Join], runtime.Is[*ircv1.Say]),
 		Canon:   casemap_rfc2812,
+		Late: func(payload runtime.Message) (runtime.Addr, bool) {
+			switch payload.(type) {
+			case *ircv1.Left:
+				return runtime.Addr("Channels/NoChannel"), true
+			}
+			return "", false
+		},
 		Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {
 			switch hm := henv.Payload.(type) {
 			case *ircv1.Left:
@@ -29,6 +36,7 @@ func Channels() runtime.Keyed {
 			}
 		},
 		Nested: []runtime.Nested{
+			{Addr: "Channels/NoChannel", New: Channels_NoChannel},
 			{Addr: "Channels/Delivery", New: Channels_Delivery},
 		},
 		New: func() runtime.Actor {
@@ -59,10 +67,6 @@ func Channels() runtime.Keyed {
 					}),
 					runtime.On(func(m *ircv1.Say, henv runtime.Envelope) bool { return hstate == "Fresh" }, func(hctx *runtime.Ctx, m *ircv1.Say, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Connection"), &ircv1.Reply{Code: "403", Params: []string{m.Nick, henv.ID(), "No such channel"}}, runtime.WithIdentifiers(m.ConnId))
-						hctx.Stop()
-					}),
-					runtime.On(func(m *ircv1.Left, henv runtime.Envelope) bool { return hstate == "Fresh" }, func(hctx *runtime.Ctx, m *ircv1.Left, henv runtime.Envelope) {
-						hctx.Send(henv.Next, &ircv1.Peers{Peers: []string{}}, runtime.WithIdentifiers(m.ConnId))
 						hctx.Stop()
 					}),
 					runtime.On(func(m *ircv1.Join, henv runtime.Envelope) bool {
@@ -146,6 +150,19 @@ func Channels() runtime.Keyed {
 			}
 		},
 	}
+}
+
+// Channels_NoChannel is compiled from channels.holly.
+func Channels_NoChannel() runtime.Actor {
+	return runtime.Stateless(func() runtime.Actor {
+		return runtime.Actor{
+			Handlers: []runtime.Handler{
+				runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Left, henv runtime.Envelope) {
+					hctx.Send(henv.Next, &ircv1.Peers{Peers: []string{}}, runtime.WithIdentifiers(m.ConnId))
+				}),
+			},
+		}
+	})
 }
 
 // Channels_Delivery is compiled from channels.holly.

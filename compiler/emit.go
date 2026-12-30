@@ -375,6 +375,17 @@ func (e *emitter) actor(a *actor) {
 		if a.keyMap != "" {
 			e.p("Canon: %s,\n", casemapFunc(a.keyMap))
 		}
+		if len(a.lates) > 0 {
+			e.p("Late: func(payload runtime.Message) (runtime.Addr, bool) {\nswitch payload.(type) {\n")
+			for _, h := range a.lates {
+				to := "runtime.DevNull"
+				if h.latePath != "DevNull" {
+					to = "runtime.Addr(" + strconv.Quote(h.latePath) + ")"
+				}
+				e.p("case *%s:\nreturn %s, true\n", e.msgType(h.msg), to)
+			}
+			e.p("}\nreturn \"\", false\n},\n")
+		}
 		if len(a.failed) > 0 {
 			e.p("Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {\nswitch hm := henv.Payload.(type) {\n")
 			for _, h := range a.failed {

@@ -98,9 +98,8 @@ Findings (**Observed** unless marked):
   deployment.
 
 ## Still to do in leg 8
-- **Ordering across senders.** `Sim` keeps per-pair FIFO and does not model a delete from one
-  node racing a write from another to the same key (`Departure` against `Connection`).
-  Placement makes that race real: the explorer cannot see it yet.
+- **Ordering across senders.** First pass built: the network is simulated by actors; see
+  "The network as actors" below. Still to do there: drop, partition, and the nic/lan/wan path.
 - **`failed`/`Failed` and `monitor` across nodes:** first pass built (`LoseNode`); see below.
 - **The holly syntax**: a keyed actor says it is placed by its key (it already has `key`); the
   environment names the hash and partitions. Not implemented; the simulation reads them from Go.
@@ -186,3 +185,84 @@ for Durable holly; at the least, give every send whose loss matters a `failed:` 
   ordering gap again, in the live path this time: per-pair FIFO is not enough when a protocol
   needs "this, then that" across two routes. A `Codec` that could close after its write would be
   another way; this keeps ordering in the actor that cares.
+
+## The network as actors (first pass, per node pair)
+
+**Decided (discussion).** The network between nodes is simulated by actors, because actors have
+state and so serve two uses: choices made by the explorer (which message to reorder or lose,
+within a budget), and constrained simulation (a bounded queue, a rate, a partition that holds
+until it heals). Order of work: per directed pair of nodes first, then a path
+`nic -> lan -> wan -> lan -> nic` of actors; links written in holly; faults in the order
+reorder, drop, partition, then whatever else emerges.
+
+**Built.**
+
+- **Redirect.** With `System.Network()` (`netsim.Start` calls it), `System.deliver` does not
+  deliver a message that crosses nodes. The message waits in the runtime, and a token for it,
+  `Wire{seq, tag}`, goes to the keyed actor `Link` for the lane `n1>n2`. When the link decides,
+  it sends `Release{seq}` to `Egress`, which delivers the original envelope with its sender,
+  `Failed` and identifiers intact. The network's actors never see a message, only its token, so
+  a link can order, delay and lose it without knowing the application. A message to a lost node
+  is still lost at once, and one that arrives after the loss is lost on arrival.
+- **`Link` in holly** (`netsim/holly/link.holly`). By default a link is TCP-like: ordered, with
+  a `LATENCY` on the virtual clock (a `cue`). With `REORDER` each message is handed to its own
+  `Flight` instance, so the order of arrival is left to the scheduler: the explorer's choice of
+  which runnable actor steps, as for every other race.
+- **Cost.** A remote message is now four steps (`Link`, its own cue, `Egress`, then the
+  receiver) where it was one. Links are opt-in per cluster (`cluster.network`).
+- The network's own actors are outside the placement (`Traffic` does not count them), so the
+  measurements above are unchanged by them.
+
+**Observed: a leave can overtake the join before it.** `Connection` says it records
+membership when the join is sent so that "a quick PART or a disconnect is ordered behind the
+join on the channel's mailbox". That held while a message was delivered as it was sent. A client
+on n0 joins a channel placed on n2 and drops at once; `Departure`, caused by the close, sends
+`Left` to the channel on the same link as `Connection`'s `Join`; an observer then joins and
+reads the member list (`TestAReorderingNetworkBreaksTheOrderOfAJoinAndTheLeaveThatFollowsIt`):
+
+| Links | Seeds with a departed member still listed |
+|---|---|
+| ordered (TCP-like) | 0 of 100 |
+| reordering | 12 of 100 (for example `353 obs = #room7 :ghost obs`) |
+
+The cause is the fresh state of `Channels`: a `Left` for a channel that does not exist answers
+`Peers []` and stops, and the `Join` that arrives after it creates the channel again with the
+departed connection in it. Nothing removes it, because its `Departure` has ended.
+
+**What this says about the design.** The causal order `Join` then `Left` exists (one actor sent
+the first, and the second was caused by the first's connection), and the link broke it. The
+answers considered: (a) declare a link between nodes ordered, as a deployment contract;
+(b) make `Channels` remember a connection that left (a tombstone); (c) have the connection wait
+for the join's answer before leaving. (a) is out: the network behaves as it does for reasons of
+distributed computing, not only of physics, so an application cannot be written against an
+ordered one.
+
+**What was tried, and what stayed.** The tombstone was built first (`gone`, a `Forget` cue, a
+`TOMBSTONE_TTL`) and cut the ghost from 12 of 100 reordering seeds to 0. It needed `Left` to
+`creates` an instance, so that a `Left` for a missing channel could still be answered, and that
+is wrong: `Left` is meant for a channel that has members, and the lifecycle check rightly warned
+that `Departure` created channels nothing ended. So the tombstone went, and two things replaced it:
+
+- **`late`.** A handler `(m : Left) late NoChannel` says that a `Left` that finds no instance is
+  sent, inline, to `NoChannel`, so the protocol handles it (here, answers `Peers []`). The
+  sender, identifiers and `next` are kept. `late DevNull` is the built-in "forget about it": the
+  letter is dropped, with no dead-letter record and no `Failed`. The checker requires a Keyed or
+  Statem actor, a handler for the message, a message that does not `creates`, and a target that
+  is in `uses` (or `DevNull`) and handles the message. A `late` message for a lost node is
+  still a `Failed`: only a missing instance is late.
+- **A connection that leaves only what it has joined.** `Connection` keeps `joining`, the
+  channels whose join is unanswered. A `Close` that finds any goes to `Draining`, which waits for
+  each `Joined` or `JoinFailed` and only then closes, so `Departure` sends `Left` only for joined
+  channels. The `Left` cannot overtake the `Join`, whatever the link does.
+
+`TestADepartureNeverOvertakesTheJoinItFollows` reads the trace and the member list over 100
+seeds, ordered and reordering links: no seed has the channel handle a leave before the join, and
+none lists a departed member. The lifecycle warning for `Departure` is gone.
+
+**The limit.** A lost answer would hold a closing connection in `Draining`. Today every loss is a
+`Failed` (which ends the wait), so a deadline is needed only once links drop or partition.
+
+**Not yet covered.** Notices (a monitor's end notice, `Failed`) are sent with `deliver`, so they
+cross links like any message; no test has a notice in flight on a reordering link yet. Drop and
+duplicate, partition (silence, not `Failed`), a bounded queue or rate on a link, and the
+nic/lan/wan path are not built.

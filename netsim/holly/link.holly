@@ -1,0 +1,47 @@
+package netsim
+messages net.v1
+
+extern actor Egress
+
+// Link is the network between one node and another, one instance per direction (identifiers
+// is [lane], "n1>n2"). A message that crosses nodes is handed to it as a token, and it
+// decides when Egress delivers it. By default a link is a TCP connection: ordered, and
+// reliable, with a latency. With REORDER every message flies on its own, so which arrives
+// first is left to the scheduler.
+actor Link : Keyed {
+    uses Flight
+    uses Egress
+
+    (env : Init) {
+        env LATENCY duration = 0 seconds // time in flight, on the virtual clock
+        env REORDER bool     = false     // messages may overtake one another
+    }
+
+    (m : Wire) creates when REORDER {
+        Flight ! Wire{ id: m.tag, seq: m.seq, tag: m.tag }
+    }
+    (m : Wire) creates {
+        cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
+    }
+    (m : Matured) {
+        Egress ! Release{ seq: m.seq }
+    }
+}
+
+// Flight is one message in flight on a link that reorders, one instance per message
+// (identifiers is [tag]).
+actor Flight : Keyed {
+    uses Egress
+
+    (env : Init) {
+        env LATENCY duration = 0 seconds
+    }
+
+    (m : Wire) creates {
+        cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
+    }
+    (m : Matured) {
+        Egress ! Release{ seq: m.seq }
+        stop
+    }
+}
