@@ -11,6 +11,7 @@ import (
 func NickRegistry() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.ClaimNick]),
+		Canon:   casemap_rfc2812,
 		Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {
 			switch hm := henv.Payload.(type) {
 			case *ircv1.ClaimNick:

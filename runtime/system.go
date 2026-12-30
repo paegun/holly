@@ -272,8 +272,27 @@ func (s *System) Live() []Addr {
 	return append([]Addr(nil), s.order...)
 }
 
+// canon rewrites the identifiers of env to the routing key of the keyed actor it is for. s.mu
+// must be held.
+func (s *System) canon(env Envelope) Envelope {
+	if k, ok := s.keyed[env.Receiver]; ok && k.k.Canon != nil && len(env.Identifiers) == 1 {
+		env.Identifiers = []string{k.k.Canon(env.Identifiers[0])}
+	}
+	return env
+}
+
+// canonAddr rewrites an instance address base#key to base#routing-key. s.mu must be held.
+func (s *System) canonAddr(a Addr) Addr {
+	base, key, ok := strings.Cut(string(a), "#")
+	if k, keyed := s.keyed[Addr(base)]; ok && keyed && k.k.Canon != nil {
+		return Addr(base + "#" + k.k.Canon(key))
+	}
+	return a
+}
+
 func (s *System) deliver(env Envelope) {
 	s.mu.Lock()
+	env = s.canon(env)
 	addr, e, fresh := s.route(env)
 	if e == nil {
 		if s.fp != nil {
@@ -513,6 +532,7 @@ func (s *System) remove(addr Addr, redeliver bool, how End) []Envelope {
 // notify is sent at once, so a monitor cannot be lost to the race it exists to cover.
 func (s *System) monitor(by, target Addr, notify Envelope) {
 	s.mu.Lock()
+	target = s.canonAddr(target)
 	if s.fp != nil {
 		s.fp.send("monitor:" + target)
 	}

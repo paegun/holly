@@ -5,6 +5,7 @@ messages irc.v1
 // [foldedNick]). An instance exists only while the nick is held: the first claim creates it
 // and the owner's release ends it, so a free nick costs nothing and is not remembered.
 actor NickRegistry : Statem {
+    key casemap rfc2812
     uses Connection
 
     initial Free

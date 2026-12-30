@@ -204,6 +204,12 @@ type Keyed struct {
 	Creates func(payload proto.Message) bool
 	Nested  []Nested
 
+	// Canon, if set, maps the key a message names to the routing key: every key that Canon
+	// maps to the same string is one instance. It must be idempotent. The runtime applies it
+	// to the identifiers of every message and monitor for this actor, so no sender can reach
+	// an instance by a spelling the actor does not treat as the same.
+	Canon func(key string) string
+
 	// Failed is called, as from the instance that crashed, once for each message a crash
 	// lost: the one being handled (none when Init crashed) and those queued behind it that
 	// did not start a new instance. Their senders may be waiting for an answer, so this is

@@ -264,6 +264,16 @@ func (c *checker) expr(e expr) *typ {
 	case *unitExpr:
 		c.unify(e.x.position(), c.expr(e.x), tInt, "a count of "+e.unit)
 		return c.record(e, tDur)
+	case *keyExpr:
+		c.expr(e.actor)
+		path := c.refs[e.actor]
+		peer := c.peers[path]
+		if peer == nil || peer.keyMap == "" {
+			c.fail(e.p, "%s.key: actor %s declares no `key casemap`", e.actor.name, e.actor.name)
+		}
+		e.casemap = peer.keyMap
+		c.unify(e.arg.position(), c.expr(e.arg), tString, "key of "+e.actor.name)
+		return c.record(e, tString)
 	case *cardExpr:
 		xt := c.expr(e.x).find()
 		if xt.k != kSet && xt.k != kMap && xt.k != kList {

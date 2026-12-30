@@ -1,0 +1,10 @@
+package irc
+messages irc.v1
+
+// RFC 2812 casemapping: the ASCII letters, and the Scandinavian pairs { } | ^ standing for
+// [ ] \ ~. An actor that names it as its `key` treats names that differ only in these
+// characters as one key.
+casemap rfc2812 {
+    "A-Z"    -> "a-z"
+    "[]\\~"  -> "{}|^"
+}

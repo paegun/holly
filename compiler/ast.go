@@ -6,8 +6,24 @@ type file struct {
 	externs      []*externDecl
 	externActors []externActor       // actors provided in Go, which may be named in uses
 	groups       map[string][]string // group name to member message (or group) names
-	actors       []*actor            // top level actors
-	all          []*actor            // every actor, nested ones after their parent
+	casemaps     []*casemapDecl
+	actors       []*actor // top level actors
+	all          []*actor // every actor, nested ones after their parent
+}
+
+// casemapDecl is a table that maps characters to the character they count as, so that keys
+// differing only in those characters are one key: `casemap rfc2812 { "A-Z" -> "a-z" }`.
+type casemapDecl struct {
+	name string
+	rows []casemapRow
+	pos  pos
+}
+
+// casemapRow maps each character of from, in order, to the character of to at its place. A
+// range such as A-Z stands for the characters between.
+type casemapRow struct {
+	from, to string
+	pos      pos
 }
 
 // externDecl declares a Go function in the output package that holly may call.
@@ -45,6 +61,8 @@ type actor struct {
 	store     *storeDecl // a Store's declarations
 	init      *handler
 	handlers  []*handler
+	keyMap    string // `key casemap name`: how identifiers become the routing key
+	keyPos    pos
 	failed    []*handler // `(m : Msg) fails { ... }`: what to send when a crash loses a Msg
 	pos       pos
 }
@@ -143,6 +161,13 @@ type (
 		l, r expr
 		p    pos
 	}
+	// keyExpr is `Actor.key(x)`: x as that actor's routing key.
+	keyExpr struct {
+		actor   *identExpr
+		arg     expr
+		casemap string // the actor's casemap, set by the checker
+		p       pos
+	}
 	// unitExpr is a count with a time unit, as in `5 seconds`.
 	unitExpr struct {
 		x    expr
@@ -184,6 +209,7 @@ func (e *indexExpr) position() pos    { return e.p }
 func (e *binaryExpr) position() pos   { return e.p }
 func (e *cardExpr) position() pos     { return e.p }
 func (e *unitExpr) position() pos     { return e.p }
+func (e *keyExpr) position() pos      { return e.p }
 func (e *listExpr) position() pos     { return e.p }
 func (e *callExpr) position() pos     { return e.p }
 func (e *emptySetExpr) position() pos { return e.p }

@@ -44,7 +44,8 @@ Each capability the app needed, and where it ended up. Tags as above.
 | --- | --- | --- | --- |
 | Sockets, framing, SendQ | driver (Go interop boundary) | Established | Unchanged. Events are ordinary messages |
 | Line parsing, `Raw` to command | `Codec` (Go actor) | Established | Unchanged |
-| String facility (`fold`, `isChannel`, `firstWord`, `joinNames`) | `extern` Go functions | Open question | Still four externs, none grew. Decision below |
+| String facility (`isChannel`, `firstWord`, `joinNames`) | `extern` Go functions | Open question | Three externs, none grew. Decision below |
+| Identifier equality (`fold`) | language: `casemap` table, `key casemap` on a keyed actor, `Actor.key(x)` | Established | Replaced the `fold` extern. Owned by the callee and enforced by the runtime router |
 | Config conversion and defaults | language: `env KEY type = default` in Init, runtime readers (`EnvInt`, ...) | Established | Replaced the `parseDuration` and `atoi` externs. Defaults moved from Go into holly |
 | Server name (`SERVER_HOST`) | setting: `env SERVER_HOST string = "holly.local"` in `Connection` and `Keepalive`, read by the Go `Codec` | Established | Replaced the `serverHost()` extern. The default is written in each of the three readers, a duplication a shared declaration would remove |
 | Timers | language (`cue`) | Established | Used by `Keepalive` only. Under the explorer a timer may fire at any point, so a `cue` can never close a race (see lifecycle-failure.md) |
@@ -64,17 +65,24 @@ Each capability the app needed, and where it ended up. Tags as above.
 | Crashed-channel recovery | nowhere | Deferred | Durable holly (lifecycle-failure.md) |
 
 ## Decision on the extern string facility
-- The string externs (`fold`, `isChannel`, `firstWord`, `joinNames`) were pure, small and not IRC protocol, but each
+- The string externs (`isChannel`, `firstWord`, `joinNames`) were pure, small and not IRC protocol, but each
   is one line of Go and none grew over four legs. Nothing in the example needed splitting,
   searching or formatting beyond them.
 - **Established:** holly does not need a string library for this foray. The cost that was
   real was the converters, and a typed `Init` removed it: `env PING_PERIOD duration = 60
   seconds` in `Keepalive`, read by the runtime, with the Go caller supplying only
   overrides. Settings are `string`, `bool`, `int` and `duration`.
-- `fold` is the one that matters for correctness (identifier equality for nicks and
-  channels), and it is also the cheapest thing to get subtly wrong. It stays an extern
-  with its own tests (`fold.go`); a language that wants `identifiers` to be case-mapped
-  would need it as a declared key transform. **Open question.**
+- `fold` was the one that mattered for correctness (identifier equality for nicks and
+  channels), and the cheapest to get subtly wrong: all eight call sites were on the caller
+  side, and nothing made a caller fold. **Established:** it moved into the language as a
+  table, `casemap rfc2812` with the rows `"A-Z" -> "a-z"` and `"[]\\~" -> "{}|^"`, and the keyed actor names
+  it: `key casemap rfc2812`. The runtime applies it to the identifiers of every message and
+  monitor for that actor, so callers send the name as typed. `Channels.key(x)` is the same
+  function as an expression, for a caller that compares keys itself (`Connection`'s
+  `joined`). The compiler checks the table (equal row lengths, no character mapped twice,
+  idempotent), so there is no `fold` extern and no `fold.go`.
+- `key` is the point of use for the routing key. **Hypothesis (leg 8):** `placement` reads
+  the same routing key, so equal keys can never be placed apart.
 
 ## Checks against "no feature merely because familiar" (after legs 4-6)
 - Still true of the leg 3 list: `if` and constructor parameters were removed.

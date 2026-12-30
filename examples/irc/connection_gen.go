@@ -49,7 +49,7 @@ func Connection() runtime.Keyed {
 					}),
 					runtime.On(func(m *ircv1.CmdNick, henv runtime.Envelope) bool { return hstate == "Unregistered" }, func(hctx *runtime.Ctx, m *ircv1.CmdNick, henv runtime.Envelope) {
 						pending = m.Nick
-						hctx.Send(runtime.Addr("NickRegistry"), &ircv1.ClaimNick{ConnId: henv.ID()}, runtime.WithIdentifiers(fold(m.Nick)), runtime.WithNext(runtime.Addr("Connection")))
+						hctx.Send(runtime.Addr("NickRegistry"), &ircv1.ClaimNick{ConnId: henv.ID()}, runtime.WithIdentifiers(m.Nick), runtime.WithNext(runtime.Addr("Connection")))
 						if hstate != "Claiming" {
 							hstate = "Claiming"
 							hctx.RetryPostponed()
@@ -89,7 +89,7 @@ func Connection() runtime.Keyed {
 						nick = pending
 						claimed = true
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
-						hctx.Monitor(runtime.Addr(string(runtime.Addr("NickRegistry"))+"#"+fold(nick)), &ircv1.NickDown{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("NickRegistry"))+"#"+nick), &ircv1.NickDown{}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "001", Params: []string{nick, ("Welcome to the holly IRC network, " + nick)}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 						if hstate != "Registered" {
 							hstate = "Registered"
@@ -100,7 +100,7 @@ func Connection() runtime.Keyed {
 						nick = pending
 						claimed = true
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
-						hctx.Monitor(runtime.Addr(string(runtime.Addr("NickRegistry"))+"#"+fold(nick)), &ircv1.NickDown{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("NickRegistry"))+"#"+nick), &ircv1.NickDown{}, runtime.WithIdentifiers(henv.ID()))
 						if hstate != "Unregistered" {
 							hstate = "Unregistered"
 							hctx.RetryPostponed()
@@ -201,13 +201,13 @@ func Connection() runtime.Keyed {
 						if hstate != "Registered" {
 							return false
 						}
-						return runtime.Contains(joined, fold(m.Channel))
+						return runtime.Contains(joined, casemap_rfc2812(m.Channel))
 					}, func(hctx *runtime.Ctx, m *ircv1.CmdJoin, henv runtime.Envelope) {
 					}),
 					runtime.On(func(m *ircv1.CmdJoin, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.CmdJoin, henv runtime.Envelope) {
-						joined = append(joined, fold(m.Channel))
+						joined = append(joined, casemap_rfc2812(m.Channel))
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
-						hctx.Send(runtime.Addr("Channels"), &ircv1.Join{ConnId: henv.ID(), Nick: nick, Channel: m.Channel}, runtime.WithIdentifiers(fold(m.Channel)), runtime.WithNext(runtime.Addr("Connection")))
+						hctx.Send(runtime.Addr("Channels"), &ircv1.Join{ConnId: henv.ID(), Nick: nick, Channel: m.Channel}, runtime.WithIdentifiers(m.Channel), runtime.WithNext(runtime.Addr("Connection")))
 					}),
 					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "353", Params: []string{nick, "=", m.Channel, joinNames(m.Members)}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
@@ -225,14 +225,14 @@ func Connection() runtime.Keyed {
 						if hstate != "Registered" {
 							return false
 						}
-						return !runtime.Contains(joined, fold(m.Channel))
+						return !runtime.Contains(joined, casemap_rfc2812(m.Channel))
 					}, func(hctx *runtime.Ctx, m *ircv1.CmdPart, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "442", Params: []string{nick, m.Channel, "You're not on that channel"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(func(m *ircv1.CmdPart, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.CmdPart, henv runtime.Envelope) {
-						joined = runtime.Remove(joined, fold(m.Channel))
+						joined = runtime.Remove(joined, casemap_rfc2812(m.Channel))
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
-						hctx.Send(runtime.Addr("Channels"), &ircv1.Part{ConnId: henv.ID(), Nick: nick, Reason: m.Reason}, runtime.WithIdentifiers(fold(m.Channel)))
+						hctx.Send(runtime.Addr("Channels"), &ircv1.Part{ConnId: henv.ID(), Nick: nick, Reason: m.Reason}, runtime.WithIdentifiers(m.Channel))
 					}),
 					runtime.On(func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool {
 						if hstate != "Registered" {
@@ -259,7 +259,7 @@ func Connection() runtime.Keyed {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "401", Params: []string{nick, m.Target, "No such nick/channel"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Channels"), &ircv1.Say{ConnId: henv.ID(), Nick: nick, Text: m.Text}, runtime.WithIdentifiers(fold(m.Target)))
+						hctx.Send(runtime.Addr("Channels"), &ircv1.Say{ConnId: henv.ID(), Nick: nick, Text: m.Text}, runtime.WithIdentifiers(m.Target))
 					}),
 					runtime.On(func(m *ircv1.ConnDeleted, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.ConnDeleted, henv runtime.Envelope) {
 						hctx.Stop()

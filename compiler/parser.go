@@ -134,6 +134,8 @@ func (p *parser) file_() *file {
 	for p.cur().kind != tkEOF {
 		if p.isWord("group") {
 			p.group(f)
+		} else if p.isWord("casemap") {
+			f.casemaps = append(f.casemaps, p.casemap())
 		} else {
 			if p.isWord("internal") {
 				p.fail(p.cur(), "internal actors must be nested in the actor that owns them")
@@ -158,6 +160,31 @@ func (p *parser) file_() *file {
 		walk(a)
 	}
 	return f
+}
+
+// casemap := "casemap" Name "{" {"from" "->" "to"} "}", the rows being strings.
+func (p *parser) casemap() *casemapDecl {
+	start := p.next()
+	d := &casemapDecl{name: p.ident("casemap name").text, pos: start.pos}
+	p.expectSym("{")
+	p.skipNLs()
+	for !p.isSym("}") {
+		from := p.cur()
+		if from.kind != tkString {
+			p.fail(from, "expected a quoted set of characters, found %s", describe(from))
+		}
+		p.next()
+		p.expectSym("->")
+		to := p.cur()
+		if to.kind != tkString {
+			p.fail(to, "expected a quoted set of characters, found %s", describe(to))
+		}
+		p.next()
+		d.rows = append(d.rows, casemapRow{from: unescape(from.text), to: unescape(to.text), pos: from.pos})
+		p.skipNLs()
+	}
+	p.expectSym("}")
+	return d
 }
 
 // group := "group" Name "=" Member {"|" Member}. A handler on a group is one handler per
@@ -261,6 +288,14 @@ func (p *parser) actor(parent *actor) *actor {
 				a.sup = &supDecl{pos: a.pos}
 			}
 			p.supervisorDecl(a.sup)
+		case p.isWord("key") && p.toks[p.i+1].kind == tkIdent && p.toks[p.i+1].text == "casemap":
+			p.next()
+			p.next()
+			if a.keyMap != "" {
+				p.fail(p.cur(), "actor %s has two keys", a.name)
+			}
+			a.keyPos = p.cur().pos
+			a.keyMap = p.ident("casemap name").text
 		case p.isWord("initial"):
 			p.next()
 			if a.initial != "" {
@@ -669,6 +704,13 @@ func (p *parser) postfix() expr {
 			p.nlDepth--
 			p.expectSym(")")
 			x = call
+		case p.isSym("(") && isKeyCall(x):
+			t := p.next()
+			p.nlDepth++
+			arg := p.expr()
+			p.nlDepth--
+			p.expectSym(")")
+			x = &keyExpr{actor: x.(*fieldExpr).x.(*identExpr), arg: arg, p: t.pos}
 		case p.isSym("["):
 			t := p.next()
 			p.nlDepth++
@@ -680,6 +722,16 @@ func (p *parser) postfix() expr {
 			return x
 		}
 	}
+}
+
+// isKeyCall reports whether x is `Actor.key`, which `(` turns into a key expression.
+func isKeyCall(x expr) bool {
+	f, ok := x.(*fieldExpr)
+	if !ok || f.name != "key" {
+		return false
+	}
+	id, ok := f.x.(*identExpr)
+	return ok && isUpper(id.name)
 }
 
 func isCallee(x expr) bool { _, ok := x.(*identExpr); return ok }

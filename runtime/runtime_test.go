@@ -753,3 +753,40 @@ func TestEnvReadersUseDefaultsConvertAndRejectWhatTheyCannotRead(t *testing.T) {
 		t.Errorf("bad int: %s", m)
 	}
 }
+
+func TestKeyedCanonMakesSpellingsOfOneKeyOneInstanceForSendsAndMonitors(t *testing.T) {
+	sim := NewSim(nil)
+	var seen []string
+	k := keyedCounter(&seen)
+	k.Canon = strings.ToLower
+	if err := sim.Sys.SpawnKeyed("k", k); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"Foo", "foo", "FOO"} {
+		sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{id}, Payload: &ircv1.Decide{}})
+	}
+	sim.RunUntilIdle()
+	var instances []Addr
+	for _, a := range sim.Sys.Live() {
+		if strings.HasPrefix(string(a), "k#") {
+			instances = append(instances, a)
+		}
+	}
+	if !reflect.DeepEqual(instances, []Addr{"k#foo"}) {
+		t.Fatalf("instances %v, want only k#foo", instances)
+	}
+	if want := []string{"foo:1", "foo:2", "foo:3"}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("handled %v, want %v: one instance, which sees the routing key", seen, want)
+	}
+	var told []string
+	if err := sim.Sys.Spawn("watcher", Actor{Handlers: []Handler{
+		On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) { told = append(told, m.Text) }),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	sim.Sys.monitor("watcher", "k#FOO", Envelope{Receiver: "watcher", Payload: &ircv1.Say{Text: "ended"}})
+	sim.RunUntilIdle()
+	if len(told) != 0 {
+		t.Fatalf("the monitor on k#FOO fired at once, so it did not find the instance k#foo: %v", told)
+	}
+}

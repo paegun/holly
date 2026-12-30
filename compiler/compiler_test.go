@@ -297,7 +297,7 @@ func TestCompileRejectsWithPositionedErrors(t *testing.T) {
 
 func TestCheckedInGeneratedCodeIsCurrent(t *testing.T) {
 	var srcs []Source
-	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive", "departure", "connsup", "connstate"} {
+	for _, name := range []string{"casemap", "closer", "registry", "channels", "connection", "keepalive", "departure", "connsup", "connstate"} {
 		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
 		if err != nil {
 			t.Fatal(err)
@@ -547,7 +547,7 @@ func TestLifecycleWarnsOfCreationsNotOrderedAgainstTheEnd(t *testing.T) {
 // instance that ends is seen.
 func TestLifecycleReportsOnlyTheIRCCreationsTheProtocolOrders(t *testing.T) {
 	var srcs []Source
-	for _, name := range []string{"closer", "registry", "channels", "connection", "keepalive", "departure", "connsup", "connstate"} {
+	for _, name := range []string{"casemap", "closer", "registry", "channels", "connection", "keepalive", "departure", "connsup", "connstate"} {
 		src, err := os.ReadFile("../examples/irc/holly/" + name + ".holly")
 		if err != nil {
 			t.Fatal(err)
@@ -814,6 +814,50 @@ func TestCompileEnvSettingsAreTypedReadOnlyAndCapitalised(t *testing.T) {
 	}
 	for _, c := range cases {
 		_, err := Compile("a.holly", header+"actor B {\n"+c.body+"\n}")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestCasemapKeysAreCheckedAndCompiledToRoutingFunctions(t *testing.T) {
+	maps := `casemap cm {
+    "A-Z" -> "a-z"
+    "[]\\~" -> "{}|^"
+}`
+	keyed := "actor K : Keyed {\n    key casemap cm\n    (m : CmdJoin) creates { }\n}"
+	user := "actor U {\n    uses K\n    (_ : Init) { seen = {} }\n    (m : CmdNick) when K.key(m.nick) \\notin seen { seen \\/= K.key(m.nick) }\n}"
+	out, err := CompileAll([]Source{{"m.holly", header + maps}, {"k.holly", header + keyed}, {"u.holly", header + user}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, wants := range map[string][]string{
+		"m.holly": {"func casemap_cm(s string) string", "case 'A':\n\t\t\tb[i] = 'a'", "case '\\\\':\n\t\t\tb[i] = '|'"},
+		"k.holly": {"Canon:   casemap_cm,"},
+		"u.holly": {"!runtime.Has(seen, casemap_cm(m.Nick))"},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(string(out[file]), want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, out[file])
+			}
+		}
+	}
+
+	cases := []struct{ name, maps, actors, want string }{
+		{"not idempotent", `casemap cm { "A-B" -> "B-C" }`, "", "not idempotent"},
+		{"unequal rows", `casemap cm { "A-Z" -> "a-y" }`, "", "26 characters map to 25"},
+		{"mapped twice", `casemap cm { "A-C" -> "a-c"` + "\n" + `"C" -> "x" }`, "", "maps 'C' twice"},
+		{"backwards range", `casemap cm { "Z-A" -> "a-z" }`, "", "backwards"},
+		{"unknown casemap", maps, "actor K : Keyed {\n    key casemap nope\n    (m : CmdJoin) creates { }\n}", "no casemap nope"},
+		{"key on a plain actor", maps, "actor K {\n    key casemap cm\n}", "not Keyed or a Statem"},
+		{"key of an actor with none", maps, "actor K : Keyed {\n    (m : CmdJoin) creates { }\n}\nactor U {\n    uses K\n    (m : CmdNick) when K.key(m.nick) = \"\" { }\n}", "declares no `key casemap`"},
+	}
+	for _, c := range cases {
+		srcs := []Source{{"m.holly", header + c.maps}}
+		if c.actors != "" {
+			srcs = append(srcs, Source{"a.holly", header + c.actors})
+		}
+		_, err := CompileAll(srcs)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
 		}

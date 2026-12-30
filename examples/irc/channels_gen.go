@@ -11,6 +11,7 @@ import (
 func Channels() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.Join], runtime.Is[*ircv1.Say], runtime.Is[*ircv1.Left]),
+		Canon:   casemap_rfc2812,
 		Failed: func(hctx *runtime.Ctx, henv runtime.Envelope) {
 			switch hm := henv.Payload.(type) {
 			case *ircv1.Left:

@@ -4,7 +4,6 @@ messages irc.v1
 // Go-provided actors: the wire codec and the TCP driver.
 extern actor Codec
 extern actor Driver
-extern fold(string) string
 extern isChannel(string) bool
 extern firstWord(string) string
 extern joinNames(strings) string
@@ -46,7 +45,7 @@ actor Connection : Statem {
         }
         (m : CmdNick) {
             pending = m.nick
-            NickRegistry ! ClaimNick{ id: fold(m.nick), conn_id: m.id, next: Connection }
+            NickRegistry ! ClaimNick{ id: m.nick, conn_id: m.id, next: Connection }
             goto Claiming
         }
         (m : CmdUser) when claimed {
@@ -76,7 +75,7 @@ actor Connection : Statem {
             nick = pending
             claimed = true
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
-            monitor NickRegistry(fold(nick)) { ! NickDown{ id: m.id } }
+            monitor NickRegistry(nick) { ! NickDown{ id: m.id } }
             Codec ! Reply{ id: m.id, next: Driver, code: "001", params: [nick, "Welcome to the holly IRC network, " + nick] }
             goto Registered
         }
@@ -84,7 +83,7 @@ actor Connection : Statem {
             nick = pending
             claimed = true
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
-            monitor NickRegistry(fold(nick)) { ! NickDown{ id: m.id } }
+            monitor NickRegistry(nick) { ! NickDown{ id: m.id } }
             goto Unregistered
         }
         (m : NickTaken) {
@@ -117,14 +116,14 @@ actor Connection : Statem {
         (m : CmdJoin) when isChannel(m.channel) = false {
             Codec ! Reply{ id: m.id, next: Driver, code: "403", params: [nick, m.channel, "No such channel"] }
         }
-        (m : CmdJoin) when fold(m.channel) \in joined {
+        (m : CmdJoin) when Channels.key(m.channel) \in joined {
         }
         // Membership is recorded when the join is sent, not when Joined returns, so a quick
         // PART or a disconnect is ordered behind the join on the channel's mailbox.
         (m : CmdJoin) {
-            joined += fold(m.channel)
+            joined += Channels.key(m.channel)
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
-            Channels ! Join{ id: fold(m.channel), conn_id: m.id, nick: nick, channel: m.channel, next: Connection }
+            Channels ! Join{ id: m.channel, conn_id: m.id, nick: nick, channel: m.channel, next: Connection }
         }
         (m : Joined) {
             Codec ! Reply{ id: m.id, next: Driver, code: "353", params: [nick, "=", m.channel, joinNames(m.members)] }
@@ -134,13 +133,13 @@ actor Connection : Statem {
         (m : CmdPart) when m.channel = "" {
             Codec ! Reply{ id: m.id, next: Driver, code: "461", params: [nick, "PART", "Not enough parameters"] }
         }
-        (m : CmdPart) when fold(m.channel) \notin joined {
+        (m : CmdPart) when Channels.key(m.channel) \notin joined {
             Codec ! Reply{ id: m.id, next: Driver, code: "442", params: [nick, m.channel, "You're not on that channel"] }
         }
         (m : CmdPart) {
-            joined -= fold(m.channel)
+            joined -= Channels.key(m.channel)
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
-            Channels ! Part{ id: fold(m.channel), conn_id: m.id, nick: nick, reason: m.reason }
+            Channels ! Part{ id: m.channel, conn_id: m.id, nick: nick, reason: m.reason }
         }
 
         (m : CmdPrivmsg) when m.target = "" {
@@ -154,7 +153,7 @@ actor Connection : Statem {
             Codec ! Reply{ id: m.id, next: Driver, code: "401", params: [nick, m.target, "No such nick/channel"] }
         }
         (m : CmdPrivmsg) {
-            Channels ! Say{ id: fold(m.target), conn_id: m.id, nick: nick, text: m.text }
+            Channels ! Say{ id: m.target, conn_id: m.id, nick: nick, text: m.text }
         }
     }
 

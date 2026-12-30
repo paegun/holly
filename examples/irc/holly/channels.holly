@@ -11,6 +11,7 @@ messages irc.v1
 // a guard, and a decision about one recipient (skip the sender, omit an empty reason) is a
 // guard in Delivery, which every channel shares.
 actor Channels : Statem {
+    key casemap rfc2812
     uses ./Delivery
     uses Connection
 

@@ -166,10 +166,22 @@ configuration and by message `identifiers`.
 ## Interop boundary
 
 `extern name(types) ret` declares a Go function that holly may call. It is the interop
-boundary: string handling and parsing that holly does not provide (for example `fold`)
+boundary: string handling and parsing that holly does not provide (for example `isChannel`)
 live in Go behind it. Types are `string`, `bool`, `int`, `address`,
 `duration`, `bytes` and `strings` (a list of string). Externs should not carry protocol
 structure. Addressing collaborators is not an extern: it is `uses`.
+
+## Keys and casemaps
+
+`casemap name { "from" -> "to" ... }` is a table of the characters that count as others, so keys
+that differ only in those characters are one key. A row maps each character of `from` to the one
+of `to` at its place, and `A-Z` is a range. The table must be ASCII, map no character twice and be
+idempotent; the compiler checks these.
+
+`key casemap name` in a Keyed or Statem actor says its routing key is the identifier mapped through
+the table. The runtime applies it to the identifiers of every message and monitor for the actor, so
+`Channels#Foo` and `Channels#foo` are one instance whoever sends. `Actor.key(x)` is the same mapping
+as an expression of type `string`, for a caller that compares keys itself.
 
 ## Settings
 
