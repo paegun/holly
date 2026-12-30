@@ -517,3 +517,47 @@ func TestAStreamClosesTheGapsALossyNetworkOpens(t *testing.T) {
 		}
 	}
 }
+
+// TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost loses the Left that tells
+// the channel its member went: the second message to cross nodes after the client closes (found
+// by trying each, and the test shows it is that one by failing without the monitor). The channel
+// still learns of it from its monitor of the connection, so no ghost is left in it, which an
+// observer who joins afterwards would be told of.
+func TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost(t *testing.T) {
+	c := newCluster(t, nil, "n0", "n1", "n2")
+	c.network(t, netsim.Config{MaxDrops: 1})
+	c.sim.Sys.SetBudget("drop", 0)
+	channel := ""
+	for i := 0; channel == ""; i++ {
+		if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
+			channel = ch
+		}
+	}
+	a, b := c.dial(t, "n0"), c.dial(t, "n1")
+	a.register("ghost")
+	b.register("obs")
+	a.send("JOIN " + channel)
+	a.recv()
+	asked := 0
+	c.sim.Sys.SetBudget("drop", -1)
+	c.sim.Sys.SetPicker(func(labels []string) int {
+		asked++
+		if asked == 2 {
+			return 1
+		}
+		return 0
+	})
+	a.close()
+	if lost, _ := c.sim.Sys.Faults(); lost != 1 {
+		t.Fatalf("%d messages were lost, want the Left alone", lost)
+	}
+	b.send("JOIN " + channel)
+	for _, l := range b.recv() {
+		if strings.Contains(l, " 353 ") && strings.Contains(l, "ghost") {
+			t.Errorf("the observer was told of a member that had gone: %q", l)
+		}
+	}
+	if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
+		t.Errorf("P2: ghosts %v, missing %v", ghosts, missing)
+	}
+}

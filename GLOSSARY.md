@@ -221,7 +221,9 @@ way a protocol text states a nondeterministic choice, as a QuickCheck generator 
 for a lost node) is delivered inline to `Actor`, which handles it, with sender and identifiers
 kept. It is for the message that is expected to be dead, so the protocol answers it instead of
 the runtime reporting a dead letter. `late DevNull` drops it silently. A `creates` message is
-never late.
+never late. A message that was queued behind the `stop` that ended the instance is late as well
+(it is no different for it from arriving after), and so is one addressed to the instance itself,
+as a monitor's notice is.
 
 ## Settings
 

@@ -16,6 +16,8 @@ func Channels() runtime.Keyed {
 			switch payload.(type) {
 			case *ircv1.Left:
 				return runtime.Addr("Channels/NoChannel"), true
+			case *ircv1.MemberDown:
+				return runtime.DevNull, true
 			}
 			return "", false
 		},
@@ -58,6 +60,7 @@ func Channels() runtime.Keyed {
 						shown = m.Channel
 						nick_of[m.ConnId] = m.Nick
 						members = append(members, m.ConnId)
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("Connection"))+"#"+m.ConnId), &ircv1.MemberDown{ConnId: m.ConnId}, runtime.WithIdentifiers(henv.ID()))
 						hctx.Send(runtime.Addr("Connection"), &ircv1.Raw{Prefix: m.Nick, Verb: "JOIN", Params: []string{m.Channel}}, runtime.WithIdentifiers(m.ConnId))
 						hctx.Send(henv.Next, &ircv1.Joined{Channel: henv.ID(), Members: []string{m.Nick}}, runtime.WithIdentifiers(m.ConnId))
 						if hstate != "Open" {
@@ -90,6 +93,7 @@ func Channels() runtime.Keyed {
 						_ = names
 						nick_of[m.ConnId] = m.Nick
 						members = append(members, m.ConnId)
+						hctx.Monitor(runtime.Addr(string(runtime.Addr("Connection"))+"#"+m.ConnId), &ircv1.MemberDown{ConnId: m.ConnId}, runtime.WithIdentifiers(henv.ID()))
 						for _, c := range members {
 							_ = c
 							names = append(names, nick_of[c])
@@ -134,13 +138,31 @@ func Channels() runtime.Keyed {
 							hctx.Send(runtime.Addr("Channels/Delivery"), &ircv1.Deliver{To: c, Except: m.ConnId, Prefix: m.Nick, Verb: "PRIVMSG", Params: []string{shown, m.Text}})
 						}
 					}),
+					runtime.On(func(m *ircv1.MemberDown, henv runtime.Envelope) bool {
+						if hstate != "Open" {
+							return false
+						}
+						return !runtime.Contains(members, m.ConnId)
+					}, func(hctx *runtime.Ctx, m *ircv1.MemberDown, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.MemberDown, henv runtime.Envelope) bool {
+						if hstate != "Open" {
+							return false
+						}
+						return (len(members) == 1)
+					}, func(hctx *runtime.Ctx, m *ircv1.MemberDown, henv runtime.Envelope) {
+						hctx.Stop()
+					}),
+					runtime.On(func(m *ircv1.MemberDown, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *ircv1.MemberDown, henv runtime.Envelope) {
+						members = runtime.Remove(members, m.ConnId)
+					}),
 					runtime.On(func(m *ircv1.Left, henv runtime.Envelope) bool {
 						if hstate != "Open" {
 							return false
 						}
 						return !runtime.Contains(members, m.ConnId)
 					}, func(hctx *runtime.Ctx, m *ircv1.Left, henv runtime.Envelope) {
-						hctx.Send(henv.Next, &ircv1.Peers{Peers: []string{}}, runtime.WithIdentifiers(m.ConnId))
+						hctx.Send(henv.Next, &ircv1.Peers{Peers: members}, runtime.WithIdentifiers(m.ConnId))
 					}),
 					runtime.On(func(m *ircv1.Left, henv runtime.Envelope) bool {
 						if hstate != "Open" {

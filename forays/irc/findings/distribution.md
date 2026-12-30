@@ -389,3 +389,37 @@ a run that never ends, and needs a give-up that tells the sender (`Failed`) as a
 stop-and-wait holds a lane to one message per round trip, which a window would relax; and the
 lifetime ties (the monitor, a `Left` that arrives after its member was removed, which is a `late`)
 are still to do, because a stream cannot say that a connection ended.
+
+## The monitor from a channel to its members
+
+`Channels` now monitors each member's `Connection` when it joins (`monitor Connection(m.conn_id)
+{ ! MemberDown{...} }`), so the tie between a member and its connection is in the text of the
+channel and not only in the departure's good behaviour. `MemberDown` removes the member and tells
+no one (telling the peers is `Departure`'s), and the channel ends with its last member. A monitor
+of a connection that is already gone notifies at once, so a join that arrives after its connection
+ended is removed as well.
+
+The race found before (the connection ends before the `Left` reaches the channel) is the reason
+for the one other change: a `Left` from a connection that is no longer a member is answered with
+the members, not with none, so its peers are still told it quit, and why. This is the intent of
+the `late` handling, now for a member removed rather than a channel that ended (a channel that
+ended still answers through `NoChannel`, with none left to tell). It needs a duplicate `Left`
+not to reach the channel, which the stream gives; the answer would otherwise tell the peers twice.
+
+Measured: `TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost` loses the `Left`
+alone (the second message to cross nodes after the client closes) and finds no ghost; it fails
+without the monitor. On the lossy probe over a link with no stream, the ghosts of a lost `Left`
+are gone (10 of 100 seeds before), P2 fails in 45 of 100 instead of 49, and the two ghosts left are
+a lost `MemberDown`: a monitor's notice crosses the network like any message, so a link that
+loses messages can lose it. Over a stream it is not lost, which is why the stream comes first.
+P2 still fails for a lost `Join` (the member is missing), and P5 for the `Draining` hang: both
+need a retry, which a stream gives, and a deadline on `Draining` for a peer that never answers.
+
+Two things the monitor brought out in the runtime, both found by the exploration of a crash
+(`TestExploreWhatACrashLeavesBehind`, `TestNoNickChannelOrDepartureActorOutlivesTheClients`):
+a `Left` queued behind the `MemberDown` that stopped the channel became a dead letter, so its
+`Departure` waited for ever; and a `MemberDown` that reached a channel already ended was a dead
+letter too. A message queued behind a `stop` is now late as one arriving after is, and a message
+addressed to an ended instance (a monitor's notice) takes the `late` path of its actor. The
+channel says `(m : MemberDown) late DevNull`. A runtime test
+(`TestAMessageQueuedBehindAStopIsLateAsOneAfterItIs`) fails without the change.

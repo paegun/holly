@@ -294,6 +294,11 @@ func (s *System) canonAddr(a Addr) Addr {
 	return a
 }
 
+func isLate(k Keyed, m Message) bool {
+	_, late := k.Late(m)
+	return late
+}
+
 func (s *System) deliver(env Envelope) {
 	s.mu.Lock()
 	env = s.canon(env)
@@ -316,7 +321,15 @@ func (s *System) deliver(env Envelope) {
 		addr, e, fresh = s.route(env)
 	}
 	if e == nil && !onLostNode {
-		if k, ok := s.keyed[env.Receiver]; ok && k.k.Late != nil {
+		// A message for an instance by its address (a monitor's notice is one) is late as one
+		// by its key is, once the instance has ended.
+		base, key, inst := strings.Cut(string(env.Receiver), "#")
+		if inst {
+			env.Identifiers = []string{key}
+		} else {
+			base = string(env.Receiver)
+		}
+		if k, ok := s.keyed[Addr(base)]; ok && k.k.Late != nil {
 			if to, late := k.k.Late(env.Payload); late {
 				s.mu.Unlock()
 				if to != DevNull {
@@ -325,6 +338,9 @@ func (s *System) deliver(env Envelope) {
 				}
 				return
 			}
+		}
+		if inst {
+			env.Identifiers = nil
 		}
 	}
 	if e == nil {
@@ -523,7 +539,9 @@ func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 // remove drops a stopped actor. What was still queued for it becomes dead letters, except
 // a message that would create an instance of its keyed actor: that is not meant for the
 // instance that died, so it is delivered again and starts a fresh one. Without this, a
-// claim queued behind a release would be lost. It returns the messages that became dead
+// claim queued behind a release would be lost. A message that the actor handles late is
+// delivered again as well, when it ended by stop: it was queued behind the end, which is no
+// different for it from arriving after, and what it needs is the answer late gives. It returns the messages that became dead
 // letters.
 func (s *System) remove(addr Addr, redeliver bool, how End) []Envelope {
 	s.mu.Lock()
@@ -557,7 +575,9 @@ func (s *System) remove(addr Addr, redeliver bool, how End) []Envelope {
 	}
 	var again, lost []Envelope
 	for _, env := range e.mb.drain() {
-		if k, ok := s.keyed[env.Receiver]; ok && redeliver && k.k.Creates(env.Payload) {
+		base, _, _ := strings.Cut(string(env.Receiver), "#")
+		k, ok := s.keyed[Addr(base)]
+		if ok && redeliver && (k.k.Creates(env.Payload) && base == string(env.Receiver) || how == Stopped && k.k.Late != nil && isLate(k.k, env.Payload)) {
 			again = append(again, env)
 		} else {
 			s.dead = append(s.dead, env)

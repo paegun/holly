@@ -38,6 +38,8 @@ actor Channels : Statem {
     // A Left for a channel that is not there (it ended, or was lost): the connection is
     // answered, with nobody to tell. It does not make the channel.
     (m : Left) late NoChannel
+    // The channel ended before the notice that a member's connection did: nothing is left to remove.
+    (m : MemberDown) late DevNull
     // A Say that could not be taken: its sender is told, as for a channel it may not send to.
     (m : Say) fails {
         Connection ! Reply{ id: m.conn_id, code: "404", params: [m.nick, m.id, "Cannot send to channel"] }
@@ -49,6 +51,7 @@ actor Channels : Statem {
             shown = m.channel
             nick_of[m.conn_id] = m.nick
             members += m.conn_id
+            monitor Connection(m.conn_id) { ! MemberDown{ id: m.id, conn_id: m.conn_id } }
             Connection ! Raw{ id: m.conn_id, prefix: m.nick, verb: "JOIN", params: [m.channel] }
             m.next ! Joined{ id: m.conn_id, channel: m.id, members: [m.nick] }
             goto Open
@@ -72,6 +75,7 @@ actor Channels : Statem {
         (m : Join) with names = [] {
             nick_of[m.conn_id] = m.nick
             members += m.conn_id
+            monitor Connection(m.conn_id) { ! MemberDown{ id: m.id, conn_id: m.conn_id } }
             c \in members {
                 names += nick_of[c]
                 Connection ! Raw{ id: c, prefix: m.nick, verb: "JOIN", params: [shown] }
@@ -103,9 +107,22 @@ actor Channels : Statem {
             }
         }
 
-        // A departing connection is always answered, with who is left to tell.
+        // A member whose connection ended is removed, with no one told: telling the peers is the
+        // departure's. The channel ends with its last member.
+        (m : MemberDown) when m.conn_id \notin members {
+        }
+        (m : MemberDown) when #members = 1 {
+            stop
+        }
+        (m : MemberDown) {
+            members -= m.conn_id
+        }
+
+        // A departing connection is always answered, with who is left to tell. Its connection
+        // may have ended already and the monitor removed it, which is why one that is not a
+        // member is answered with the members as well: its peers still hear that it left.
         (m : Left) when m.conn_id \notin members {
-            m.next ! Peers{ id: m.conn_id, peers: [] }
+            m.next ! Peers{ id: m.conn_id, peers: members }
         }
         (m : Left) when #members = 1 {
             m.next ! Peers{ id: m.conn_id, peers: [] }

@@ -790,3 +790,34 @@ func TestKeyedCanonMakesSpellingsOfOneKeyOneInstanceForSendsAndMonitors(t *testi
 		t.Fatalf("the monitor on k#FOO fired at once, so it did not find the instance k#foo: %v", told)
 	}
 }
+
+func TestAMessageQueuedBehindAStopIsLateAsOneAfterItIs(t *testing.T) {
+	sim := NewSim(nil)
+	var late []string
+	if err := sim.Sys.Spawn("sink", Actor{Handlers: []Handler{
+		On(nil, func(_ *Ctx, m *ircv1.Say, env Envelope) { late = append(late, m.Text+"@"+strings.Join(env.Identifiers, ",")) }),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	k := Keyed{
+		Creates: Is[*ircv1.Decide],
+		Late: func(p Message) (Addr, bool) {
+			_, ok := p.(*ircv1.Say)
+			return "sink", ok
+		},
+		New: func() Actor {
+			return Actor{Handlers: []Handler{
+				On(nil, func(c *Ctx, _ *ircv1.Decide, _ Envelope) { c.Stop() }),
+			}}
+		},
+	}
+	if err := sim.Sys.SpawnKeyed("k", k); err != nil {
+		t.Fatal(err)
+	}
+	sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Payload: &ircv1.Decide{}})
+	sim.Sys.Send(Envelope{Receiver: "k", Identifiers: []string{"a"}, Payload: &ircv1.Say{Text: "queued"}})
+	sim.RunUntilIdle()
+	if len(late) != 1 || late[0] != "queued@a" || len(sim.Sys.DeadLetters()) != 0 {
+		t.Fatalf("late %v, dead %v: a message queued behind the stop should be handled as late", late, sim.Sys.DeadLetters())
+	}
+}
