@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -55,13 +56,25 @@ type Driver struct {
 	conns     map[string]*conn
 	listeners []*Listener
 	nextID    int
+	node      string // prefixes connection ids as node.cN, so the id says where the socket lives
 	closed    bool
 	wg        sync.WaitGroup
 }
 
+// Option tunes a Driver.
+type Option func(*Driver)
+
+// WithNode makes the driver mint connection ids of the form node.cN. A socket lives on the
+// node that accepted it, and an actor keyed by such an id is placed there (origin placement),
+// so any node can find the instance from the id alone.
+func WithNode(node string) Option { return func(d *Driver) { d.node = node } }
+
 // New spawns the driver actor at addr in sys.
-func New(sys *runtime.System, n Net, addr runtime.Addr) (*Driver, error) {
+func New(sys *runtime.System, n Net, addr runtime.Addr, opts ...Option) (*Driver, error) {
 	d := &Driver{sys: sys, net: n, addr: addr, conns: map[string]*conn{}}
+	for _, o := range opts {
+		o(d)
+	}
 	err := sys.Spawn(addr, runtime.Actor{Handlers: []runtime.Handler{
 		runtime.On(nil, func(_ *runtime.Ctx, m *ircv1.SendFrame, env runtime.Envelope) {
 			if c := d.lookup(env); c != nil {
@@ -235,7 +248,11 @@ func (d *Driver) lookup(env runtime.Envelope) *conn {
 func (d *Driver) attach(nc net.Conn, cfg Config, sub runtime.Addr) string {
 	d.mu.Lock()
 	d.nextID++
-	c := &conn{id: fmt.Sprintf("c%d", d.nextID), nc: nc, cfg: cfg, sub: sub}
+	id := fmt.Sprintf("c%d", d.nextID)
+	if d.node != "" {
+		id = d.node + "." + id
+	}
+	c := &conn{id: id, nc: nc, cfg: cfg, sub: sub}
 	c.cond = sync.NewCond(&c.mu)
 	d.conns[c.id] = c
 	d.wg.Add(2)
@@ -356,4 +373,31 @@ func (d *Driver) closeConn(c *conn) {
 	c.closing = true
 	c.cond.Broadcast()
 	c.mu.Unlock()
+}
+
+// Route spawns an actor at addr that passes SendFrame and CloseSocket on to the driver of
+// the node named in the connection id (node.cN), as the one Driver address the holly actors
+// send to. drivers maps a node to its driver's address. A message for an unknown node is
+// dropped.
+func Route(sys *runtime.System, addr runtime.Addr, drivers map[string]runtime.Addr) error {
+	to := func(env runtime.Envelope) (runtime.Addr, bool) {
+		if len(env.Identifiers) != 1 {
+			return "", false
+		}
+		node, _, ok := strings.Cut(env.Identifiers[0], ".")
+		a, known := drivers[node]
+		return a, ok && known
+	}
+	return sys.Spawn(addr, runtime.Actor{Handlers: []runtime.Handler{
+		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.SendFrame, env runtime.Envelope) {
+			if a, ok := to(env); ok {
+				c.Send(a, m, runtime.WithIdentifiers(env.Identifiers...))
+			}
+		}),
+		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.CloseSocket, env runtime.Envelope) {
+			if a, ok := to(env); ok {
+				c.Send(a, m, runtime.WithIdentifiers(env.Identifiers...))
+			}
+		}),
+	}})
 }

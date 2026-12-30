@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/paegun/holly/driver/tcpsentinel"
+	"github.com/paegun/holly/driver/tcpsentinel/fakenet"
+	"github.com/paegun/holly/examples/irc"
 	"github.com/paegun/holly/runtime"
 )
 
@@ -101,4 +104,157 @@ func TestPlacementCostsOfHotAndSpreadScenarios(t *testing.T) {
 			}
 		}
 	}
+}
+
+// cluster is one Sim with a driver per node, each minting ids prefixed with its node, and
+// the actors keyed by those ids placed by origin. Nothing crosses a network: the nodes share
+// one runtime, and the placement only decides which messages would have crossed.
+type cluster struct {
+	nodes   map[string]*server
+	order   []string
+	sim     *runtime.Sim
+	traffic *runtime.Traffic
+}
+
+func newCluster(t *testing.T, nodes ...string) *cluster {
+	t.Helper()
+	p, err := runtime.NewPlacement(runtime.PlacementConfig{Partitions: 256}, nodes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &cluster{nodes: map[string]*server{}, order: nodes, sim: runtime.NewSim(nil)}
+	if err := irc.Start(c.sim.Sys); err != nil {
+		t.Fatal(err)
+	}
+	c.traffic = c.sim.Sys.Place(p)
+	c.traffic.Origin(irc.ConnectionAddr, irc.KeepaliveAddr, irc.CloserAddr, irc.ConnsAddr, irc.DepartureAddr)
+	drivers := map[string]runtime.Addr{}
+	for _, n := range nodes {
+		da := runtime.Addr("Driver@" + n)
+		drivers[n] = da
+		s := &server{sim: c.sim, fake: fakenet.New()}
+		d, err := tcpsentinel.New(c.sim.Sys, s.fake, da, tcpsentinel.WithNode(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.Close)
+		s.driver = d
+		c.traffic.Pin(da, n)
+		cfg := tcpsentinel.Config{Sentinel: []byte("\r\n"), MaxFrame: 512, SendQMax: 512 * 1024}
+		if _, err := d.Listen("irc", cfg, irc.ConnsAddr); err != nil {
+			t.Fatal(err)
+		}
+		c.nodes[n] = s
+	}
+	if err := tcpsentinel.Route(c.sim.Sys, irc.DriverAddr, drivers); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		for _, m := range nodes {
+			if m != n {
+				c.nodes[n].peers = append(c.nodes[n].peers, c.nodes[m])
+			}
+		}
+	}
+	return c
+}
+
+func (c *cluster) dial(t *testing.T, node string) *client { return c.nodes[node].dial(t) }
+
+// lose declares the node lost: its actors end, and its sockets close.
+func (c *cluster) lose(node string) {
+	c.sim.Sys.LoseNode(node)
+	c.nodes[node].driver.Close()
+}
+
+func TestOriginPlacementKeepsTheSocketPathOnTheAcceptingNode(t *testing.T) {
+	c := newCluster(t, "n0", "n1", "n2")
+	var cs []*client
+	for i := 0; i < 9; i++ {
+		cl := c.dial(t, fmt.Sprint("n", i%3))
+		cl.register(fmt.Sprint("u", i))
+		cl.send("JOIN #hot")
+		cs = append(cs, cl)
+	}
+	for _, cl := range cs {
+		cl.recv()
+		cl.send("PRIVMSG #hot :hello")
+	}
+	t.Logf("origin placement, 3 nodes: local=%d remote=%d [%s]", c.traffic.Local, c.traffic.Remote, report(c.traffic))
+	if c.traffic.Remote == 0 {
+		t.Fatal("no remote messages across 3 nodes")
+	}
+	for _, p := range []string{"Driver@n0 -> ConnSupervisor", "Driver@n1 -> ConnSupervisor", "Driver@n2 -> ConnSupervisor", "Connection -> Keepalive", "Keepalive -> Connection", "Departure -> Connection"} {
+		if c.traffic.ByPair[p] != 0 {
+			t.Errorf("%s crossed nodes %d times; the socket path must stay on the node that accepted it", p, c.traffic.ByPair[p])
+		}
+	}
+	for _, cl := range cs[:3] {
+		cl.recv()
+	}
+}
+
+func liveOf(sys *runtime.System, base string) []string {
+	var out []string
+	for _, a := range sys.Live() {
+		if strings.HasPrefix(string(a), base+"#") {
+			out = append(out, string(a))
+		}
+	}
+	return out
+}
+
+// Losing a node loses what the ring put on it, not only what the sockets put on it. The
+// instances of Channels and NickRegistry live where their keys hash, so they are lost with a
+// node that holds none of the members.
+func TestWhatMembersSeeWhenTheNodeHoldingTheirChannelAndNicksIsLost(t *testing.T) {
+	c := newCluster(t, "n0", "n1")
+	p := c.traffic.Placement()
+	var onN0 []*client
+	for _, nick := range []string{"a0", "a1"} {
+		a := c.dial(t, "n0")
+		a.register(nick)
+		a.send("JOIN #room")
+		a.recv()
+		onN0 = append(onN0, a)
+	}
+	if got := p.Node("#room"); got != "n1" {
+		t.Skipf("the scenario needs #room on n1, it is on %s (the default hash changed)", got)
+	}
+	lostNicks := 0
+	for _, nick := range []string{"a0", "a1"} {
+		if p.Node(nick) == "n1" {
+			lostNicks++
+		}
+	}
+	t.Logf("#room is on n1; %d of the 2 members' nicks are registered on n1; both members' sockets are on n0", lostNicks)
+
+	c.lose("n1")
+	c.sim.RunUntilIdle()
+
+	t.Logf("live after the loss: connections=%v channels=%v nicks=%v", liveOf(c.sim.Sys, "Connection"), liveOf(c.sim.Sys, "Channels"), liveOf(c.sim.Sys, "NickRegistry"))
+	for i, a := range onN0 {
+		t.Logf("member a%d sees: %q", i, a.recv())
+	}
+	// Each dropped member's Departure told the lost Channels it was leaving and waits for the
+	// answer, which no one will send: the instance and its ConnState record stay. Pinned here
+	// as the present behaviour; when departures learn that a channel is gone this should be none.
+	if got := liveOf(c.sim.Sys, "Departure"); len(got) != 2 {
+		t.Errorf("expected both departures stranded waiting for the lost channel, got %v", got)
+	}
+	if lostNicks > 0 && len(liveOf(c.sim.Sys, "Connection")) != 0 {
+		t.Errorf("a member whose nick registry was on the lost node is expected to be dropped (NickDown), still live: %v", liveOf(c.sim.Sys, "Connection"))
+	}
+	if len(liveOf(c.sim.Sys, "Channels")) != 0 {
+		t.Errorf("Channels#room should be lost with n1, live: %v", liveOf(c.sim.Sys, "Channels"))
+	}
+
+	// A new client on the surviving node cannot make use of the channel: its messages are
+	// lost, not delivered anywhere.
+	before := len(c.sim.Sys.DeadLetters())
+	x := c.dial(t, "n0")
+	x.send("NICK x", "USER u 0 * :X")
+	x.recv()
+	x.send("JOIN #room")
+	t.Logf("new client joining #room sees: %q; dead letters grew by %d", x.recv(), len(c.sim.Sys.DeadLetters())-before)
 }

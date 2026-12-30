@@ -101,10 +101,62 @@ Findings (**Observed** unless marked):
 - **Ordering across senders.** `Sim` keeps per-pair FIFO and does not model a delete from one
   node racing a write from another to the same key (`Departure` against `Connection`).
   Placement makes that race real: the explorer cannot see it yet.
-- **`failed`/`Failed` across processes**, and `monitor` across nodes (a node lost is every
-  instance on it ended).
+- **`failed`/`Failed` and `monitor` across nodes:** first pass built (`LoseNode`); see below.
 - **The holly syntax**: a keyed actor says it is placed by its key (it already has `key`); the
   environment names the hash and partitions. Not implemented; the simulation reads them from Go.
 - **Alternatives compared per actor.** Only keyed-by-identifier for every keyed actor was
   measured. Candidates: `Channels` placed with the majority of its members, `NickRegistry`
   pinned to one node, `Delivery` at the sender or at the receivers.
+
+## Decisions on sockets and node loss (discussion, not yet built)
+- **Sockets are pinned where they were accepted.** Moving a live socket during a ring change is
+  unsolved, so `Connection` and its same-key companions live on the accepting node and the
+  ring never moves them. This also matches how sockets fail: a lost node ends its sockets.
+  **Decided: placement kind `origin`, and the routing key is prefixed with the node id** (for
+  example `n2.c7`), so any node finds the instance from the key alone and "the routing key
+  alone determines the node" still holds. A directory is cluster-wide common knowledge and so
+  needs Durable holly; it is out. Placement kinds: ring (by hash), origin (by the node in the
+  key), floating (with the work). Consequences: the driver is given its node id by the
+  environment and mints prefixed ids; node names must be stable across restarts; the key is no
+  longer opaque to the actor, so what `Connection` does with its id, such as logging or
+  `Departed`, must treat the prefix as part of the id.
+- **`Failed` fires on node loss.** A send to an instance on a lost node is a lost message and
+  tells its sender, as a crash does today; `monitor` across nodes ends when the node is lost.
+- **Timeouts are not part of this.** They enter only with shared membership state (the ring,
+  nodes and partition ownership agreed by all nodes) and node-loss detection by a protocol such
+  as Raft. Until then "node lost" is an input the environment or simulation declares, not
+  something holly detects. Detection, and the agreement on which node is lost, belong with
+  Durable holly or a distribution foray after it.
+
+## Origin placement and node loss, built (simulated)
+Built: `tcpsentinel.WithNode(n)` (ids `n.cN`), `tcpsentinel.Route` (one `Driver` address that
+forwards to the driver of the node in the id), `Traffic.Origin(actors...)` (node read from
+the key's prefix), `Traffic.Pin` for each node's driver, and `System.LoseNode(node)`. The test
+cluster (`newCluster` in `examples/irc/placement_test.go`) is one `Sim` with a driver per
+node; nothing crosses a network.
+
+**Socket path stays on the accepting node** (`TestOriginPlacementKeepsTheSocketPathOnTheAcceptingNode`,
+9 clients over 3 nodes, one hot channel): `Driver@n -> ConnSupervisor`, `Connection <->
+Keepalive` and `Departure -> Connection` never cross. All 100 remote messages are the ring
+actors: `Channels -> Connection` 36, `Channels/Delivery -> Connection` 48, `Connection ->
+Channels` 12, `Connection <-> NickRegistry` 4. So pinning removes the driver hop and leaves
+exactly the fan-out and the global-name traffic.
+
+**What members see when a node is lost** (`TestWhatMembersSeeWhenTheNodeHoldingTheirChannelAndNicksIsLost`):
+two members with sockets on n0, `#room` and both nicks hashing to n1, n1 lost. **Observed:**
+- `Channels#room` and `NickRegistry#a0`, `#a1` are lost with n1 although no member's socket
+  was there. **The ring puts state for healthy sessions on a node that can fail.**
+- Both members are then dropped: each `Connection` monitors its `NickRegistry` instance and
+  quits on `NickDown`. Neither sees an `ERROR`, a `QUIT` or any line; the socket just closes.
+  Node loss turns into the loss of every session whose nick lived there.
+- Both `Departure` instances are stranded: they told the lost `Channels` they were leaving and
+  wait for an answer with no `failed:` to say it will not come. The instance and the `ConnState`
+  record stay. A channel that is gone must count as a channel the member has left.
+- A new client's `JOIN #room` gets nothing back: the messages become dead letters and nothing
+  tells the sender. Where a send has no `failed:`, node loss looks like silence.
+
+Candidate remedies (**Hypothesis**, not tried): key `NickRegistry` by origin too (a nick is
+global, so it cannot, which is the real tension: a global name needs one owner, and the owner
+can fail); replicate or rehome ring partitions on loss, which needs shared membership and is
+for Durable holly; at the least, give every send whose loss matters a `failed:` and make
+`Departure` treat a lost channel as left.

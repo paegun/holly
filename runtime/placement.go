@@ -153,7 +153,9 @@ type Traffic struct {
 	p      *Placement
 	keyed  func(base Addr) bool
 	pins   map[Addr]string
-	origin string // the node a floating actor's current handler is running on, if known
+	origin map[Addr]bool // actors placed by the node named in their key
+	lost   map[string]bool
+	cur    string // the node a floating actor's current handler is running on, if known
 	Local  int
 	Remote int
 	ByPair map[string]int // "Sender -> Receiver" by actor name, remote messages only
@@ -169,8 +171,23 @@ func (t *Traffic) Pin(addr Addr, node string) {
 // Placement is the placement being measured.
 func (t *Traffic) Placement() *Placement { return t.p }
 
+// Origin marks keyed actors as placed by origin: the key is node.rest and the instance lives
+// on that node, whatever the ring says. For actors keyed by an id a driver minted with
+// tcpsentinel.WithNode.
+func (t *Traffic) Origin(bases ...Addr) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, b := range bases {
+		t.origin[b] = true
+	}
+}
+
 func (t *Traffic) fixed(a Addr) (string, bool) {
 	base, key, inst := strings.Cut(string(a), "#")
+	if inst && t.origin[Addr(base)] {
+		node, _, ok := strings.Cut(key, ".")
+		return node, ok
+	}
 	if inst && t.keyed(Addr(base)) {
 		return t.p.Node(key), true
 	}
@@ -182,9 +199,9 @@ func (t *Traffic) fixed(a Addr) (string, bool) {
 func (t *Traffic) begin(self Addr, env Envelope) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.origin = ""
+	t.cur = ""
 	if _, ok := t.fixed(self); !ok {
-		t.origin, _ = t.fixed(env.Sender)
+		t.cur, _ = t.fixed(env.Sender)
 	}
 }
 
@@ -201,8 +218,8 @@ func (t *Traffic) observe(env Envelope) {
 		to = Addr(string(to) + "#" + env.Identifiers[0])
 	}
 	from, fromKnown := t.fixed(env.Sender)
-	if !fromKnown && t.origin != "" {
-		from, fromKnown = t.origin, true
+	if !fromKnown && t.cur != "" {
+		from, fromKnown = t.cur, true
 	}
 	toNode, toKnown := t.fixed(to)
 	if !fromKnown || !toKnown || from == toNode {
@@ -211,4 +228,19 @@ func (t *Traffic) observe(env Envelope) {
 	}
 	t.Remote++
 	t.ByPair[name(env.Sender)+" -> "+name(to)]++
+}
+
+// toLost reports whether env is for an actor on a lost node.
+func (t *Traffic) toLost(env Envelope) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.lost) == 0 {
+		return false
+	}
+	to := env.Receiver
+	if len(env.Identifiers) == 1 && t.keyed(to) {
+		to = Addr(string(to) + "#" + env.Identifiers[0])
+	}
+	n, ok := t.fixed(to)
+	return ok && t.lost[n]
 }

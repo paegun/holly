@@ -297,7 +297,12 @@ func (s *System) deliver(env Envelope) {
 	if s.traffic != nil {
 		s.traffic.observe(env)
 	}
-	addr, e, fresh := s.route(env)
+	var addr Addr
+	var e *entry
+	var fresh *keyedEntry
+	if s.traffic == nil || !s.traffic.toLost(env) {
+		addr, e, fresh = s.route(env)
+	}
 	if e == nil {
 		if s.fp != nil {
 			s.fp.send(env.Receiver)
@@ -557,8 +562,49 @@ func (s *System) monitor(by, target Addr, notify Envelope) {
 func (s *System) Place(p *Placement) *Traffic {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := &Traffic{p: p, pins: map[Addr]string{}, ByPair: map[string]int{},
+	t := &Traffic{p: p, pins: map[Addr]string{}, origin: map[Addr]bool{}, lost: map[string]bool{}, ByPair: map[string]int{},
 		keyed: func(base Addr) bool { _, ok := s.keyed[base]; return ok }} // called with s.mu held, from deliver
 	s.traffic = t
 	return t
+}
+
+// LoseNode simulates the loss of a node of the placement given to Place. Every actor on it
+// ends as if it had crashed: its monitors are told, and each message queued for it is lost,
+// so its sender is sent what it asked for with Failed. From then on a message for an actor on
+// that node is lost the same way, and no instance of a keyed actor is made there. Nothing
+// here detects the loss: the caller declares it.
+func (s *System) LoseNode(node string) {
+	s.mu.Lock()
+	t := s.traffic
+	if t == nil {
+		s.mu.Unlock()
+		panic("runtime: LoseNode needs Place")
+	}
+	t.mu.Lock()
+	t.lost[node] = true
+	var gone []Addr
+	for _, a := range s.order {
+		if n, ok := t.fixed(a); ok && n == node {
+			gone = append(gone, a)
+		}
+	}
+	t.mu.Unlock()
+	s.mu.Unlock()
+	for _, addr := range gone {
+		s.mu.Lock()
+		_, still := s.actors[addr]
+		failed := s.keyed[Addr(strings.SplitN(string(addr), "#", 2)[0])].k.Failed
+		s.mu.Unlock()
+		if !still {
+			continue
+		}
+		for _, m := range s.remove(addr, false, Crashed) {
+			if m.Failed != nil && m.Sender != "" {
+				s.deliver(Envelope{Sender: addr, Receiver: m.Sender, Identifiers: m.Identifiers, Payload: proto.Clone(m.Failed)})
+			}
+			if failed != nil {
+				s.protect(func() { failed(&Ctx{sys: s, self: addr, cur: m}, m) })
+			}
+		}
+	}
 }

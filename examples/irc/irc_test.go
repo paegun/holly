@@ -16,6 +16,7 @@ type server struct {
 	sim    *runtime.Sim
 	fake   *fakenet.Net
 	driver *tcpsentinel.Driver
+	peers  []*server // the other nodes of a cluster sharing sim, whose drivers settle must also wait for
 }
 
 func newServer(t *testing.T, choose runtime.Chooser) *server {
@@ -49,11 +50,13 @@ func (s *server) settle(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		s.sim.RunUntilIdle()
-		for s.driver.Pending() != 0 {
-			if time.Now().After(deadline) {
-				t.Fatal("timed out waiting for the driver to flush")
+		for _, n := range append([]*server{s}, s.peers...) {
+			for n.driver.Pending() != 0 {
+				if time.Now().After(deadline) {
+					t.Fatal("timed out waiting for the driver to flush")
+				}
+				time.Sleep(time.Millisecond)
 			}
-			time.Sleep(time.Millisecond)
 		}
 		if s.sim.RunUntilIdle() == 0 {
 			return
