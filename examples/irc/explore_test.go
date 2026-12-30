@@ -146,6 +146,25 @@ func membershipAgrees(s *runtime.Sim) (ghosts, missing []string) {
 	return ghosts, missing
 }
 
+// connectionEnds is P5, release on disconnect, for one connection whose client has closed its
+// socket: once nothing can run, the connection is not a live actor and ConnState holds no record
+// of it. (The socket is not asked: the client closed it, so the driver has it closed already.)
+// It returns what is left, or nil.
+func connectionEnds(s *runtime.Sim, id string) []string {
+	var left []string
+	for _, a := range s.Sys.Live() {
+		if string(a) == "Connection#"+id {
+			left = append(left, "the connection is alive")
+		}
+	}
+	for _, r := range storedRecords(s) {
+		if r == id {
+			left = append(left, "ConnState holds its record")
+		}
+	}
+	return left
+}
+
 // socketClosed asks the stand-in driver whether it was told to close the socket of id.
 func socketClosed(s *runtime.Sim, id string) bool {
 	closed := false

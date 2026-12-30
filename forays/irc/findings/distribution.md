@@ -334,6 +334,14 @@ connection is still alive, stuck in `Draining`, so the property holds, and what 
 that a closing connection ends (gap 2). The probe now asserts the property *fails*, so it will
 tell us when the gaps are closed.
 
+**The second property, P5 (release on disconnect).** `connectionEnds` asks, for a client that has
+closed its socket, that its `Connection` is no longer alive and ConnState holds no record of it.
+Faithful and reordering links: 0 violations. Lossy links, 100 seeds: it fails in 32, exactly the
+seeds where the join or its answer was lost and the connection waits in `Draining` (the five
+ghosts above that P2 does not see are here). Both properties are asked after the system is quiet,
+and a monitor from the channel to its members (the lean) would close P2's ghosts but not P5's
+hang: that one needs a deadline on `Draining`, so the two properties point at two fixes.
+
 Candidate fixes to choose from, none built: an acknowledge-and-retry layer written in holly over
 the lossy link (and so a deadline on `Draining`), a monitor from the channel to each member
 connection so a member that is gone is removed (which the placement work already has for node
