@@ -13,6 +13,7 @@ type entry struct {
 	actor    Actor
 	mb       mailbox
 	starting bool // a keyed instance whose Init has not finished; it is not scheduled yet
+	env      Env  // what Init was given, which a Stateless restart gives it again
 }
 
 // System holds actors and their mailboxes. Delivery into a mailbox is safe for
@@ -88,7 +89,7 @@ func (s *System) Spawn(addr Addr, a Actor, opts ...SpawnOption) error {
 		s.mu.Unlock()
 		return fmt.Errorf("runtime: actor %q already exists", addr)
 	}
-	s.actors[addr] = &entry{actor: a}
+	s.actors[addr] = &entry{actor: a, env: cfg.env}
 	s.order = append(s.order, addr)
 	if s.fp != nil {
 		s.fp.structural = true
@@ -136,7 +137,7 @@ func (s *System) crash(addr Addr, env Envelope, init bool, v any) {
 				s.deliver(Envelope{Sender: addr, Receiver: env.Sender, Identifiers: env.Identifiers, Payload: proto.Clone(env.Failed)})
 			}
 			if e.actor.Init != nil {
-				s.protect(func() { e.actor.Init(&Ctx{sys: s, self: addr}, nil) })
+				s.protect(func() { e.actor.Init(&Ctx{sys: s, self: addr}, e.env) })
 			}
 			return
 		}
@@ -233,7 +234,7 @@ func (s *System) route(env Envelope) (addr Addr, e *entry, fresh *keyedEntry) {
 	if !k.k.Creates(env.Payload) || s.managed[env.Receiver] {
 		return "", nil, nil
 	}
-	e = &entry{actor: k.k.New(), starting: true}
+	e = &entry{actor: k.k.New(), starting: true, env: k.env}
 	s.actors[inst] = e
 	s.order = append(s.order, inst)
 	return inst, e, &k

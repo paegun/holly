@@ -295,6 +295,13 @@ func TestS1CloseBeforeRegistrationReleasesNothingElse(t *testing.T) {
 	b.register("a")
 }
 
+func TestServerHostSettingNamesTheServerInRepliesAndPongs(t *testing.T) {
+	s := newServerWith(t, nil, irc.Options{ServerHost: "irc.example"})
+	a := s.dial(t)
+	a.send("PING token", "FROB x")
+	a.expect(":irc.example PONG irc.example token", ":irc.example 421 * FROB :Unknown command")
+}
+
 func TestPingAndUnknownCommands(t *testing.T) {
 	s := newServer(t, nil)
 	a := s.dial(t)

@@ -503,9 +503,10 @@ func TestStatelessActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
 	sim := NewSim(nil)
 	var heard []string
 	starts := 0
+	var configs []string
 	make := func() Actor {
 		starts++
-		return Actor{Handlers: []Handler{
+		return Actor{Init: func(_ *Ctx, env Env) { configs = append(configs, env["K"]) }, Handlers: []Handler{
 			On(nil, func(_ *Ctx, m *ircv1.Say, _ Envelope) {
 				if m.Text == "boom" {
 					panic("boom")
@@ -514,7 +515,7 @@ func TestStatelessActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
 			}),
 		}}
 	}
-	if err := sim.Sys.Spawn("helper", Stateless(make)); err != nil {
+	if err := sim.Sys.Spawn("helper", Stateless(make), WithEnv(Env{"K": "v"})); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"one", "boom", "queued behind", "after"} {
@@ -523,6 +524,9 @@ func TestStatelessActorStartsAgainAfterACrashAndKeepsItsQueue(t *testing.T) {
 	sim.RunUntilIdle()
 	if want := []string{"one", "queued behind", "after"}; !reflect.DeepEqual(heard, want) || starts != 2 {
 		t.Fatalf("heard %q after %d starts, want %q after 2: only the crashing message is lost", heard, starts, want)
+	}
+	if want := []string{"v", "v"}; !reflect.DeepEqual(configs, want) {
+		t.Fatalf("Init read %q, want %q: a restart reads the environment it was spawned with", configs, want)
 	}
 	if dead := sim.Sys.DeadLetters(); len(dead) != 0 {
 		t.Fatalf("dead letters %v", dead)

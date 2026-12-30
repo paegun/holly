@@ -46,7 +46,7 @@ Each capability the app needed, and where it ended up. Tags as above.
 | Line parsing, `Raw` to command | `Codec` (Go actor) | Established | Unchanged |
 | String facility (`fold`, `isChannel`, `firstWord`, `joinNames`) | `extern` Go functions | Open question | Still four externs, none grew. Decision below |
 | Config conversion and defaults | language: `env KEY type = default` in Init, runtime readers (`EnvInt`, ...) | Established | Replaced the `parseDuration` and `atoi` externs. Defaults moved from Go into holly |
-| `serverHost()` | `extern` Go function | Application | Process-level fact, not protocol |
+| Server name (`SERVER_HOST`) | setting: `env SERVER_HOST string = "holly.local"` in `Connection` and `Keepalive`, read by the Go `Codec` | Established | Replaced the `serverHost()` extern. The default is written in each of the three readers, a duplication a shared declaration would remove |
 | Timers | language (`cue`) | Established | Used by `Keepalive` only. Under the explorer a timer may fire at any point, so a `cue` can never close a race (see lifecycle-failure.md) |
 | Waiting for a reply | language: statem `postpone` | Established | `stash`/`unstash` has no use left in the example; `postpone` replaced it |
 | Per-connection instances | archetype `Keyed` (`Keepalive`, `Departure`) | Established | Lifecycle checks live in the compiler |

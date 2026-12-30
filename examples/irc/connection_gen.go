@@ -15,14 +15,16 @@ func Connection() runtime.Keyed {
 			hstate := "Unregistered"
 			_ = hstate
 			var (
-				nick     string
-				pending  string
-				claimed  bool
-				has_user bool
-				joined   []string
+				SERVER_HOST string
+				nick        string
+				pending     string
+				claimed     bool
+				has_user    bool
+				joined      []string
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
+					SERVER_HOST = runtime.EnvString(henv, "SERVER_HOST", "holly.local")
 					nick = "*"
 					pending = ""
 					claimed = false
@@ -349,7 +351,7 @@ func Connection() runtime.Keyed {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPing, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PONG", Params: []string{serverHost(), m.Token}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
+						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PONG", Params: []string{SERVER_HOST, m.Token}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPong, henv runtime.Envelope) {
 					}),
@@ -366,7 +368,7 @@ func Connection() runtime.Keyed {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPing, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PONG", Params: []string{serverHost(), m.Token}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
+						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PONG", Params: []string{SERVER_HOST, m.Token}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPong, henv runtime.Envelope) {
 					}),

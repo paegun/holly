@@ -8,7 +8,6 @@ import "strings"
 func fold(s string) string        { return Fold(s) }
 func isChannel(s string) bool     { return strings.HasPrefix(s, "#") }
 func joinNames(l []string) string { return strings.Join(l, " ") }
-func serverHost() string          { return serverName }
 
 func firstWord(line string) string {
 	w, _, _ := strings.Cut(line, " ")

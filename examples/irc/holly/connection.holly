@@ -4,7 +4,6 @@ messages irc.v1
 // Go-provided actors: the wire codec and the TCP driver.
 extern actor Codec
 extern actor Driver
-extern serverHost() string
 extern fold(string) string
 extern isChannel(string) bool
 extern firstWord(string) string
@@ -28,7 +27,8 @@ actor Connection : Statem {
 
     initial Unregistered
 
-    (_ : Init) {
+    (env : Init) {
+        env SERVER_HOST string = "holly.local"
         nick = "*"       // until a nick is claimed, so it is always the reply target
         pending = ""     // nick being claimed
         claimed = false
@@ -231,7 +231,7 @@ actor Connection : Statem {
     }
 
     (m : CmdPing) {
-        Codec ! Raw{ id: m.id, next: Driver, verb: "PONG", params: [serverHost(), m.token] }
+        Codec ! Raw{ id: m.id, next: Driver, verb: "PONG", params: [SERVER_HOST, m.token] }
     }
     (m : CmdPong) {
     }
@@ -252,7 +252,7 @@ actor Connection : Statem {
     }
 
     (m : CmdPing) {
-        Codec ! Raw{ id: m.id, next: Driver, verb: "PONG", params: [serverHost(), m.token] }
+        Codec ! Raw{ id: m.id, next: Driver, verb: "PONG", params: [SERVER_HOST, m.token] }
     }
     (m : CmdPong) {
     }

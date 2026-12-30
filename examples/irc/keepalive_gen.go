@@ -19,12 +19,14 @@ func Keepalive() runtime.Keyed {
 			var (
 				PING_PERIOD time.Duration
 				MAX_MISSED  int
+				SERVER_HOST string
 				missed      int
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 					PING_PERIOD = runtime.EnvDuration(henv, "PING_PERIOD", (60)*time.Second)
 					MAX_MISSED = runtime.EnvInt(henv, "MAX_MISSED", 3)
+					SERVER_HOST = runtime.EnvString(henv, "SERVER_HOST", "holly.local")
 					missed = 0
 				},
 				Handlers: []runtime.Handler{
@@ -33,7 +35,7 @@ func Keepalive() runtime.Keyed {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.PingDue, henv runtime.Envelope) {
 						missed += 1
-						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PING", Params: []string{serverHost()}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
+						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PING", Params: []string{SERVER_HOST}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 						hctx.CueSelf(PING_PERIOD, &ircv1.PingDue{}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnOpened, henv runtime.Envelope) {

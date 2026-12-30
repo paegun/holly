@@ -8,7 +8,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const serverName = "holly.local"
+// defaultServerName is the name the codec puts on replies when SERVER_HOST is not set.
+const defaultServerName = "holly.local"
 
 // parse turns one frame (sentinel already stripped) into a command message. An empty
 // frame yields nil. An unrecognised verb yields CmdUnknown, which is not fatal.
@@ -79,14 +80,14 @@ func formatParams(params []string) string {
 	return b.String()
 }
 
-func formatReply(m *ircv1.Reply) []byte {
-	return []byte(":" + serverName + " " + m.Code + formatParams(m.Params))
+func formatReply(server string, m *ircv1.Reply) []byte {
+	return []byte(":" + server + " " + m.Code + formatParams(m.Params))
 }
 
-func formatRaw(m *ircv1.Raw) []byte {
+func formatRaw(server string, m *ircv1.Raw) []byte {
 	prefix := m.Prefix
 	if prefix == "" {
-		prefix = serverName
+		prefix = server
 	}
 	return []byte(":" + prefix + " " + m.Verb + formatParams(m.Params))
 }
@@ -100,17 +101,20 @@ func Codec() runtime.Actor {
 }
 
 func codec() runtime.Actor {
-	return runtime.Actor{Handlers: []runtime.Handler{
+	server := defaultServerName
+	return runtime.Actor{Init: func(_ *runtime.Ctx, env runtime.Env) {
+		server = runtime.EnvString(env, "SERVER_HOST", defaultServerName)
+	}, Handlers: []runtime.Handler{
 		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.FrameReceived, env runtime.Envelope) {
 			if cmd := parse(m.Frame); cmd != nil {
 				c.Send(env.Next, cmd, runtime.WithIdentifiers(env.Identifiers...))
 			}
 		}),
 		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.Reply, env runtime.Envelope) {
-			c.Send(env.Next, &ircv1.SendFrame{Frame: formatReply(m)}, runtime.WithIdentifiers(env.Identifiers...))
+			c.Send(env.Next, &ircv1.SendFrame{Frame: formatReply(server, m)}, runtime.WithIdentifiers(env.Identifiers...))
 		}),
 		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.Raw, env runtime.Envelope) {
-			c.Send(env.Next, &ircv1.SendFrame{Frame: formatRaw(m)}, runtime.WithIdentifiers(env.Identifiers...))
+			c.Send(env.Next, &ircv1.SendFrame{Frame: formatRaw(server, m)}, runtime.WithIdentifiers(env.Identifiers...))
 		}),
 	}}
 }

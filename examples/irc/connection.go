@@ -28,13 +28,14 @@ const (
 )
 
 // Options tunes the server. Zero values leave the setting unset, so the default in the
-// holly source (Keepalive's Init) applies.
+// holly source (the actor's Init) applies.
 type Options struct {
 	PingPeriod time.Duration // PING_PERIOD
 	MaxMissed  int           // MAX_MISSED
+	ServerHost string        // SERVER_HOST, the name replies and PINGs carry
 }
 
-// env is the environment Keepalive's Init reads: only what is set.
+// env is the environment the actors that read settings are spawned with: only what is set.
 func (o Options) env() runtime.Env {
 	env := runtime.Env{}
 	if o.PingPeriod > 0 {
@@ -42,6 +43,9 @@ func (o Options) env() runtime.Env {
 	}
 	if o.MaxMissed > 0 {
 		env["MAX_MISSED"] = strconv.Itoa(o.MaxMissed)
+	}
+	if o.ServerHost != "" {
+		env["SERVER_HOST"] = o.ServerHost
 	}
 	return env
 }
@@ -57,7 +61,7 @@ func StartWith(sys *runtime.System, opts Options) error {
 		a    runtime.Actor
 		env  runtime.Env
 	}{
-		{CodecAddr, Codec(), nil},
+		{CodecAddr, Codec(), opts.env()},
 		{StateAddr, ConnState(), nil},
 	} {
 		if err := sys.Spawn(sp.addr, sp.a, runtime.WithEnv(sp.env)); err != nil {
@@ -73,7 +77,7 @@ func StartWith(sys *runtime.System, opts Options) error {
 		{ChannelsAddr, Channels(), nil},
 		{DepartureAddr, Departure(), nil},
 		{CloserAddr, CloseArbiter(), nil},
-		{ConnectionAddr, Connection(), nil},
+		{ConnectionAddr, Connection(), opts.env()},
 		{KeepaliveAddr, Keepalive(), opts.env()},
 		{ConnsAddr, ConnSupervisor(), nil},
 	} {

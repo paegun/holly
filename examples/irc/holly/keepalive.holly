@@ -3,7 +3,6 @@ messages irc.v1
 
 extern actor Codec
 extern actor Driver
-extern serverHost() string
 
 // Keepalive is the liveness role of one connection, and the entry point for the driver's
 // events: Driver -> Keepalive -> Codec -> Connection. It owns the ping schedule, so the
@@ -20,6 +19,7 @@ actor Keepalive : Keyed {
     (env : Init) {
         env PING_PERIOD duration = 60 seconds // silence before a PING
         env MAX_MISSED  int      = 3          // silent periods in a row before "Ping timeout"
+        env SERVER_HOST string   = "holly.local"
         missed = 0 // ping periods in a row with no inbound traffic
     }
 
@@ -28,7 +28,7 @@ actor Keepalive : Keyed {
     }
     (m : PingDue) {
         missed += 1
-        Codec ! Raw{ id: m.id, next: Driver, verb: "PING", params: [serverHost()] }
+        Codec ! Raw{ id: m.id, next: Driver, verb: "PING", params: [SERVER_HOST] }
         cue PING_PERIOD { ! PingDue{ id: m.id } }
     }
 
