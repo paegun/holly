@@ -263,6 +263,68 @@ none lists a departed member. The lifecycle warning for `Departure` is gone.
 `Failed` (which ends the wait), so a deadline is needed only once links drop or partition.
 
 **Not yet covered.** Notices (a monitor's end notice, `Failed`) are sent with `deliver`, so they
-cross links like any message; no test has a notice in flight on a reordering link yet. Drop and
-duplicate, partition (silence, not `Failed`), a bounded queue or rate on a link, and the
-nic/lan/wan path are not built.
+cross links like any message; no test has a notice in flight on a reordering link yet. Partition
+(silence, not `Failed`), a bounded queue or rate on a link, and the nic/lan/wan path are not
+built.
+
+## A UDP-like link: drop and duplicate
+
+The user chose the shape: the fault is a **choice**, made by a new `choose` statement, as
+QuickCheck makes its choices (a generator decides, and the same decision can be drawn at random,
+shrunk or enumerated). holly is inspired by Erlang/OTP and by the ecosystem around it, which
+includes QuickCheck, so the fault is not a special case of the link but a decision the protocol
+text states and the runtime owns.
+
+```
+choose {
+    deliver { ! Pass{ id: m.id, seq: m.seq, tag: m.tag } }
+    drop    { Egress ! Drop{ seq: m.seq } }
+    dup     { Egress ! Dup{ seq: m.seq }  ! Pass{...}  ! Pass{ ..., tag: m.tag + "+" } }
+}
+```
+
+- **The language.** `choose { label { ... } label { ... } }` takes one option. The first is the
+  normal one. It compiles to `switch hctx.Choose("deliver", "drop", "dup")`. The checker wants two
+  or more options, labelled differently, in lower case, and checks each body as any other.
+- **The runtime.** A `Picker` decides: no picker takes the first option; `SeededPicker(seed,
+  weights)` draws, with the weight of a label its chance; `Explore` installs one that forks, so an
+  exploration visits each option, in the order of the choices of the schedule. A step that chose
+  is marked dependent on every step in the sleep-set reduction, because what it did depends on
+  the option, so the reduction stays sound.
+- **Budgets.** `System.SetBudget(label, n)` removes an option when its budget is spent (zero
+  removes it at once, negative lifts the bound), and the first option is never removed. It is
+  what keeps an exploration finite: `Config{MaxDrops: 1, MaxDups: 1}` explores the outcomes lost,
+  delivered and delivered twice of one message, and `Config{Loss: 0.2, Seed: s}` draws for a
+  simulation, unbounded unless `MaxDrops` is set.
+- **What a drop is.** `Egress` discards the message in flight: no dead letter, no `Failed`, no
+  monitor notice. That is the difference between a lossy network and a lost node, and it is the
+  one the applications cannot see. `System.Faults()` reports the lost and the duplicated.
+- **A duplicate** is delivered through the same path, with the sender and identifiers of the
+  original. A message that is not a `creates` for a keyed actor with no instance still goes to a
+  `late` handler or the dead letters, as before.
+
+**The probe (first step, as decided: gaps first, fixes later).** A client on n0 joins a channel
+on n2 and drops; an observer on n1 then joins. The network is faithful through registration and
+loses each later cross-node message with probability 0.2 (`TestProbeWhatALossyNetworkDoesToAJoinAndALeave`,
+100 seeds; the faithful network gives the same result 100 of 100):
+
+| Result | Seeds | What happened |
+|---|---|---|
+| joined, no ghost, `Connection#n0.c1` gone | 49 + 13 | the join went through and the leave too (in 13 the observer's own join was lost, so the channel ended and the observer was never told) |
+| joined, **ghost listed** | 6 | the `Left` was lost, so the departed client stays in the channel for ever |
+| not told of the join, `Connection#n0.c1` **left alive** | 32 | the `Join` or its answer was lost; the connection waits in `Draining` for an answer that will not come (this is the limit recorded above) |
+| of those, **ghost listed** as well | 5 | the join arrived and only its answer was lost |
+
+The gaps, none fixed yet:
+1. **A lost `Left`** leaves a ghost member. Nothing retries it, and nothing on the channel side
+   notices the connection is gone (the channel does not monitor its members).
+2. **A lost `Join`/`Joined`** hangs a closing connection in `Draining`, and an alive connection
+   never learns its join failed.
+3. **The observer's lost `Join`** is silent: no `353`, no error.
+4. **Duplication** is built but not probed yet (**Hypothesis**: a duplicated `Left` is answered by
+   `NoChannel`, which is what `late` is for, and a duplicated `Join` is the open question).
+
+Candidate fixes to choose from, none built: an acknowledge-and-retry layer written in holly over
+the lossy link (and so a deadline on `Draining`), a monitor from the channel to each member
+connection so a member that is gone is removed (which the placement work already has for node
+loss), or both. Each is a decision for the user.

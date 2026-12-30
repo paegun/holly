@@ -24,6 +24,12 @@ func stops(body []stmt) bool {
 			if stops(s.body) {
 				return true
 			}
+		case *chooseStmt:
+			for _, o := range s.opts {
+				if stops(o.body) {
+					return true
+				}
+			}
 		}
 	}
 	return false

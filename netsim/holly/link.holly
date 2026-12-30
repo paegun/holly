@@ -7,7 +7,10 @@ extern actor Egress
 // is [lane], "n1>n2"). A message that crosses nodes is handed to it as a token, and it
 // decides when Egress delivers it. By default a link is a TCP connection: ordered, and
 // reliable, with a latency. With REORDER every message flies on its own, so which arrives
-// first is left to the scheduler.
+// first is left to the scheduler. With FAULTS the link is UDP-like as well: a message may be
+// lost, or delivered twice, which `choose` leaves to the runtime (the first option is the
+// normal one, and the budgets of "drop" and "dup" say how many faults a run may have). A
+// lost message is not a dead letter and no one is told, unlike one for a lost node.
 actor Link : Keyed {
     uses Flight
     uses Egress
@@ -15,8 +18,30 @@ actor Link : Keyed {
     (env : Init) {
         env LATENCY duration = 0 seconds // time in flight, on the virtual clock
         env REORDER bool     = false     // messages may overtake one another
+        env FAULTS bool      = false     // messages may be lost or duplicated
     }
 
+    (m : Wire) creates when FAULTS {
+        choose {
+            deliver {
+                ! Pass{ id: m.id, seq: m.seq, tag: m.tag }
+            }
+            drop {
+                Egress ! Drop{ seq: m.seq }
+            }
+            dup {
+                Egress ! Dup{ seq: m.seq }
+                ! Pass{ id: m.id, seq: m.seq, tag: m.tag }
+                ! Pass{ id: m.id, seq: m.seq, tag: m.tag + "+" }
+            }
+        }
+    }
+    (m : Pass) when REORDER {
+        Flight ! Wire{ id: m.tag, seq: m.seq, tag: m.tag }
+    }
+    (m : Pass) {
+        cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
+    }
     (m : Wire) creates when REORDER {
         Flight ! Wire{ id: m.tag, seq: m.seq, tag: m.tag }
     }

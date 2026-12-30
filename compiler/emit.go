@@ -251,6 +251,19 @@ func (e *emitter) stmt(s stmt) {
 		e.p("hctx.Stop()\n")
 	case *assignStmt:
 		e.assign(s)
+	case *chooseStmt:
+		labels := make([]string, len(s.opts))
+		for i, o := range s.opts {
+			labels[i] = strconv.Quote(o.label)
+		}
+		e.p("switch hctx.Choose(%s) {\n", strings.Join(labels, ", "))
+		for i, o := range s.opts {
+			e.p("case %d:\n", i)
+			for _, b := range o.body {
+				e.stmt(b)
+			}
+		}
+		e.p("}\n")
 	case *forStmt:
 		v := ident(s.varName)
 		e.p("for _, %s := range %s {\n_ = %s\n", v, e.expr(s.iter), v)

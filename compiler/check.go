@@ -516,6 +516,20 @@ func (c *checker) stmt(s stmt) {
 		}
 	case *assignStmt:
 		c.assign(s)
+	case *chooseStmt:
+		if len(s.opts) < 2 {
+			c.fail(s.p, "choose needs at least two options")
+		}
+		seen := map[string]bool{}
+		for _, o := range s.opts {
+			if seen[o.label] {
+				c.fail(o.p, "choose has two options labelled %s", o.label)
+			}
+			seen[o.label] = true
+			for _, b := range o.body {
+				c.stmt(b)
+			}
+		}
 	case *forStmt:
 		it := c.expr(s.iter).find()
 		if it.k != kList {
@@ -823,6 +837,10 @@ func statelessShape(fail func(pos, string, ...any), a *actor) {
 				fail(s.p, "Stateless %s monitors nothing: a restart would lose it", a.name)
 			case *forStmt:
 				walk(s.body)
+			case *chooseStmt:
+				for _, o := range s.opts {
+					walk(o.body)
+				}
 			}
 		}
 	}

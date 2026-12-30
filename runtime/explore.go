@@ -58,7 +58,7 @@ type ExploreResult struct {
 // Failure is a schedule whose terminal state failed Check.
 type Failure struct {
 	Err     error
-	Choices []int      // the choice made at each step: an index into the runnable actors, then (with Crashes) one to crash each of them, then a timer jump
+	Choices []int      // the choice made at each step, and at each `choose` a step ran: an index into the runnable actors, then (with Crashes) one to crash each of them, then a timer jump
 	Trace   []Delivery // the steps run, in order; a timer jump is not a step
 }
 
@@ -69,6 +69,7 @@ func (f *Failure) Error() string {
 // fork is one choice point of a schedule: the option taken, how many there were, and
 // what each option that was taken here did (known once it has run), for the sleep sets.
 type fork struct {
+	step          bool // a choice of the next step; otherwise a `choose` inside one
 	choice, width int
 	opts          []Addr       // the actors that were runnable and awake, in order
 	crash         []Addr       // those of them that may crash here, offered after the steps
@@ -160,6 +161,14 @@ const (
 func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err error) {
 	sim = NewSim(nil)
 	e.Setup(sim)
+	sim.Sys.SetPicker(func(labels []string) int {
+		f := fork{width: len(labels)}
+		if len(forks) < len(prefix) {
+			f.choice = prefix[len(forks)].choice
+		}
+		forks = append(forks, f)
+		return f.choice
+	})
 	fires, injected := 0, 0
 	sleep := map[Addr]*footprint{}
 	for step := 0; ; step++ {
@@ -198,11 +207,12 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 		if len(sim.Trace) >= e.MaxSteps {
 			return sim, forks, cutShort, nil
 		}
-		f := fork{width: width, opts: opts, crash: crashOpts, fps: make([]*footprint, len(opts))}
-		if step < len(prefix) {
-			f.choice, f.fps = prefix[step].choice, prefix[step].fps
+		f := fork{step: true, width: width, opts: opts, crash: crashOpts, fps: make([]*footprint, len(opts))}
+		if len(forks) < len(prefix) {
+			f.choice, f.fps = prefix[len(forks)].choice, prefix[len(forks)].fps
 		}
 		forks = append(forks, f)
+		at := len(forks) - 1
 		var addr Addr
 		var fp *footprint
 		crashed := f.choice >= len(opts) && f.choice < len(opts)+len(crashOpts)
@@ -233,7 +243,7 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 			env, _ := sim.Sys.step(addr)
 			fp = sim.Sys.fp
 			sim.Sys.fp = nil
-			forks[step].fps[f.choice] = fp
+			forks[at].fps[f.choice] = fp
 			sim.Trace = append(sim.Trace, Delivery{Actor: addr, Env: env})
 		}
 

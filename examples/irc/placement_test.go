@@ -327,3 +327,70 @@ func TestADepartureNeverOvertakesTheJoinItFollows(t *testing.T) {
 		}
 	}
 }
+
+// lossyJoin has a client on n0 join a channel that lives on n2, then drop, with a lossy
+// network from the moment after registration, and an observer on n1 join afterwards. It
+// reports what became of it: whether the client was told it had joined, whether the observer
+// was told of the departed client, and whether instances were left once nothing could run.
+func lossyJoin(t *testing.T, seed uint64, loss float64) (joined, ghost bool, left []string) {
+	t.Helper()
+	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
+	c.network(t, netsim.Config{Loss: loss, Seed: seed})
+	c.sim.Sys.SetBudget("drop", 0)
+	channel := ""
+	for i := 0; channel == ""; i++ {
+		if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
+			channel = ch
+		}
+	}
+	a, b := c.dial(t, "n0"), c.dial(t, "n1")
+	a.register("ghost")
+	b.register("obs")
+	c.sim.Sys.SetBudget("drop", -1)
+	a.send("JOIN " + channel)
+	for _, l := range a.recv() {
+		joined = joined || strings.Contains(l, " 353 ")
+	}
+	a.close()
+	b.send("JOIN " + channel)
+	for _, l := range b.recv() {
+		ghost = ghost || (strings.Contains(l, " 353 ") && strings.Contains(l, "ghost"))
+	}
+	for _, addr := range c.sim.Sys.Live() {
+		if strings.HasPrefix(string(addr), "Connection#") || strings.HasPrefix(string(addr), "Channels#") {
+			left = append(left, string(addr))
+		}
+	}
+	return joined, ghost, left
+}
+
+// TestProbeWhatALossyNetworkDoesToAJoinAndALeave is a probe, not a guarantee: the application
+// has no retry, so a message lost is a gap, and this reports the gaps by what a client and an
+// observer would see. Only the faithful network is held to a result.
+func TestProbeWhatALossyNetworkDoesToAJoinAndALeave(t *testing.T) {
+	const seeds = 100
+	for _, loss := range []float64{0, 0.2} {
+		outcomes := map[string]int{}
+		for seed := uint64(0); seed < seeds; seed++ {
+			joined, ghost, left := lossyJoin(t, seed, loss)
+			sort.Strings(left)
+			key := fmt.Sprintf("joined=%v ghost=%v left=%v", joined, ghost, left)
+			outcomes[key]++
+			if loss == 0 && (!joined || ghost || len(left) != 2) {
+				t.Errorf("seed %d on a faithful network: %s", seed, key)
+			}
+		}
+		for _, k := range sortedKeys2(outcomes) {
+			t.Logf("loss %.1f: %3d of %d  %s", loss, outcomes[k], seeds, k)
+		}
+	}
+}
+
+func sortedKeys2(m map[string]int) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

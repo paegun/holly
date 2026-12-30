@@ -1,6 +1,7 @@
 package netsim_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -14,6 +15,12 @@ import (
 func twoNodes(t *testing.T, choose runtime.Chooser, cfg netsim.Config) (*runtime.Sim, *[]uint64, *[]runtime.Addr) {
 	t.Helper()
 	sim := runtime.NewSim(choose)
+	got, from := wire(t, sim, cfg)
+	return sim, got, from
+}
+
+func wire(t *testing.T, sim *runtime.Sim, cfg netsim.Config) (*[]uint64, *[]runtime.Addr) {
+	t.Helper()
 	p, err := runtime.NewPlacement(runtime.PlacementConfig{Partitions: 16}, "n1", "n2")
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +42,7 @@ func twoNodes(t *testing.T, choose runtime.Chooser, cfg netsim.Config) (*runtime
 	if err := netsim.Start(sim.Sys, cfg); err != nil {
 		t.Fatal(err)
 	}
-	return sim, &got, &from
+	return &got, &from
 }
 
 func sendN(sim *runtime.Sim, n int) {
@@ -99,5 +106,81 @@ func TestMessagesOnTheSameNodeSkipTheLink(t *testing.T) {
 	sim.RunUntilIdle()
 	if len(*got) != 1 || sim.Sys.InFlight() != 0 {
 		t.Fatalf("a message within a node arrived %v with %d in flight; it must not wait for the link", *got, sim.Sys.InFlight())
+	}
+}
+
+func TestALossyLinkLosesMessagesSilently(t *testing.T) {
+	lostSome := false
+	for seed := uint64(0); seed < 20; seed++ {
+		sim, got, _ := twoNodes(t, runtime.SeededChooser(seed), netsim.Config{Loss: 0.4, Seed: seed})
+		sendN(sim, 20)
+		sim.RunUntilIdle()
+		lost, dup := sim.Sys.Faults()
+		if len(*got)+lost != 20 || dup != 0 || sim.Sys.InFlight() != 0 {
+			t.Fatalf("seed %d: %d arrived, %d lost, %d duplicated, %d in flight", seed, len(*got), lost, dup, sim.Sys.InFlight())
+		}
+		if dead := sim.Sys.DeadLetters(); len(dead) != 0 {
+			t.Fatalf("seed %d: a lost message is a dead letter: %v", seed, dead)
+		}
+		lostSome = lostSome || lost > 0
+	}
+	if !lostSome {
+		t.Fatal("no seed lost a message")
+	}
+}
+
+func TestADuplicatingLinkDeliversAMessageTwice(t *testing.T) {
+	sim, got, from := twoNodes(t, nil, netsim.Config{Dup: 1, Seed: 1})
+	sendN(sim, 3)
+	sim.RunUntilIdle()
+	if len(*got) != 6 || sim.Sys.InFlight() != 0 {
+		t.Fatalf("arrived %v with %d in flight, want each of 3 twice", *got, sim.Sys.InFlight())
+	}
+	for _, f := range *from {
+		if f != "a" {
+			t.Fatalf("a copy came from %q, not its sender", f)
+		}
+	}
+}
+
+// With a budget of one drop and one duplicate, an exploration of the one message reaches every
+// outcome a UDP link can give it: lost, delivered, delivered twice, and no more.
+func TestExploringALossyLinkReachesEachOutcomeWithinItsBudget(t *testing.T) {
+	outcomes := map[int]int{}
+	var got *[]uint64
+	res := runtime.Explore{
+		Setup: func(s *runtime.Sim) {
+			got, _ = wire(t, s, netsim.Config{MaxDrops: 1, MaxDups: 1})
+			sendN(s, 1)
+		},
+		Check: func(s *runtime.Sim) error {
+			outcomes[len(*got)]++
+			return nil
+		},
+	}.Run()
+	if !res.Exhausted {
+		t.Fatalf("not exhausted: %+v", res)
+	}
+	if len(outcomes) != 3 || outcomes[0] == 0 || outcomes[1] == 0 || outcomes[2] == 0 {
+		t.Fatalf("outcomes by number delivered: %v, want 0, 1 and 2", outcomes)
+	}
+}
+
+func TestABudgetOfNothingKeepsALinkFaithful(t *testing.T) {
+	var got *[]uint64
+	res := runtime.Explore{
+		Setup: func(s *runtime.Sim) {
+			got, _ = wire(t, s, netsim.Config{MaxDrops: 0, MaxDups: 0})
+			sendN(s, 2)
+		},
+		Check: func(s *runtime.Sim) error {
+			if lost, dup := s.Sys.Faults(); len(*got) != 2 || lost+dup != 0 {
+				return fmt.Errorf("%d arrived, %d lost, %d duplicated", len(*got), lost, dup)
+			}
+			return nil
+		},
+	}.Run()
+	if res.Failure != nil || !res.Exhausted {
+		t.Fatalf("%+v", res)
 	}
 }

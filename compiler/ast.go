@@ -271,10 +271,24 @@ type (
 	}
 	// postponeStmt is `postpone`: the message is set aside until the state changes.
 	postponeStmt struct{ p pos }
+	// chooseStmt is `choose { a { ... } b { ... } }`: one of the options is taken, which the
+	// runtime decides (the scheduler, or an exploration of every one). The first is the normal.
+	chooseStmt struct {
+		opts []chooseOpt
+		p    pos
+	}
 	// stopStmt is `stop`: the instance ends.
 	stopStmt struct{ p pos }
 )
 
+// chooseOpt is one labelled option of a chooseStmt.
+type chooseOpt struct {
+	label string
+	body  []stmt
+	p     pos
+}
+
+func (s *chooseStmt) position() pos   { return s.p }
 func (s *assignStmt) position() pos   { return s.p }
 func (s *sendStmt) position() pos     { return s.p }
 func (s *forStmt) position() pos      { return s.p }

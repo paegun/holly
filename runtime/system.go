@@ -29,11 +29,13 @@ type System struct {
 	order   []Addr
 	dead    []Envelope
 	crashed []Crash
-	watch   []monitor     // who is told when an actor ends
-	wake    chan struct{} // signalled on every delivery, for the Runner
-	fp      *footprint    // when set, records what the running step does (see Explore)
-	traffic *Traffic      // when set, counts messages by the nodes they would cross (see Place)
-	net     *network      // when set, messages that cross nodes go through it (see Network)
+	watch   []monitor      // who is told when an actor ends
+	wake    chan struct{}  // signalled on every delivery, for the Runner
+	fp      *footprint     // when set, records what the running step does (see Explore)
+	traffic *Traffic       // when set, counts messages by the nodes they would cross (see Place)
+	net     *network       // when set, messages that cross nodes go through it (see Network)
+	pick    Picker         // decides a `choose`; nil takes the first option
+	budget  map[string]int // how many times each choice label may still be taken (see SetBudget)
 }
 
 // monitor is a request to be sent notify when target ends.

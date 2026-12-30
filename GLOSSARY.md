@@ -202,7 +202,15 @@ written in holly: a `Link` per direction between two nodes, which decides when t
 delivered. The message stays in the runtime and the link handles a token for it. A link is
 ordered by default and loses nothing; `REORDER` lets messages overtake one another, which the
 scheduler (and so the explorer) chooses. It is a model of the transport, not of a particular
-network, and it is opt-in.
+network, and it is opt-in. With faults on it is UDP-like: a message may be lost (silently, with
+no `Failed`, unlike one for a lost node) or delivered twice, each bounded by a budget.
+
+## choose
+
+`choose { deliver { ... } drop { ... } }`: one labelled option is taken, and the runtime decides
+which. The first is the normal one. A seeded run draws it, an exploration enumerates it, and a
+budget per label (`System.SetBudget`) bounds how often a fault option may be taken. It is the
+way a protocol text states a nondeterministic choice, as a QuickCheck generator does.
 
 ## late
 

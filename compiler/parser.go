@@ -574,6 +574,10 @@ func (p *parser) stmt() stmt {
 		p.next()
 		return p.envDecl(start)
 	}
+	if p.isWord("choose") && p.toks[p.i+1].kind == tkSym && p.toks[p.i+1].text == "{" {
+		p.next()
+		return p.choose(start)
+	}
 	if p.isWord("postpone") && p.endsStmt(p.i+1) {
 		p.next()
 		return &postponeStmt{p: start.pos}
@@ -609,6 +613,23 @@ func (p *parser) stmt() stmt {
 	}
 	p.fail(t, "expected a send (!) or an assignment, found %s", describe(t))
 	return nil
+}
+
+// choose parses `choose { label { ... } label { ... } }`.
+func (p *parser) choose(start token) stmt {
+	s := &chooseStmt{p: start.pos}
+	p.expectSym("{")
+	p.skipNLs()
+	for !p.isSym("}") {
+		l := p.ident("option label")
+		if isUpper(l.text) {
+			p.fail(l, "an option label %q must start with a lower-case letter", l.text)
+		}
+		s.opts = append(s.opts, chooseOpt{label: l.text, body: p.block(), p: l.pos})
+		p.skipNLs()
+	}
+	p.expectSym("}")
+	return s
 }
 
 func (p *parser) endsStmt(i int) bool {

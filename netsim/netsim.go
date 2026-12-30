@@ -10,14 +10,38 @@ import (
 type Config struct {
 	Latency time.Duration // time in flight on the virtual clock
 	Reorder bool          // messages may overtake one another
+
+	// A link with any of these is UDP-like: it may lose a message, or deliver it twice,
+	// silently. MaxDrops and MaxDups bound how many of each a run may have, which is what
+	// makes an exploration finite. Loss and Dup are, for a seeded simulation, the chance a
+	// message is lost or duplicated, drawn from Seed; with one set, the bound of its fault
+	// is lifted unless it is given. A zero everywhere is a link that loses nothing.
+	MaxDrops, MaxDups int
+	Loss, Dup         float64
+	Seed              uint64
 }
 
 // Start sends the messages that cross nodes of the placement given to sys.Place through
 // links of this config.
 func Start(sys *runtime.System, cfg Config) error {
-	env := runtime.Env{"LATENCY": cfg.Latency.String(), "REORDER": "false"}
+	env := runtime.Env{"LATENCY": cfg.Latency.String(), "REORDER": "false", "FAULTS": "false"}
 	if cfg.Reorder {
 		env["REORDER"] = "true"
+	}
+	drops, dups := cfg.MaxDrops, cfg.MaxDups
+	if cfg.Loss > 0 && drops == 0 {
+		drops = -1
+	}
+	if cfg.Dup > 0 && dups == 0 {
+		dups = -1
+	}
+	if drops != 0 || dups != 0 {
+		env["FAULTS"] = "true"
+		sys.SetBudget("drop", drops)
+		sys.SetBudget("dup", dups)
+		if cfg.Loss > 0 || cfg.Dup > 0 {
+			sys.SetPicker(runtime.SeededPicker(cfg.Seed, map[string]float64{"drop": cfg.Loss, "dup": cfg.Dup}))
+		}
 	}
 	if err := sys.SpawnKeyed(runtime.LinkAddr, Link(), runtime.WithEnv(env)); err != nil {
 		return err

@@ -168,6 +168,149 @@ func (x *Release) GetSeq() uint64 {
 	return 0
 }
 
+// Drop asks Egress to discard a message in flight: it is lost, and nobody is told.
+type Drop struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Drop) Reset() {
+	*x = Drop{}
+	mi := &file_net_v1_net_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Drop) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Drop) ProtoMessage() {}
+
+func (x *Drop) ProtoReflect() protoreflect.Message {
+	mi := &file_net_v1_net_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Drop.ProtoReflect.Descriptor instead.
+func (*Drop) Descriptor() ([]byte, []int) {
+	return file_net_v1_net_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Drop) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+// Dup asks Egress to deliver a message in flight one more time than it was released.
+type Dup struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Dup) Reset() {
+	*x = Dup{}
+	mi := &file_net_v1_net_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Dup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Dup) ProtoMessage() {}
+
+func (x *Dup) ProtoReflect() protoreflect.Message {
+	mi := &file_net_v1_net_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Dup.ProtoReflect.Descriptor instead.
+func (*Dup) Descriptor() ([]byte, []int) {
+	return file_net_v1_net_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Dup) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+// Pass is a message in flight that a lossy link has let through, for its transit to begin.
+type Pass struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	Tag           string                 `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Pass) Reset() {
+	*x = Pass{}
+	mi := &file_net_v1_net_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Pass) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Pass) ProtoMessage() {}
+
+func (x *Pass) ProtoReflect() protoreflect.Message {
+	mi := &file_net_v1_net_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Pass.ProtoReflect.Descriptor instead.
+func (*Pass) Descriptor() ([]byte, []int) {
+	return file_net_v1_net_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Pass) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *Pass) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
 var File_net_v1_net_proto protoreflect.FileDescriptor
 
 const file_net_v1_net_proto_rawDesc = "" +
@@ -179,7 +322,14 @@ const file_net_v1_net_proto_rawDesc = "" +
 	"\aMatured\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x1b\n" +
 	"\aRelease\x12\x10\n" +
-	"\x03seq\x18\x01 \x01(\x04R\x03seqB,Z*github.com/paegun/holly/proto/net/v1;netv1b\x06proto3"
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x18\n" +
+	"\x04Drop\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x17\n" +
+	"\x03Dup\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\"*\n" +
+	"\x04Pass\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +
+	"\x03tag\x18\x02 \x01(\tR\x03tagB,Z*github.com/paegun/holly/proto/net/v1;netv1b\x06proto3"
 
 var (
 	file_net_v1_net_proto_rawDescOnce sync.Once
@@ -193,11 +343,14 @@ func file_net_v1_net_proto_rawDescGZIP() []byte {
 	return file_net_v1_net_proto_rawDescData
 }
 
-var file_net_v1_net_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_net_v1_net_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_net_v1_net_proto_goTypes = []any{
 	(*Wire)(nil),    // 0: net.v1.Wire
 	(*Matured)(nil), // 1: net.v1.Matured
 	(*Release)(nil), // 2: net.v1.Release
+	(*Drop)(nil),    // 3: net.v1.Drop
+	(*Dup)(nil),     // 4: net.v1.Dup
+	(*Pass)(nil),    // 5: net.v1.Pass
 }
 var file_net_v1_net_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -218,7 +371,7 @@ func file_net_v1_net_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_net_v1_net_proto_rawDesc), len(file_net_v1_net_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

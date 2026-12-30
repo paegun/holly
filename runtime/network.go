@@ -22,6 +22,9 @@ type network struct {
 	mu     sync.Mutex
 	seq    uint64
 	flying map[uint64]Envelope
+	extra  map[uint64]int // copies of a message in flight still to be delivered after the next
+	lost   int
+	copied int
 }
 
 // carry takes env into flight from node from to node to. It returns the lane, which keys the
@@ -35,12 +38,52 @@ func (n *network) carry(env Envelope, from, to string) (string, *netv1.Wire) {
 	return lane, &netv1.Wire{Seq: n.seq, Tag: fmt.Sprintf("%s#%d", lane, n.seq)}
 }
 
+// take hands out a copy of a message in flight, and the message itself with its last copy.
 func (n *network) take(seq uint64) (Envelope, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	env, ok := n.flying[seq]
+	if n.extra[seq] > 0 {
+		n.extra[seq]--
+		return env, ok
+	}
 	delete(n.flying, seq)
+	delete(n.extra, seq)
 	return env, ok
+}
+
+func (n *network) drop(seq uint64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, ok := n.flying[seq]; ok {
+		n.lost++
+	}
+	delete(n.flying, seq)
+	delete(n.extra, seq)
+}
+
+func (n *network) dup(seq uint64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, ok := n.flying[seq]; ok {
+		n.extra[seq]++
+		n.copied++
+	}
+}
+
+// Faults reports how many messages the network has lost, and how many it has delivered an
+// extra time. Neither was told to anyone: a lost message is not a dead letter and gives its
+// sender no Failed, which is what tells a lossy network from a lost node.
+func (s *System) Faults() (lost, duplicated int) {
+	s.mu.Lock()
+	n := s.net
+	s.mu.Unlock()
+	if n == nil {
+		return 0, 0
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.lost, n.copied
 }
 
 // InFlight reports how many messages are in flight.
@@ -71,7 +114,7 @@ func (s *System) Network() error {
 		}
 		return fmt.Errorf("runtime: Network is already on")
 	}
-	s.net = &network{flying: map[uint64]Envelope{}}
+	s.net = &network{flying: map[uint64]Envelope{}, extra: map[uint64]int{}}
 	n := s.net
 	s.mu.Unlock()
 	t.mu.Lock()
@@ -86,5 +129,7 @@ func (s *System) Network() error {
 				s.deliver(env)
 			}
 		}),
+		On(nil, func(c *Ctx, m *netv1.Drop, _ Envelope) { n.drop(m.Seq) }),
+		On(nil, func(c *Ctx, m *netv1.Dup, _ Envelope) { n.dup(m.Seq) }),
 	}})
 }
