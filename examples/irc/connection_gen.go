@@ -320,6 +320,10 @@ func Connection() runtime.Keyed {
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnOpened, henv runtime.Envelope) {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.NickDown, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "ERROR", Params: []string{(("Closing Link: " + nick) + " (Nick registry lost)")}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.SendFrame, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Driver"), &ircv1.SendFrame{Frame: m.Frame}, runtime.WithIdentifiers(henv.ID()))
 						hctx.SendSelf(&ircv1.Close{Reason: "Internal error"}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnWriteFailed, henv runtime.Envelope) {

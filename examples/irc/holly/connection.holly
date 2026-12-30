@@ -183,8 +183,18 @@ actor Connection : Statem {
     (m : ConnOpened) creates {
     }
 
-    // The registry entry for the nick ended while the connection held it, so it crashed.
+    // The registry entry for the nick ended while the connection held it: it crashed, or the
+    // node it was on was lost. Nobody owns the nick for this connection any more, so it ends,
+    // and says why before the socket closes.
+    // The codec formats the ERROR and hands it back here, not to the driver: this connection
+    // then writes it and closes the socket itself, so the close cannot overtake the write (two
+    // senders to the driver have no order between them, and a close that arrived first would
+    // drop the frame).
     (m : NickDown) {
+        Codec ! Raw{ id: m.id, next: Connection, verb: "ERROR", params: ["Closing Link: " + nick + " (Nick registry lost)"] }
+    }
+    (m : SendFrame) {
+        Driver ! SendFrame{ id: m.id, frame: m.frame }
         ! Close{ id: m.id, reason: "Internal error" }
     }
 

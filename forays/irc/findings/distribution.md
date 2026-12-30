@@ -173,6 +173,16 @@ for Durable holly; at the least, give every send whose loss matters a `failed:` 
   new `JoinFailed`; the connection drops the channel from `joined` (so a retry is not ignored
   as "already in") and replies `437 Channel is temporarily unavailable`. A failed say replies
   `404`, as for a channel the sender may not send to.
-- **Still open:** a member whose `NickRegistry` instance was lost is dropped on `NickDown`
-  with no line to the client. The registry's global ownership of a nick is what a node loss
-  takes away (see the remedies above).
+- **The `NickDown` drop now says why.** A member whose `NickRegistry` instance was lost is still
+  dropped (nobody owns its nick, and with no membership there is no new owner to ask), but it
+  first receives `ERROR :Closing Link: <nick> (Nick registry lost)`. Checked over 20 seeds.
+  The drop itself remains: it is the registry's global ownership of a nick that a node loss
+  takes away, and recovering it needs shared membership (Durable holly).
+- **A write followed by a close needs one sender.** The first version sent the ERROR through
+  `Codec` to `Driver` and then `CloseSocket` straight to `Driver`: two senders, no order
+  between them, and in 4 of the first 5 seeds the close arrived first and the frame was dropped.
+  **Observed.** The fix is that `Codec` returns the formatted frame to `Connection`, which
+  writes it and closes, so both come from one sender in order. This is the cross-sender
+  ordering gap again, in the live path this time: per-pair FIFO is not enough when a protocol
+  needs "this, then that" across two routes. A `Codec` that could close after its write would be
+  another way; this keeps ordering in the actor that cares.

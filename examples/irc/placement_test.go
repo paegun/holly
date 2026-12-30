@@ -116,13 +116,13 @@ type cluster struct {
 	traffic *runtime.Traffic
 }
 
-func newCluster(t *testing.T, nodes ...string) *cluster {
+func newCluster(t *testing.T, choose runtime.Chooser, nodes ...string) *cluster {
 	t.Helper()
 	p, err := runtime.NewPlacement(runtime.PlacementConfig{Partitions: 256}, nodes...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &cluster{nodes: map[string]*server{}, order: nodes, sim: runtime.NewSim(nil)}
+	c := &cluster{nodes: map[string]*server{}, order: nodes, sim: runtime.NewSim(choose)}
 	if err := irc.Start(c.sim.Sys); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func (c *cluster) lose(node string) {
 }
 
 func TestOriginPlacementKeepsTheSocketPathOnTheAcceptingNode(t *testing.T) {
-	c := newCluster(t, "n0", "n1", "n2")
+	c := newCluster(t, nil, "n0", "n1", "n2")
 	var cs []*client
 	for i := 0; i < 9; i++ {
 		cl := c.dial(t, fmt.Sprint("n", i%3))
@@ -208,7 +208,13 @@ func liveOf(sys *runtime.System, base string) []string {
 // instances of Channels and NickRegistry live where their keys hash, so they are lost with a
 // node that holds none of the members.
 func TestWhatMembersSeeWhenTheNodeHoldingTheirChannelAndNicksIsLost(t *testing.T) {
-	c := newCluster(t, "n0", "n1")
+	for seed := uint64(0); seed < 20; seed++ {
+		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) { nodeLoss(t, runtime.SeededChooser(seed)) })
+	}
+}
+
+func nodeLoss(t *testing.T, choose runtime.Chooser) {
+	c := newCluster(t, choose, "n0", "n1")
 	p := c.traffic.Placement()
 	var onN0 []*client
 	for _, nick := range []string{"a0", "a1"} {
@@ -233,8 +239,13 @@ func TestWhatMembersSeeWhenTheNodeHoldingTheirChannelAndNicksIsLost(t *testing.T
 	c.sim.RunUntilIdle()
 
 	t.Logf("live after the loss: connections=%v channels=%v nicks=%v", liveOf(c.sim.Sys, "Connection"), liveOf(c.sim.Sys, "Channels"), liveOf(c.sim.Sys, "NickRegistry"))
+	// Each dropped member is told why before its socket closes.
 	for i, a := range onN0 {
-		t.Logf("member a%d sees: %q", i, a.recv())
+		got := a.recv()
+		t.Logf("member a%d sees: %q", i, got)
+		if want := fmt.Sprintf(":holly.local ERROR :Closing Link: a%d (Nick registry lost)", i); len(got) == 0 || got[len(got)-1] != want {
+			t.Errorf("member a%d sees %q, want it to end with %q", i, got, want)
+		}
 	}
 	// A lost channel has no one left to tell: each Departure was answered by the channel's
 	// Failed hook, as for a crashed channel, and ended.
