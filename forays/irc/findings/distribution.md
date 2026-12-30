@@ -149,10 +149,10 @@ two members with sockets on n0, `#room` and both nicks hashing to n1, n1 lost. *
 - Both members are then dropped: each `Connection` monitors its `NickRegistry` instance and
   quits on `NickDown`. Neither sees an `ERROR`, a `QUIT` or any line; the socket just closes.
   Node loss turns into the loss of every session whose nick lived there.
-- Both `Departure` instances are stranded: they told the lost `Channels` they were leaving and
+- (Fixed, below.) Both `Departure` instances are stranded: they told the lost `Channels` they were leaving and
   wait for an answer with no `failed:` to say it will not come. The instance and the `ConnState`
   record stay. A channel that is gone must count as a channel the member has left.
-- A new client's `JOIN #room` gets nothing back: the messages become dead letters and nothing
+- (Fixed, below.) A new client's `JOIN #room` gets nothing back: the messages become dead letters and nothing
   tells the sender. Where a send has no `failed:`, node loss looks like silence.
 
 Candidate remedies (**Hypothesis**, not tried): key `NickRegistry` by origin too (a nick is
@@ -160,3 +160,19 @@ global, so it cannot, which is the real tension: a global name needs one owner, 
 can fail); replicate or rehome ring partitions on loss, which needs shared membership and is
 for Durable holly; at the least, give every send whose loss matters a `failed:` and make
 `Departure` treat a lost channel as left.
+
+### Fixes after the loss test
+- **The runtime now runs the keyed actor's `Failed` hook for a message sent to a lost node**, as
+  it does for a message queued at a crash. A lost node and a crashed instance were told apart
+  only by the sender's own `failed:`, so a send without one was silence. With the hook, the
+  actor says what its sender is told, once, in one place, instead of every send carrying a
+  `failed:`. (`System.deliver`, `onLostNode`.)
+- **`Departure` no longer strands.** `Channels`' existing `Left fails` hook answers it with no
+  peers, and it ends. The test now expects no departures left.
+- **`Channels` gained `Join fails` and `Say fails`.** A failed join tells the connection with a
+  new `JoinFailed`; the connection drops the channel from `joined` (so a retry is not ignored
+  as "already in") and replies `437 Channel is temporarily unavailable`. A failed say replies
+  `404`, as for a channel the sender may not send to.
+- **Still open:** a member whose `NickRegistry` instance was lost is dropped on `NickDown`
+  with no line to the client. The registry's global ownership of a nick is what a node loss
+  takes away (see the remedies above).

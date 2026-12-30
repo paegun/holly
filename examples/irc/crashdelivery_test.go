@@ -77,8 +77,8 @@ func TestAConnectionWhoseRecordCannotBeKeptClosesItself(t *testing.T) {
 
 // What the members of a channel see when the channel's actor crashes. Channels keeps
 // membership in memory only, so the channel is gone with its members and nothing tells
-// them: the message in flight is lost without a notice, the sender is then told the channel
-// does not exist, the others hear nothing, and a member's QUIT is not announced. The
+// them: the message in flight is lost and its sender is told it cannot send (404, from the
+// channel's Say fails hook), then told the channel does not exist, the others hear nothing, and a member's QUIT is not announced. The
 // members' own records still list the channel, so they cannot join it again until they
 // part, and one that has not parted is refused as a non-member by the channel that a
 // later join makes. This pins what happens today (leg 6, recovery expectations); it is not
@@ -121,8 +121,8 @@ func TestWhatMembersSeeWhenTheirChannelCrashes(t *testing.T) {
 		_, say := env.Payload.(*ircv1.Say)
 		return say && strings.HasPrefix(string(a), "Channels#")
 	}
-	// The message in flight is lost, and nobody is told.
-	step("c1", "PRIVMSG #a :one", nil)
+	// The message in flight is lost, and its sender is told so by the channel's Say fails hook.
+	step("c1", "PRIVMSG #a :one", map[string][]string{"c1": {":holly.local 404 a #a :Cannot send to channel"}})
 	if sim.CrashWhen != nil {
 		t.Fatal("Channels never handled a Say")
 	}

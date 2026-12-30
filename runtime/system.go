@@ -300,7 +300,8 @@ func (s *System) deliver(env Envelope) {
 	var addr Addr
 	var e *entry
 	var fresh *keyedEntry
-	if s.traffic == nil || !s.traffic.toLost(env) {
+	onLostNode := s.traffic != nil && s.traffic.toLost(env)
+	if !onLostNode {
 		addr, e, fresh = s.route(env)
 	}
 	if e == nil {
@@ -311,6 +312,17 @@ func (s *System) deliver(env Envelope) {
 		s.mu.Unlock()
 		if env.Failed != nil && env.Sender != "" {
 			s.deliver(Envelope{Sender: env.Receiver, Receiver: env.Sender, Identifiers: env.Identifiers, Payload: proto.Clone(env.Failed)})
+		}
+		if onLostNode {
+			// The message is lost as one queued at a crash is, so the actor's Failed hook says
+			// what its sender is told.
+			s.mu.Lock()
+			failed := s.keyed[env.Receiver].k.Failed
+			s.mu.Unlock()
+			if failed != nil {
+				inst := Addr(string(env.Receiver) + "#" + strings.Join(env.Identifiers, ","))
+				s.protect(func() { failed(&Ctx{sys: s, self: inst, cur: env}, env) })
+			}
 		}
 		return
 	}

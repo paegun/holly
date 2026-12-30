@@ -236,25 +236,18 @@ func TestWhatMembersSeeWhenTheNodeHoldingTheirChannelAndNicksIsLost(t *testing.T
 	for i, a := range onN0 {
 		t.Logf("member a%d sees: %q", i, a.recv())
 	}
-	// Each dropped member's Departure told the lost Channels it was leaving and waits for the
-	// answer, which no one will send: the instance and its ConnState record stay. Pinned here
-	// as the present behaviour; when departures learn that a channel is gone this should be none.
-	if got := liveOf(c.sim.Sys, "Departure"); len(got) != 2 {
-		t.Errorf("expected both departures stranded waiting for the lost channel, got %v", got)
-	}
-	if lostNicks > 0 && len(liveOf(c.sim.Sys, "Connection")) != 0 {
-		t.Errorf("a member whose nick registry was on the lost node is expected to be dropped (NickDown), still live: %v", liveOf(c.sim.Sys, "Connection"))
-	}
-	if len(liveOf(c.sim.Sys, "Channels")) != 0 {
-		t.Errorf("Channels#room should be lost with n1, live: %v", liveOf(c.sim.Sys, "Channels"))
+	// A lost channel has no one left to tell: each Departure was answered by the channel's
+	// Failed hook, as for a crashed channel, and ended.
+	if got := liveOf(c.sim.Sys, "Departure"); len(got) != 0 {
+		t.Errorf("departures stranded waiting for the lost channel: %v", got)
 	}
 
-	// A new client on the surviving node cannot make use of the channel: its messages are
-	// lost, not delivered anywhere.
-	before := len(c.sim.Sys.DeadLetters())
+	// A new client on the surviving node is told its JOIN could not be taken, and may try
+	// again: it is not left believing it joined.
 	x := c.dial(t, "n0")
-	x.send("NICK x", "USER u 0 * :X")
-	x.recv()
+	x.register("x")
 	x.send("JOIN #room")
-	t.Logf("new client joining #room sees: %q; dead letters grew by %d", x.recv(), len(c.sim.Sys.DeadLetters())-before)
+	x.expect(":holly.local 437 x #room :Channel is temporarily unavailable")
+	x.send("JOIN #room")
+	x.expect(":holly.local 437 x #room :Channel is temporarily unavailable")
 }

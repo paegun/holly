@@ -28,6 +28,15 @@ actor Channels : Statem {
     (m : Left) fails {
         m.next ! Peers{ id: m.conn_id, peers: [] }
     }
+    // A Join that could not be taken: the joiner is told, and drops the channel from what it
+    // believes it joined, so that it can try again.
+    (m : Join) fails {
+        m.next ! JoinFailed{ id: m.conn_id, channel: m.channel }
+    }
+    // A Say that could not be taken: its sender is told, as for a channel it may not send to.
+    (m : Say) fails {
+        Connection ! Reply{ id: m.conn_id, code: "404", params: [m.nick, m.id, "Cannot send to channel"] }
+    }
 
     state Fresh {
         // The first join creates the channel; the joiner is the only one to hear it.

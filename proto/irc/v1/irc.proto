@@ -115,6 +115,12 @@ message Joined {
   string channel = 2; // folded
 }
 
+// Channels to Connection, when the channel could not take a Join (it crashed, or the node it
+// was on was lost). The connection is not in the channel. identifiers is [connId].
+message JoinFailed {
+  string channel = 1; // as the client typed it
+}
+
 message Part {
   string conn_id = 1;
   string nick = 2;

@@ -28,8 +28,9 @@ Plan items, with where the evidence is:
    the per-connection ensemble ends and `Departure` frees what it held; `Delivery`, `Codec`
    and the store restart in place; the crash table and the two-crash run check it.
    **Observed, not endorsed** (`TestWhatMembersSeeWhenTheirChannelCrashes`, three members of
-   `#a`, `Channels#a` crashing in a `Say`): the message in flight is lost with no notice, as
-   `Connection`'s `Say` has no `failed:`. The sender's next message gets `403 No such
+   `#a`, `Channels#a` crashing in a `Say`): the message in flight is lost, and its sender is
+   told `404 Cannot send to channel` (added in leg 8, by `Channels`' `Say fails` hook; before
+   that it was silence). The sender's next message gets `403 No such
    channel`, and the others hear nothing. A member's QUIT is not announced to the others,
    since the channel that would name its peers is gone (`Departure`'s `Left` goes to a
    fresh instance, which answers with no peers). A member's record still lists the channel,

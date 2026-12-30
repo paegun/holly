@@ -168,6 +168,9 @@ func Connection() runtime.Keyed {
 					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool { return hstate == "Claiming" }, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
 						hctx.Postpone()
 					}),
+					runtime.On(func(m *ircv1.JoinFailed, henv runtime.Envelope) bool { return hstate == "Claiming" }, func(hctx *runtime.Ctx, m *ircv1.JoinFailed, henv runtime.Envelope) {
+						hctx.Postpone()
+					}),
 					runtime.On(func(m *ircv1.CmdNick, henv runtime.Envelope) bool {
 						if hstate != "Registered" {
 							return false
@@ -208,6 +211,11 @@ func Connection() runtime.Keyed {
 						joined = append(joined, casemap_rfc2812(m.Channel))
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
 						hctx.Send(runtime.Addr("Channels"), &ircv1.Join{ConnId: henv.ID(), Nick: nick, Channel: m.Channel}, runtime.WithIdentifiers(m.Channel), runtime.WithNext(runtime.Addr("Connection")))
+					}),
+					runtime.On(func(m *ircv1.JoinFailed, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.JoinFailed, henv runtime.Envelope) {
+						joined = runtime.Remove(joined, casemap_rfc2812(m.Channel))
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
+						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "437", Params: []string{nick, m.Channel, "Channel is temporarily unavailable"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "353", Params: []string{nick, "=", m.Channel, joinNames(m.Members)}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
@@ -306,6 +314,8 @@ func Connection() runtime.Keyed {
 					runtime.On(func(m *ircv1.Raw, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.Raw, henv runtime.Envelope) {
 					}),
 					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.JoinFailed, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.JoinFailed, henv runtime.Envelope) {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.ConnOpened, henv runtime.Envelope) {
 					}),

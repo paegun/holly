@@ -9,7 +9,7 @@ extern firstWord(string) string
 extern joinNames(strings) string
 
 // Everything a Connection handles except the replies that end a nick claim.
-group Held = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | Close | Reply | Raw | Joined
+group Held = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | Close | Reply | Raw | Joined | JoinFailed
 
 // Connection is every client's protocol progress, one state machine per connection. The
 // connection id is the key: identifiers is [connId], and each instance has its own mailbox,
@@ -124,6 +124,11 @@ actor Connection : Statem {
             joined += Channels.key(m.channel)
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
             Channels ! Join{ id: m.channel, conn_id: m.id, nick: nick, channel: m.channel, next: Connection }
+        }
+        (m : JoinFailed) {
+            joined -= Channels.key(m.channel)
+            ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
+            Codec ! Reply{ id: m.id, next: Driver, code: "437", params: [nick, m.channel, "Channel is temporarily unavailable"] }
         }
         (m : Joined) {
             Codec ! Reply{ id: m.id, next: Driver, code: "353", params: [nick, "=", m.channel, joinNames(m.members)] }

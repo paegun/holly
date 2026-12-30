@@ -18,6 +18,14 @@ func Channels() runtime.Keyed {
 				m := hm
 				_ = m
 				hctx.Send(henv.Next, &ircv1.Peers{Peers: []string{}}, runtime.WithIdentifiers(m.ConnId))
+			case *ircv1.Join:
+				m := hm
+				_ = m
+				hctx.Send(henv.Next, &ircv1.JoinFailed{Channel: m.Channel}, runtime.WithIdentifiers(m.ConnId))
+			case *ircv1.Say:
+				m := hm
+				_ = m
+				hctx.Send(runtime.Addr("Connection"), &ircv1.Reply{Code: "404", Params: []string{m.Nick, henv.ID(), "Cannot send to channel"}}, runtime.WithIdentifiers(m.ConnId))
 			}
 		},
 		Nested: []runtime.Nested{
