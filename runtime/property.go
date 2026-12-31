@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 )
 
@@ -18,7 +19,14 @@ type Property struct {
 	Watches  []Addr  // the actors it sees; an instance of a keyed actor is seen by the name of its actor
 	Handlers []Saw   // tried in order for each delivery to a watched actor
 	End      []Ended // tried in order once the run has ended
+	Left     []Saw   // tried in order, once the run has ended, for each message still set aside
 	report   Report
+	aside    []aside // what a watched actor has set aside and not been handed again
+}
+
+type aside struct {
+	step int
+	d    Delivery
 }
 
 // Saw handles a delivery and reports whether it matched, as a Handler does.
@@ -116,7 +124,17 @@ func (p *Property) protect(f func()) {
 // handled nothing either: the message is seen when it is handed over again, and a property
 // follows the handling of a message, so it does not model what the actor sets aside.
 func (p *Property) Observe(step int, d Delivery) {
-	if d.Crashed || d.Postponed || !p.watches(d.Actor) {
+	if d.Crashed {
+		p.dropAside(d.Actor)
+		return
+	}
+	if !p.watches(d.Actor) {
+		return
+	}
+	if d.Postponed || d.Again {
+		p.track(step, d)
+	}
+	if d.Postponed {
 		return
 	}
 	p.report.name, p.report.step, p.report.cur = p.Name, step, &d
@@ -129,8 +147,48 @@ func (p *Property) Observe(step int, d Delivery) {
 	})
 }
 
+// track keeps what a watched actor sets aside for the end of the run. A message is set aside
+// once, however often it is set aside again, and is out of it when the actor handles it.
+func (p *Property) track(step int, d Delivery) {
+	if d.Postponed && !d.Again {
+		p.aside = append(p.aside, aside{step, d})
+		return
+	}
+	if d.Postponed {
+		return
+	}
+	for i, a := range p.aside {
+		if a.d.Actor == d.Actor && reflect.DeepEqual(a.d.Env.Payload, d.Env.Payload) && a.d.Env.Sender == d.Env.Sender {
+			p.aside = append(p.aside[:i:i], p.aside[i+1:]...)
+			return
+		}
+	}
+}
+
+// dropAside forgets what an actor had set aside: a crash loses its mailbox.
+func (p *Property) dropAside(who Addr) {
+	kept := p.aside[:0:0]
+	for _, a := range p.aside {
+		if a.d.Actor != who {
+			kept = append(kept, a)
+		}
+	}
+	p.aside = kept
+}
+
 // Finish tells the property the run has ended, which is when what it was owed is due.
 func (p *Property) Finish() {
+	for _, a := range p.aside {
+		d := a.d
+		p.report.name, p.report.step, p.report.cur = p.Name, a.step, &d
+		p.protect(func() {
+			for _, h := range p.Left {
+				if h(&p.report, d) {
+					return
+				}
+			}
+		})
+	}
 	p.report.name, p.report.step, p.report.cur = p.Name, -1, nil
 	p.protect(func() {
 		for _, h := range p.End {

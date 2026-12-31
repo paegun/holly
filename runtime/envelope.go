@@ -32,6 +32,9 @@ type Envelope struct {
 	// wired marks a message the network has already carried, or its own traffic.
 	wired bool
 
+	// again marks a message the actor set aside and is now handed over again.
+	again bool
+
 	// inline marks a send from a handler, which may be run at once if the receiver is Inline,
 	// and depth is how many such calls deep the sender is.
 	inline bool

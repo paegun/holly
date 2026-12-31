@@ -27,6 +27,9 @@ type Delivery struct {
 	// Postponed marks a step in which the actor set the message aside to be handed over again
 	// when its state changes. It was seen, not handled: the handling is the later step.
 	Postponed bool
+	// Again marks a step for a message that was set aside before: a handling of it, or one more
+	// setting aside.
+	Again bool
 	// Inline marks a step run as a call inside the step of its sender (Actor.Inline). It is
 	// recorded right after the step that made it, where the scheduler would have put it.
 	Inline bool
@@ -79,6 +82,7 @@ func (s *Sim) Step() bool {
 
 // record adds a step to the trace, then the inline calls it made.
 func (s *Sim) record(d Delivery) {
+	d.Again = d.Env.again
 	s.Trace = append(s.Trace, d)
 	s.Trace = append(s.Trace, s.Sys.takeInlined()...)
 }

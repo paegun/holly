@@ -944,11 +944,11 @@ func TestCompilePropertyIsATestFileOfWatchingHandlers(t *testing.T) {
 	prop := func(body string) (map[string][]byte, error) {
 		return CompileAll([]Source{{"p.holly", header + body}, peer})
 	}
-	out, err := prop("actor P : Property {\nuses B\n(_ : Init) { n = 0 }\n(m : CmdQuit) at B { n += 1\nviolated \"quit \" + m.id }\n(_ : End) when n > 0 { violated \"left\" }\n}")
+	out, err := prop("actor P : Property {\nuses B\n(_ : Init) { n = 0 }\n(m : CmdQuit) at B { n += 1\nviolated \"quit \" + m.id }\n(_ : End) when n > 0 { violated \"left\" }\n(m : CmdQuit) at B left { violated \"set aside \" + m.id }\n}")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"func P() runtime.Property", `runtime.Seen("B"`, "hreport.Violated(", "runtime.Ending("} {
+	for _, want := range []string{"func P() runtime.Property", `runtime.Seen("B"`, "hreport.Violated(", "runtime.Ending(", "Left: []runtime.Saw{"} {
 		if !strings.Contains(string(out["p.holly"]), want) {
 			t.Errorf("output lacks %q:\n%s", want, out["p.holly"])
 		}
@@ -961,6 +961,8 @@ func TestCompilePropertyIsATestFileOfWatchingHandlers(t *testing.T) {
 		{"no uses", "actor P : Property {\n(m : CmdQuit) {}\n}", "uses"},
 		{"a send", "actor P : Property {\nuses B\n(m : CmdQuit) at B { B ! CmdQuit{} }\n}", "Property"},
 		{"at outside uses", "actor P : Property {\nuses B\n(m : CmdQuit) at C {}\n}", "C"},
+		{"left in an actor", "actor A {\n(m : CmdQuit) left {}\n}", "Property"},
+		{"left End", "actor P : Property {\nuses B\n(_ : End) left {}\n}", "End"},
 		{"violated in an actor", "actor A {\n(m : CmdQuit) { violated \"x\" }\n}", "Property"},
 		{"element assignment", "actor A {\n(m : CmdNick) with l = [\"a\"] { l[0] = \"b\" }\n}", "list"},
 	}

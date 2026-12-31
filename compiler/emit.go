@@ -409,23 +409,17 @@ func (e *emitter) property(a *actor) {
 		watches[i] = strconv.Quote(u.path)
 	}
 	e.p("return runtime.Property{\nName: %q,\nWatches: []runtime.Addr{%s},\nHandlers: []runtime.Saw{\n", a.name, strings.Join(watches, ", "))
-	var ends []*handler
+	var ends, lefts []*handler
 	for _, h := range a.handlers {
 		if h.msg == "End" {
 			ends = append(ends, h)
 			continue
 		}
-		e.h = h
-		mt := e.msgType(h.msg)
-		guard := "nil"
-		if h.guard != nil {
-			guard = fmt.Sprintf("func(m *%s, henv runtime.Envelope) bool { %sreturn %s }", mt, e.withs(h), e.expr(h.guard))
+		if h.left {
+			lefts = append(lefts, h)
+			continue
 		}
-		e.p("runtime.Seen(%q, %s, func(hreport *runtime.Report, m *%s, henv runtime.Envelope) {\n%s", h.atPath, guard, mt, e.withs(h))
-		for _, s := range h.body {
-			e.stmt(s)
-		}
-		e.p("}),\n")
+		e.seen(h)
 	}
 	e.p("},\nEnd: []runtime.Ended{\n")
 	for _, h := range ends {
@@ -440,7 +434,26 @@ func (e *emitter) property(a *actor) {
 		}
 		e.p("}),\n")
 	}
+	e.p("},\nLeft: []runtime.Saw{\n")
+	for _, h := range lefts {
+		e.seen(h)
+	}
 	e.p("},\n}\n}\n\n")
+}
+
+// seen emits a Property's handler of a message.
+func (e *emitter) seen(h *handler) {
+	e.h = h
+	mt := e.msgType(h.msg)
+	guard := "nil"
+	if h.guard != nil {
+		guard = fmt.Sprintf("func(m *%s, henv runtime.Envelope) bool { %sreturn %s }", mt, e.withs(h), e.expr(h.guard))
+	}
+	e.p("runtime.Seen(%q, %s, func(hreport *runtime.Report, m *%s, henv runtime.Envelope) {\n%s", h.atPath, guard, mt, e.withs(h))
+	for _, s := range h.body {
+		e.stmt(s)
+	}
+	e.p("}),\n")
 }
 
 func (e *emitter) actor(a *actor) {

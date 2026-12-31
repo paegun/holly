@@ -44,7 +44,8 @@ handed, is the last section.
   property is not shown that step: it follows handling, and sees the message when it is handed
   over again. `claiming`, `NickTaken`, `ClaimFailed` and the `CmdNick` handlers left the property.
   What remains is the definition of registered (a claimed nick and a handled USER), which is the
-  rule itself. Open: is hiding the step enough, or should a property be able to ask for it?
+  rule itself. Open then: is hiding the step enough? It is answered in the section on set-aside
+  messages below.
 - Held to hand-made traces, a server session (asserting at least three 451s), and an `Explore` of
   three connections with a nick taken. Dropping the 451 of PART from `Connection` fails the
   session and the `Explore` at once.
@@ -83,6 +84,30 @@ registering), 30 seeds per lane, checked by all four properties.
 - **Preconditions.** P3's `End` assumes no member's connection ends and no channel is lost
   between the Say and its Raw. Both properties assume each sender's texts are unique.
 - **P4 scope.** Per sender, channel and recipient. It says nothing of the order between channels.
+
+## Set-aside messages (leg 9 follow-up)
+- **Question.** Should a Property see the step in which an actor sets a message aside?
+- **Found.** The step itself, no: it made the first P8 model `Claiming`. What a property cannot
+  do without something is notice a message that is set aside and never handed over again.
+  Every other property follows handling, so a connection stuck in `Claiming` owes nothing and
+  breaks nothing they can see. In 30 seeds on each of the faithful, lossy and stream lanes the
+  connections set aside 76, 82 and 82 messages and every one was handed over again, so the
+  lanes could not tell the designs apart; it took a fault.
+- **Built.** The tap marks a step that is for a message set aside before (`Delivery.Again`), and
+  a Property keeps what each watched actor has set aside and not handled again (a crash of the
+  actor loses it). A handler `(m : T) at Actor left { ... }` runs once at the end of the run for
+  each such message, with the message, so `violated m.id + "..."` names it. It is not shown the step
+  of setting aside and it does not say why the actor did: P11 `NothingLeftSetAside` is one handler.
+- **Held.** To hand traces (set aside once or twice, handled again, left, another connection's
+  twin, a crash) and to the server. With a registry instance that holds a claim and never
+  answers it, 40 of 40 seeds leave the connection's messages set aside; P3, P4, P7 and P8 hold in
+  all of them, since there is no handling to judge (`TestNothingLeftSetAsideOnTheServer`). With the
+  registry crashing at the claim instead, the connection is told (`fails`) and P11 holds.
+- **Costs.** The `SetAside` group in `properties.holly` repeats the members of `Held` in
+  `connection.holly`, because a group is not shared between files. A message is matched to its
+  handling by actor, sender and payload, so two identical messages set aside and one handled
+  leave one, which is the right count. An actor that stops with messages set aside (a Statem
+  `stop`) is not shown: only a crash is.
 
 ## Option A: the wire (leg 9 follow-up)
 - **Built.** `examples/irc/wire`: a `Tap` that records what clients write and what they are handed

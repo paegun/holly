@@ -117,7 +117,9 @@ either way. Three small string externs remain and none grew in four legs.
   and weakest where it is "the right thing happened", which needs a model of the right answer.
 - **Hypothesis:** the trace tap plus properties is the right shape. A property watches
   deliveries and does not re-implement the unit, and it needed one change to the tap to be
-  right (marking postponed deliveries). Open: a property cannot ask to see postponed steps.
+  right (marking postponed deliveries). A property still does not see the postponed step; it can
+  ask what is left set aside at the end (`left`), which found a stranded connection that the other
+  properties could not (properties.md).
 - **Established:** a harness that is a client sees what the tap cannot (`wire`; properties.md). It
   flags the messages the network loses before their channel, which P3 never owed, and faults put in
   the Codec after the tap, 
@@ -168,7 +170,7 @@ Questions and considerations, not rankings.
   must not define it.
 - **Negative findings that would change the plan if they held up:** seven hops per message;
   facts in two actors that nothing reconciles; Coordinator with no contract; a runner that
-  never exercised real concurrency; a property that cannot see a postponed step.
+  never exercised real concurrency.
 - **What the evidence cannot say:** whether "AI-grokkable" (stated invariants that are
   checked) is better served by this language than by Go with the same properties. The Property
   actor is the closest test, and it ran on one application.
@@ -177,6 +179,6 @@ Questions and considerations, not rankings.
 1. Whether the driver should emit `SendQBytes` for every frame, when `Keepalive` drops it (20% of
    deliveries; inline.md). Latency in a real deployment, which only a second host could show.
 2. Faults in the driver and the network below the Codec, held to the wire properties, and P7 on the wire.
-3. Whether a Property should be able to see postponed steps.
+3. Whether groups should be shared between files (the `SetAside` group in `properties.holly` repeats `Held`).
 4. P2 as a holly property.
 5. A second, different application, to test whether the archetype set generalizes.

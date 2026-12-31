@@ -49,7 +49,12 @@ func (m *mailbox) push(env Envelope) {
 // retryPostponed puts the postponed messages back at the head of the normal queue, in
 // their original order, ahead of anything that arrived since.
 func (m *mailbox) retryPostponed() {
-	m.normal = append(append([]Envelope(nil), m.postponed...), m.normal...)
+	back := make([]Envelope, len(m.postponed))
+	for i, env := range m.postponed {
+		env.again = true
+		back[i] = env
+	}
+	m.normal = append(back, m.normal...)
 	m.postponed = nil
 }
 

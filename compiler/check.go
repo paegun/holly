@@ -743,6 +743,9 @@ func (c *checker) handler(h *handler, init bool) {
 // actors it watches.
 func (c *checker) watching(a *actor) {
 	for _, h := range a.handlers {
+		if h.left && !a.property() {
+			c.fail(h.pos, "left is for a Property's handler: it is a message the watched actor still has set aside at the end of the run")
+		}
 		if h.at != "" && !a.property() {
 			c.fail(h.pos, "at is for a Property's handler: it names the watched actor the handler applies to")
 		}
@@ -767,6 +770,9 @@ func (c *checker) watching(a *actor) {
 	for _, h := range a.handlers {
 		if c.ends(h) && (h.at != "") {
 			c.fail(h.pos, "End is the end of the run, not a delivery to an actor: it has no `at`")
+		}
+		if h.left && c.ends(h) {
+			c.fail(h.pos, "End is not a message: nothing is set aside as End")
 		}
 		if h.at == "" {
 			continue

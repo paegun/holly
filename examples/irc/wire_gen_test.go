@@ -99,6 +99,7 @@ func WireDelivered() runtime.Property {
 				}
 			}),
 		},
+		Left: []runtime.Saw{},
 	}
 }
 
@@ -172,7 +173,8 @@ func WireOrder() runtime.Property {
 				last[pair] = here
 			}),
 		},
-		End: []runtime.Ended{},
+		End:  []runtime.Ended{},
+		Left: []runtime.Saw{},
 	}
 }
 
@@ -223,5 +225,6 @@ func WireGate() runtime.Property {
 				}
 			}),
 		},
+		Left: []runtime.Saw{},
 	}
 }

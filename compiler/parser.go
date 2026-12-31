@@ -483,6 +483,10 @@ func (p *parser) handler() *handler {
 		p.next()
 		h.at = p.actorRef()
 	}
+	if p.isWord("left") {
+		p.next()
+		h.left = true
+	}
 	switch {
 	case p.isWord("creates"):
 		p.next()

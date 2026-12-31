@@ -88,6 +88,7 @@ func DeliveredExactlyOnce() runtime.Property {
 				}
 			}),
 		},
+		Left: []runtime.Saw{},
 	}
 }
 
@@ -156,7 +157,8 @@ func SenderOrder() runtime.Property {
 				last[pair] = here
 			}),
 		},
-		End: []runtime.Ended{},
+		End:  []runtime.Ended{},
+		Left: []runtime.Saw{},
 	}
 }
 
@@ -248,6 +250,7 @@ func Isolation() runtime.Property {
 				}
 			}),
 		},
+		Left: []runtime.Saw{},
 	}
 }
 
@@ -340,6 +343,75 @@ func RegistrationGate() runtime.Property {
 					_ = c
 					hreport.Violated((c + " was not answered 451 for a command sent before it registered"))
 				}
+			}),
+		},
+		Left: []runtime.Saw{},
+	}
+}
+
+// NothingLeftSetAside is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func NothingLeftSetAside() runtime.Property {
+	{
+		henv := runtime.Env{}
+		_ = henv
+	}
+	return runtime.Property{
+		Name:     "NothingLeftSetAside",
+		Watches:  []runtime.Addr{"Connection"},
+		Handlers: []runtime.Saw{},
+		End:      []runtime.Ended{},
+		Left: []runtime.Saw{
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdNick, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdUser, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdJoin, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdPart, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdQuit, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdPing, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdPong, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdUnknown, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.FrameTooLong, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.SendQExceeded, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.SocketClosed, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.Close, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.Reply, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.Joined, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.JoinFailed, henv runtime.Envelope) {
+				hreport.Violated((henv.ID() + " was set aside and never handed over again"))
 			}),
 		},
 	}

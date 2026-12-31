@@ -260,3 +260,25 @@ actor RegistrationGate : Property {
         }
     }
 }
+
+// P11: nothing a Connection sets aside is left set aside. A Connection sets a message aside while
+// its nick claim is in flight, and takes it up again when the claim is answered. A claim that is
+// never answered (the registry lost without telling the claimant) leaves the connection set
+// aside for good, and a command of its client is never judged: no 451, no Join, nothing for the
+// other properties to see, because they follow handling. The tap marks the message that was set
+// aside and not handed over again (Delivery.Again), so this holds the run to it at its end,
+// without the property modelling why a Connection sets a message aside.
+//
+// It claims that for a run that was left to finish: its End is the end of a run that ran to
+// idle. A connection that crashed or was stopped with messages set aside has lost them.
+// What a Connection can set aside is the commands and the events of its own to handle, which is
+// every message it is handed but the answer to its claim.
+group SetAside = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | CmdPing | CmdPong | CmdUnknown | FrameTooLong | SendQExceeded | SocketClosed | Close | Reply | Raw | Joined | JoinFailed
+
+actor NothingLeftSetAside : Property {
+    uses Connection
+
+    (m : SetAside) at Connection left {
+        violated m.id + " was set aside and never handed over again"
+    }
+}

@@ -135,6 +135,7 @@ type handler struct {
 	pos      pos
 	state    string // the state block holding the handler, or "" for one that applies in every state
 	at       string // `at Actor`: a Property's handler applies to deliveries to that watched actor only
+	left     bool   // `left`: a Property's handler is for a message still set aside when the run ends
 	atPath   string // the path of the actor at names, set by the checker
 	creates  bool   // a message of this type starts a new instance of a keyed actor
 	fails    bool   // the body tells the sender of a message of this type that a crash lost it
