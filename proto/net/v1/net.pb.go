@@ -533,6 +533,43 @@ func (*Mend) Descriptor() ([]byte, []int) {
 	return file_net_v1_net_proto_rawDescGZIP(), []int{10}
 }
 
+// Ready is a shaper's own timer: the message it put on the link has gone on, so the next may.
+type Ready struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Ready) Reset() {
+	*x = Ready{}
+	mi := &file_net_v1_net_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Ready) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Ready) ProtoMessage() {}
+
+func (x *Ready) ProtoReflect() protoreflect.Message {
+	mi := &file_net_v1_net_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Ready.ProtoReflect.Descriptor instead.
+func (*Ready) Descriptor() ([]byte, []int) {
+	return file_net_v1_net_proto_rawDescGZIP(), []int{11}
+}
+
 var File_net_v1_net_proto protoreflect.FileDescriptor
 
 const file_net_v1_net_proto_rawDesc = "" +
@@ -560,7 +597,8 @@ const file_net_v1_net_proto_rawDesc = "" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +
 	"\x03tag\x18\x02 \x01(\tR\x03tag\"\x05\n" +
 	"\x03Cut\"\x06\n" +
-	"\x04MendB,Z*github.com/paegun/holly/proto/net/v1;netv1b\x06proto3"
+	"\x04Mend\"\a\n" +
+	"\x05ReadyB,Z*github.com/paegun/holly/proto/net/v1;netv1b\x06proto3"
 
 var (
 	file_net_v1_net_proto_rawDescOnce sync.Once
@@ -574,7 +612,7 @@ func file_net_v1_net_proto_rawDescGZIP() []byte {
 	return file_net_v1_net_proto_rawDescData
 }
 
-var file_net_v1_net_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_net_v1_net_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_net_v1_net_proto_goTypes = []any{
 	(*Wire)(nil),      // 0: net.v1.Wire
 	(*Matured)(nil),   // 1: net.v1.Matured
@@ -587,6 +625,7 @@ var file_net_v1_net_proto_goTypes = []any{
 	(*Pass)(nil),      // 8: net.v1.Pass
 	(*Cut)(nil),       // 9: net.v1.Cut
 	(*Mend)(nil),      // 10: net.v1.Mend
+	(*Ready)(nil),     // 11: net.v1.Ready
 }
 var file_net_v1_net_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -607,7 +646,7 @@ func file_net_v1_net_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_net_v1_net_proto_rawDesc), len(file_net_v1_net_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

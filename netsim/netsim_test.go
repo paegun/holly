@@ -353,3 +353,80 @@ func seq(n int) []uint64 {
 	}
 	return s
 }
+
+// step lets d of virtual time pass in small steps, for a chain of timers needs each to fire.
+func step(sim *runtime.Sim, d time.Duration) {
+	for t := time.Duration(0); t < d; t += 10 * time.Millisecond {
+		sim.Advance(10 * time.Millisecond)
+		sim.RunUntilIdle()
+	}
+}
+
+// A link with a Rate carries a message in that time, and the ones that come meanwhile wait
+// their turn, so a burst is spread out in time and keeps its order.
+func TestALinkWithARateCarriesOneMessagePerRateAndKeepsOrder(t *testing.T) {
+	sim, got, _ := twoNodes(t, nil, netsim.Config{Rate: 100 * time.Millisecond})
+	sendN(sim, 10)
+	sim.RunUntilIdle()
+	step(sim, 10*time.Millisecond)
+	if !reflect.DeepEqual(*got, seq(1)) {
+		t.Fatalf("%v arrived at once, want only the first", *got)
+	}
+	step(sim, 300*time.Millisecond)
+	if !reflect.DeepEqual(*got, seq(4)) {
+		t.Fatalf("%v arrived after 310ms, want 1 to 4", *got)
+	}
+	step(sim, time.Second)
+	if !reflect.DeepEqual(*got, seq(10)) || sim.Sys.InFlight() != 0 {
+		t.Fatalf("%v arrived, %d in flight, want all ten in order", *got, sim.Sys.InFlight())
+	}
+}
+
+// With a Queue the burst that does not fit is lost at the tail, silently.
+func TestALinkWithAQueueLosesWhatDoesNotFit(t *testing.T) {
+	sim, got, _ := twoNodes(t, nil, netsim.Config{Rate: 100 * time.Millisecond, Queue: 2})
+	sendN(sim, 10)
+	sim.RunUntilIdle()
+	step(sim, 2*time.Second)
+	if lost, _ := sim.Sys.Faults(); !reflect.DeepEqual(*got, seq(3)) || lost != 7 {
+		t.Fatalf("%v arrived and %d lost, want 1 to 3 (one on the link, two waiting) and 7 lost", *got, lost)
+	}
+}
+
+// A stream sends again what the queue lost, so a window larger than the queue still gets
+// everything through, in order.
+func TestAStreamOverAFullQueueSendsAgainWhatItLost(t *testing.T) {
+	sim, got, _ := twoNodes(t, nil, netsim.Config{Rate: 50 * time.Millisecond, Queue: 2, Reliable: true, Window: 8, RTO: 200 * time.Millisecond})
+	sendN(sim, 12)
+	sim.RunUntilIdle()
+	step(sim, 20*time.Second)
+	if lost, _ := sim.Sys.Faults(); !reflect.DeepEqual(*got, seq(12)) || lost == 0 || sim.Sys.InFlight() != 0 {
+		t.Fatalf("%v arrived, %d lost, %d in flight, want 12 in order after a loss", *got, lost, sim.Sys.InFlight())
+	}
+}
+
+// A partition is told to the link behind the shaper.
+func TestAPartitionCutsALinkThatHasARate(t *testing.T) {
+	sim, got, _ := twoNodes(t, nil, netsim.Config{Rate: 10 * time.Millisecond, Reliable: true})
+	netsim.Partition(sim.Sys, "n1", "n2")
+	sendN(sim, 3)
+	sim.RunUntilIdle()
+	step(sim, time.Second)
+	if lost, _ := sim.Sys.Faults(); len(*got) != 0 || lost == 0 {
+		t.Fatalf("%v arrived, %d lost, during the partition", *got, lost)
+	}
+	netsim.Heal(sim.Sys, "n1", "n2")
+	step(sim, 2*time.Second)
+	if !reflect.DeepEqual(*got, seq(3)) {
+		t.Fatalf("%v arrived after the heal, want 1 to 3", *got)
+	}
+}
+
+func TestAQueueWithoutARateIsRefused(t *testing.T) {
+	sim := runtime.NewSim(nil)
+	p, _ := runtime.NewPlacement(runtime.PlacementConfig{Partitions: 16}, "n1", "n2")
+	sim.Sys.Place(p)
+	if err := netsim.Start(sim.Sys, netsim.Config{Queue: 4}); err == nil {
+		t.Fatal("a Queue with no Rate was accepted")
+	}
+}

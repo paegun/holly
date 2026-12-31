@@ -213,7 +213,9 @@ network, and it is opt-in. With faults on it is UDP-like: a message may be lost 
 no `Failed`, unlike one for a lost node) or delivered twice, each bounded by a budget.
 With `Config.Reliable`, a `Stream` (holly) over each link sends a message again until the
 receiver says it was delivered, up to a window at a time, so the receiver gets each once and in order: the
-protocols above it stay unaware of what the link loses.
+protocols above it stay unaware of what the link loses. `Config.Rate` limits a link to a message
+per that time, the others waiting in order (a `Shaper` in front of the link), and `Config.Queue`
+bounds how many wait, the one that does not fit being lost silently at the tail.
 
 ## choose
 

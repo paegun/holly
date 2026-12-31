@@ -15,6 +15,8 @@ const (
 	LinkAddr   Addr = "Link"
 	FlightAddr Addr = "Flight"
 	StreamAddr Addr = "Stream"
+	// LineAddr is where the link proper is when a Shaper stands in front of it, at LinkAddr.
+	LineAddr   Addr = "Line"
 	EgressAddr Addr = "Egress"
 )
 
@@ -260,7 +262,7 @@ func (s *System) network(entry Addr, stream bool) error {
 	n := s.net
 	s.mu.Unlock()
 	t.mu.Lock()
-	for _, a := range []Addr{LinkAddr, FlightAddr, StreamAddr, EgressAddr} {
+	for _, a := range []Addr{LinkAddr, LineAddr, FlightAddr, StreamAddr, EgressAddr} {
 		t.float[a] = true
 	}
 	t.mu.Unlock()

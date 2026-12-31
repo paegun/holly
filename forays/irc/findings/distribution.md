@@ -99,7 +99,7 @@ Findings (**Observed** unless marked):
 
 ## Still to do in leg 8
 - **Ordering across senders.** First pass built: the network is simulated by actors; see
-  "The network as actors" below. Still to do there: drop, partition, and the nic/lan/wan path.
+  "The network as actors" below. Built since: drop, partition, a rate and a bounded queue. Still to do there: the nic/lan/wan path.
 - **`failed`/`Failed` and `monitor` across nodes:** first pass built (`LoseNode`); see below.
 - **The holly syntax**: a keyed actor says it is placed by its key (it already has `key`); the
   environment names the hash and partitions. Not implemented; the simulation reads them from Go.
@@ -568,3 +568,36 @@ Notes: the harness's `settle` lets 200 virtual seconds pass while a message is i
 partition makes permanent, and keepalive would end the connection; the test uses `cluster.pass`,
 which steps time and settles. A `Withdraw` that finds the channel has already ended is not a problem,
 but one the stream gave up on (`Tries`) leaves the member to the monitor, as before.
+
+## A rate and a bounded queue (`Shaper`)
+
+A link so far carries as many messages as come, at once. `Config.Rate` and `Config.Queue` limit it
+as the transmitter and the buffer of a router do. A `Shaper` (holly, `netsim/holly/link.holly`, one
+per lane) stands in front of the link: it puts one message on it for each `Rate`, the time one takes
+to go on, and the ones that come meanwhile wait in a queue (`seqs` and `tags`, by place, with `head`
+and `tail`), in order. With `Queue`, at most that many wait, and one that comes to a full queue is
+lost at the tail (`Drop`: silently, as a router's is, so no `Failed`, and counted in `Faults`). So
+the two are one mechanism with two knobs: `Rate` alone only delays (a burst of ten at 100ms is
+spread over a second, in order), `Queue` alone means nothing, as nothing waits where there is no
+rate, and `Start` refuses it. A stream over a shaped link sends again what the queue lost, so
+loss from congestion, which is the loss of a bounded buffer, is the same to the protocols above as
+any other: they do not see it.
+
+How it is placed without a hop for links that have no shaping: when there is a `Rate`, the `Shaper`
+is spawned at the address of the link (`LinkAddr`), so `Stream`, the runtime's entry and
+`netsim.Partition` reach it as they did the link, and the link proper at `LineAddr` (`extern actor
+Line` for the `Shaper`). It tells the link of a `Cut` and a `Mend`. Without a `Rate` the actors and
+the messages are as they were, so no seeded run or exploration changed.
+
+`TestALinkWithARateCarriesOneMessagePerRateAndKeepsOrder`, `TestALinkWithAQueueLosesWhatDoesNotFit`
+(a burst of ten at a queue of 2: one on the link, two waiting, seven lost),
+`TestAStreamOverAFullQueueSendsAgainWhatItLost` (window 8, queue 2: twelve in order after losses),
+`TestAPartitionCutsALinkThatHasARate` and `TestAQueueWithoutARateIsRefused`. Without the bound the
+queue test gets ten; without forwarding `Cut` the partition test fails. At the IRC level
+`TestAStreamClosesTheGapsALossyNetworkOpens` has a third lane, window 4, 20ms and a queue of one, on
+the lossy network: 40 sessions, no ghosts, and joins and leaves complete. (With the network lossless
+the queue alone loses 29 messages over the 40 seeds, so it is exercised.)
+
+Limits: one queue and one rate for a lane, fixed. There is no bound on bytes (a message is a message),
+no policy but tail drop (no random early drop or priorities) and no signal of congestion to the
+sender other than the loss, so a window does not shrink to what the link carries.

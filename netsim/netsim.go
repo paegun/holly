@@ -1,6 +1,7 @@
 package netsim
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -35,6 +36,13 @@ type Config struct {
 	// then carried per round trip, or per latency, and a lane of a long link goes no faster
 	// than Window messages for each. 1 if zero. The receiver still has them in order.
 	Window int
+
+	// Rate is the time a message takes to go on a link, so that a link carries one in that
+	// time, and the ones that come meanwhile wait their turn: a bandwidth, which delays. Queue
+	// bounds how many may wait, and one that comes to a full queue is lost, silently, as a
+	// router's is. Zero is no limit; a Queue needs a Rate, for nothing waits without one.
+	Rate  time.Duration
+	Queue int
 }
 
 // Start sends the messages that cross nodes of the placement given to sys.Place through
@@ -59,7 +67,18 @@ func Start(sys *runtime.System, cfg Config) error {
 			sys.SetPicker(runtime.SeededPicker(cfg.Seed, map[string]float64{"drop": cfg.Loss, "dup": cfg.Dup}))
 		}
 	}
-	if err := sys.SpawnKeyed(runtime.LinkAddr, Link(), runtime.WithEnv(env)); err != nil {
+	if cfg.Queue != 0 && cfg.Rate == 0 {
+		return fmt.Errorf("netsim: a Queue needs a Rate: nothing waits on a link that has none")
+	}
+	linkAt := runtime.LinkAddr
+	if cfg.Rate != 0 {
+		linkAt = runtime.LineAddr
+		shape := runtime.Env{"RATE": cfg.Rate.String(), "QUEUE": strconv.Itoa(cfg.Queue)}
+		if err := sys.SpawnKeyed(runtime.LinkAddr, Shaper(), runtime.WithEnv(shape)); err != nil {
+			return err
+		}
+	}
+	if err := sys.SpawnKeyed(linkAt, Link(), runtime.WithEnv(env)); err != nil {
 		return err
 	}
 	if err := sys.SpawnKeyed(runtime.FlightAddr, Flight(), runtime.WithEnv(env)); err != nil {

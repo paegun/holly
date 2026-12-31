@@ -65,3 +65,6 @@ message Cut {}
 // Mend ends a Cut: the link carries messages again (identifiers: [lane]). What was lost stays
 // lost, and a stream over the link sends what it still holds again.
 message Mend {}
+
+// Ready is a shaper's own timer: the message it put on the link has gone on, so the next may.
+message Ready {}

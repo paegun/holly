@@ -75,6 +75,74 @@ func Link() runtime.Keyed {
 	}
 }
 
+// Shaper is compiled from link.holly. It has one instance per key.
+func Shaper() runtime.Keyed {
+	return runtime.Keyed{
+		Creates: runtime.AnyOf(runtime.Is[*netv1.Cut], runtime.Is[*netv1.Mend], runtime.Is[*netv1.Wire], runtime.Is[*netv1.Wire], runtime.Is[*netv1.Wire]),
+		New: func() runtime.Actor {
+			hstate := ""
+			_ = hstate
+			var (
+				RATE  time.Duration
+				QUEUE int
+				busy  bool
+				head  int
+				tail  int
+				seqs  map[int]int
+				tags  map[int]string
+			)
+			return runtime.Actor{
+				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
+					RATE = runtime.EnvDuration(henv, "RATE", (0)*time.Second)
+					QUEUE = runtime.EnvInt(henv, "QUEUE", 0)
+					busy = false
+					head = 0
+					tail = 0
+					seqs = map[int]int{}
+					tags = map[int]string{}
+				},
+				Handlers: []runtime.Handler{
+					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Cut, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Line"), &netv1.Cut{}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Mend, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Line"), &netv1.Mend{}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool {
+						return ((busy && (QUEUE > 0)) && ((tail - head) >= QUEUE))
+					}, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Egress"), &netv1.Drop{Seq: uint64(int(m.Seq))})
+					}),
+					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return busy }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						seqs[tail] = int(m.Seq)
+						tags[tail] = m.Tag
+						tail += 1
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						busy = true
+						hctx.Send(runtime.Addr("Line"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(RATE, &netv1.Ready{}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *netv1.Ready, henv runtime.Envelope) bool { return (head == tail) }, func(hctx *runtime.Ctx, m *netv1.Ready, henv runtime.Envelope) {
+						busy = false
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Ready, henv runtime.Envelope) {
+						seq := seqs[head]
+						_ = seq
+						tag := tags[head]
+						_ = tag
+						delete(seqs, head)
+						delete(tags, head)
+						head += 1
+						hctx.Send(runtime.Addr("Line"), &netv1.Wire{Seq: uint64(seq), Tag: tag}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(RATE, &netv1.Ready{}, runtime.WithIdentifiers(henv.ID()))
+					}),
+				},
+			}
+		},
+	}
+}
+
 // Stream is compiled from link.holly. It has one instance per key.
 func Stream() runtime.Keyed {
 	return runtime.Keyed{
