@@ -1,0 +1,26 @@
+# Raft foray findings
+
+Evidence log for the [Raft foray](../../raft.md) and its [plan](../../raft-plan.md).
+
+## Entry rules
+- Tag each entry: **Established**, **Hypothesis**, **Open question** or **Awkward case**.
+- Record date, scenario, observation, and the foray question it bears on: language,
+  archetype, guild/runtime, interop or application.
+- Mark whether an observation is about the implementation or about its framework.
+- Findings raise questions and considerations first. Recommendations come later, and
+  negative findings are as valuable as positive ones.
+- A property is checked from a trace. A test that re-implements the system under test to check
+  it is not evidence; extend the language or the tap instead.
+
+## Files
+
+| File | Plan leg | Status |
+| --- | --- | --- |
+| [survey-raft-spec.md](survey-raft-spec.md) | 1 | surveyed: the paper, the dissertation and raft.tla |
+| [survey-etcd-raft.md](survey-etcd-raft.md) | 1 | surveyed |
+| [survey-hashicorp-raft.md](survey-hashicorp-raft.md) | 1 | surveyed |
+| [survey-rabbitmq-ra.md](survey-rabbitmq-ra.md) | 1 | surveyed |
+| [survey-synthesis.md](survey-synthesis.md) | 1 | what the surveys agree on and what Holly might overlook |
+
+Not surveyed: anthdm/hollywood. It is actors for the domain of games and is not expected to say
+anything about consensus (the reviewer's judgment; the plan had it only if it had a consensus example).
