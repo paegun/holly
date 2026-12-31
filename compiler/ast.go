@@ -239,10 +239,12 @@ type (
 		lhs, rhs expr
 		p        pos
 	}
-	// forStmt is `x \in list { ... }`.
+	// forStmt is `x \in list { ... }`, or `x \in list when cond { ... }` for the elements that
+	// meet cond.
 	forStmt struct {
 		varName string
 		iter    expr
+		guard   expr
 		body    []stmt
 		p       pos
 	}

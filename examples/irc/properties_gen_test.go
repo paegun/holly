@@ -416,3 +416,74 @@ func NothingLeftSetAside() runtime.Property {
 		},
 	}
 }
+
+// MembershipAgrees is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func MembershipAgrees() runtime.Property {
+	var (
+		listed   map[string]struct{}
+		recorded map[string]struct{}
+		written  map[string][]string
+	)
+	{
+		henv := runtime.Env{}
+		_ = henv
+		listed = map[string]struct{}{}
+		recorded = map[string]struct{}{}
+		written = map[string][]string{}
+	}
+	return runtime.Property{
+		Name:    "MembershipAgrees",
+		Watches: []runtime.Addr{"Channels", "ConnState"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Join, henv runtime.Envelope) {
+				listed[((m.ConnId + "|") + henv.ID())] = struct{}{}
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Part, henv runtime.Envelope) {
+				delete(listed, ((m.ConnId + "|") + henv.ID()))
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Left, henv runtime.Envelope) {
+				delete(listed, ((m.ConnId + "|") + henv.ID()))
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.MemberDown, henv runtime.Envelope) {
+				delete(listed, ((m.ConnId + "|") + henv.ID()))
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Withdraw, henv runtime.Envelope) {
+				delete(listed, ((m.ConnId + "|") + henv.ID()))
+			}),
+			runtime.Seen("ConnState", nil, func(hreport *runtime.Report, m *ircv1.ConnRecord, henv runtime.Envelope) {
+				before := written[henv.ID()]
+				_ = before
+				written[henv.ID()] = m.Channels
+				for _, c := range before {
+					_ = c
+					delete(recorded, ((henv.ID() + "|") + c))
+				}
+				for _, c := range m.Channels {
+					_ = c
+					recorded[((henv.ID() + "|") + c)] = struct{}{}
+				}
+			}),
+			runtime.Seen("ConnState", nil, func(hreport *runtime.Report, m *ircv1.DeleteConn, henv runtime.Envelope) {
+				for _, c := range written[henv.ID()] {
+					_ = c
+					delete(recorded, ((henv.ID() + "|") + c))
+				}
+				delete(written, henv.ID())
+			}),
+		},
+		End: []runtime.Ended{
+			runtime.Ending(nil, func(hreport *runtime.Report) {
+				for _, k := range runtime.Domain(runtime.Without(listed, recorded)) {
+					_ = k
+					hreport.Violated(("a ghost: a channel lists a member its connection does not: " + k))
+				}
+				for _, k := range runtime.Domain(runtime.Without(recorded, listed)) {
+					_ = k
+					hreport.Violated(("missing: a connection lists a channel that does not list it: " + k))
+				}
+			}),
+		},
+		Left: []runtime.Saw{},
+	}
+}

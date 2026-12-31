@@ -30,7 +30,7 @@ handed, is the last section.
 - **Awkward case, harvest.** Without `if`, a local or a helper, "forget this connection in every
   channel" is a loop over `domain(members)` with an unconditional remove, and "failed" is
   repeated across four handlers where a group over differently named ids would do. The
-  property is stated as counts and set removal, because a loop cannot filter.
+  property is stated as counts and set removal, because a loop could not then filter or take a difference.
 
 ## P8 `RegistrationGate`
 - **Established.** It follows each connection's registration from what its `Connection` is
@@ -84,6 +84,30 @@ registering), 30 seeds per lane, checked by all four properties.
 - **Preconditions.** P3's `End` assumes no member's connection ends and no channel is lost
   between the Say and its Raw. Both properties assume each sender's texts are unique.
 - **P4 scope.** Per sender, channel and recipient. It says nothing of the order between channels.
+
+## P2 as a holly property (leg 9 follow-up)
+- **Question.** Can membership agreement, which the Go test checks by a probe, be a Property?
+  The probe joins every live channel to read its members and scans ConnState, so it changes
+  the system and has to be the last thing a test does.
+- **Built.** `MembershipAgrees` keeps what the channels hold (a Join adds, and a Part, Left,
+  MemberDown or Withdraw removes) and what ConnState holds (a ConnRecord replaces a connection's
+  channels, a DeleteConn drops them), each from what it was told, and at the end of the run
+  reports a ghost (listed by the channel, not by the connection) or a missing (the reverse).
+  It reads no state and changes nothing, so it can run in every lane, on any run.
+- **Language.** It needed the difference of two sets. holly now has `a \ b` (TLA+'s set
+  difference, a new set; both sides must be sets of one type), so the ghosts are
+  `k \in domain(listed \ recorded) { ... }` and the missing the mirror. The first form tried was
+  a condition on the loop, `x \in xs when cond { ... }`, which runs the body for the elements that
+  meet `cond`; it stays, and P2 does not use it. Neither is an `if`: there is still no
+  conditional statement.
+- **Held.** To hand traces for each way it can break (`TestMembershipAgreesSeesWhatBreaksIt`),
+  and over the lossy join scenario beside the Go probe: the two say the same on each of 100
+  seeds at 0 and 20% loss (0 and 4 fail), and on every other test that used the probe
+  (`bothAgree`). Over the reliable lanes it holds in every seed.
+- **Costs.** It claims agreement for a run where no channel instance is lost, as P3 does: a channel
+  that restarted has forgotten what the property still remembers, which the probe, reading the
+  state, would see. It follows ConnState by conn id and the channel by its folded key (which is what
+  Connection writes), so it assumes the two keep the same names.
 
 ## Set-aside messages (leg 9 follow-up)
 - **Question.** Should a Property see the step in which an actor sets a message aside?

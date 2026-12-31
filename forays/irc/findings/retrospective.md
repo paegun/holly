@@ -123,7 +123,7 @@ either way. Three small string externs remain and none grew in four legs.
 - **Established:** a harness that is a client sees what the tap cannot (`wire`; properties.md). It
   flags the messages the network loses before their channel, which P3 never owed, and faults put in
   the Codec after the tap, 
-- **Not built:** P7 on the wire, P6, P9 and P10 as holly properties, and P2 as a holly property.
+- **Not built:** P7 on the wire, P6, P9 and P10 as holly properties.
 
 ## 6. Limits and tradeoffs
 - **Fan-out is the cost and placement cannot remove it.** One hot channel is one key and so
@@ -180,5 +180,4 @@ Questions and considerations, not rankings.
    deliveries; inline.md). Latency in a real deployment, which only a second host could show.
 2. Faults in the driver and the network below the Codec, held to the wire properties, and P7 on the wire.
 3. Whether groups should be shared between files (the `SetAside` group in `properties.holly` repeats `Held`).
-4. P2 as a holly property.
-5. A second, different application, to test whether the archetype set generalizes.
+4. A second, different application, to test whether the archetype set generalizes.

@@ -340,7 +340,7 @@ func leaveAtOnce(t *testing.T, seed uint64, cfg netsim.Config) (overtaken, ghost
 	if left := connectionEnds(c.sim, "n0.c1"); len(left) != 0 {
 		t.Errorf("seed %d, reorder=%v: P5 %v", seed, cfg.Reorder, left)
 	}
-	if g, m := membershipAgrees(c.sim); len(g)+len(m) != 0 {
+	if g, m := bothAgree(t, c.sim); len(g)+len(m) != 0 {
 		t.Errorf("seed %d, reorder=%v: P2 ghosts %v, missing %v", seed, cfg.Reorder, g, m)
 	}
 	return overtaken, strings.Contains(names, "ghost"), names
@@ -362,7 +362,7 @@ func TestADepartureNeverOvertakesTheJoinItFollows(t *testing.T) {
 // network from the moment after registration, and an observer on n1 join afterwards. It
 // reports what became of it: whether the client was told it had joined, whether the observer
 // was told of the departed client, and whether instances were left once nothing could run.
-func lossyJoin(t *testing.T, seed uint64, loss float64, reliable bool, shape netsim.Config, lost *int) (joined, ghost bool, left, ghosts, missing, unreleased []string) {
+func lossyJoin(t *testing.T, seed uint64, loss float64, reliable bool, shape netsim.Config, lost *int) (joined, ghost bool, left, ghosts, missing, unreleased []string, agrees error) {
 	t.Helper()
 	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
 	c.network(t, netsim.Config{Loss: loss, Dup: dupOf(loss, reliable), Seed: seed, Reliable: reliable, Window: shape.Window, Rate: shape.Rate, Queue: shape.Queue, Path: shape.Path})
@@ -395,11 +395,13 @@ func lossyJoin(t *testing.T, seed uint64, loss float64, reliable bool, shape net
 	c.lapse(t, 6*time.Second)
 	c.lapse(t, 6*time.Second)
 	unreleased = connectionEnds(c.sim, "n0.c1")
+	// The property reads the trace, so it is asked first: the probe below changes the channels.
+	agrees = runtime.Check(c.sim.Trace, irc.MembershipAgrees)
 	ghosts, missing = membershipAgrees(c.sim)
 	if lost != nil {
 		*lost, _ = c.sim.Sys.Faults()
 	}
-	return joined, ghost, left, ghosts, missing, unreleased
+	return joined, ghost, left, ghosts, missing, unreleased, agrees
 }
 
 // TestProbeWhatALossyNetworkDoesToAJoinAndALeave is a probe, not a guarantee: the application
@@ -410,11 +412,17 @@ func TestProbeWhatALossyNetworkDoesToAJoinAndALeave(t *testing.T) {
 	const seeds = 100
 	for _, loss := range []float64{0, 0.2} {
 		outcomes := map[string]int{}
-		violated, unended := 0, 0
+		violated, unended, byProperty := 0, 0, 0
 		for seed := uint64(0); seed < seeds; seed++ {
-			joined, ghost, left, ghosts, missing, unreleased := lossyJoin(t, seed, loss, false, netsim.Config{}, nil)
+			joined, ghost, left, ghosts, missing, unreleased, agrees := lossyJoin(t, seed, loss, false, netsim.Config{}, nil)
 			if len(ghosts)+len(missing) != 0 {
 				violated++
+			}
+			if (agrees != nil) != (len(ghosts)+len(missing) != 0) {
+				t.Errorf("loss %.1f, seed %d: the probe says ghosts=%v missing=%v and the property says %v", loss, seed, ghosts, missing, agrees)
+			}
+			if agrees != nil {
+				byProperty++
 			}
 			if len(unreleased) != 0 {
 				unended++
@@ -429,7 +437,7 @@ func TestProbeWhatALossyNetworkDoesToAJoinAndALeave(t *testing.T) {
 		for _, k := range sortedKeys2(outcomes) {
 			t.Logf("loss %.1f: %3d of %d  %s", loss, outcomes[k], seeds, k)
 		}
-		t.Logf("loss %.1f: P2 (membership agreement) fails in %d of %d seeds", loss, violated, seeds)
+		t.Logf("loss %.1f: P2 (membership agreement) fails in %d of %d seeds, and the holly property in %d", loss, violated, seeds, byProperty)
 		t.Logf("loss %.1f: P5 (release on disconnect) fails in %d of %d seeds", loss, unended, seeds)
 		if unended != 0 {
 			t.Errorf("loss %.1f: P5 fails in %d seeds, though a closing connection gives up on a join after a deadline", loss, unended)
@@ -486,7 +494,7 @@ func dupSession(t *testing.T, seed uint64, reliable bool) (a, b []string, ghosts
 		}
 	}
 	unreleased = connectionEnds(c.sim, "n0.c1")
-	ghosts, missing = membershipAgrees(c.sim)
+	ghosts, missing = bothAgree(t, c.sim)
 	return a, b, ghosts, missing, unreleased
 }
 
@@ -524,8 +532,11 @@ func TestAStreamClosesTheGapsALossyNetworkOpens(t *testing.T) {
 		window := fmt.Sprintf("window %d rate %v queue %d", shape.Window, shape.Rate, shape.Queue)
 		for seed := uint64(0); seed < seeds; seed++ {
 			var lost int
-			joined, ghost, left, ghosts, missing, unreleased := lossyJoin(t, seed, 0.2, true, shape, &lost)
+			joined, ghost, left, ghosts, missing, unreleased, agrees := lossyJoin(t, seed, 0.2, true, shape, &lost)
 			losses += lost
+			if agrees != nil {
+				t.Errorf("seed %d, %s, lossy and reliable: %v", seed, window, agrees)
+			}
 			if !joined || ghost || len(left) != 2 || len(ghosts)+len(missing)+len(unreleased) != 0 {
 				t.Errorf("seed %d, %s, lossy and reliable: joined=%v ghost=%v left=%v P2 ghosts=%v missing=%v P5 %v", seed, window, joined, ghost, left, ghosts, missing, unreleased)
 			}
@@ -612,7 +623,7 @@ func TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost(t *testing
 				t.Errorf("message %d: the observer was told of a member that had gone: %q", nth, l)
 			}
 		}
-		if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
+		if ghosts, missing := bothAgree(t, c.sim); len(ghosts)+len(missing) != 0 {
 			t.Errorf("message %d: P2: ghosts %v, missing %v", nth, ghosts, missing)
 		}
 	}
@@ -664,7 +675,7 @@ func TestAJoinThatTheNetworkLosesIsSentAgain(t *testing.T) {
 		if told != 1 {
 			t.Errorf("message %d: the client was told it joined %d times, want once", nth, told)
 		}
-		if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
+		if ghosts, missing := bothAgree(t, c.sim); len(ghosts)+len(missing) != 0 {
 			t.Errorf("message %d: P2: ghosts %v, missing %v", nth, ghosts, missing)
 		}
 	}
@@ -725,7 +736,7 @@ func TestAJoinAcrossAPartitionIsGivenUpAndWhatTheHealDeliversIsUndone(t *testing
 		}
 		heal()
 		c.pass(t, 2*time.Second, 100*time.Millisecond)
-		if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
+		if ghosts, missing := bothAgree(t, c.sim); len(ghosts)+len(missing) != 0 {
 			t.Errorf("tries %d path=%v: P2 after the heal: ghosts %v, missing %v", tries, tc.path, ghosts, missing)
 		}
 		joins, parts := 0, 0

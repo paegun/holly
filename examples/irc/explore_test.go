@@ -146,6 +146,18 @@ func membershipAgrees(s *runtime.Sim) (ghosts, missing []string) {
 	return ghosts, missing
 }
 
+// bothAgree is membershipAgrees, and the holly property MembershipAgrees over the same run, which
+// must say the same: it reads what was handled, and the probe reads what the channels hold.
+func bothAgree(t *testing.T, s *runtime.Sim) (ghosts, missing []string) {
+	t.Helper()
+	agrees := runtime.Check(s.Trace, irc.MembershipAgrees)
+	ghosts, missing = membershipAgrees(s)
+	if (agrees != nil) != (len(ghosts)+len(missing) != 0) {
+		t.Errorf("the probe says ghosts=%v missing=%v and the property says %v", ghosts, missing, agrees)
+	}
+	return ghosts, missing
+}
+
 // connectionEnds is P5, release on disconnect, for one connection whose client has closed its
 // socket: once nothing can run, the connection is not a live actor and ConnState holds no record
 // of it. (The socket is not asked: the client closed it, so the driver has it closed already.)

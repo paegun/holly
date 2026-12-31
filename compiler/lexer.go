@@ -37,7 +37,7 @@ type Error struct {
 func (e *Error) Error() string { return fmt.Sprintf("%s:%s: %s", e.File, e.Pos, e.Msg) }
 
 // symbols, longest first.
-var symbols = []string{`\/=`, `/\=`, `\notin`, `\in`, `#[]`, `!=`, `+=`, `-=`, `->`, `>=`, `<=`, `>`, `<`, `+`, `-`, `|`, `{`, `}`, `(`, `)`, `[`, `]`, `,`, `:`, `;`, `.`, `/`, `!`, `=`, `#`}
+var symbols = []string{`\/=`, `/\=`, `\notin`, `\in`, `#[]`, `!=`, `+=`, `-=`, `->`, `>=`, `<=`, `>`, `<`, `+`, `-`, `|`, `{`, `}`, `(`, `)`, `[`, `]`, `,`, `:`, `;`, `.`, `/`, `!`, `=`, `#`, `\`}
 
 func lex(file, src string) ([]token, error) {
 	var toks []token

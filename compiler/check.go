@@ -416,6 +416,12 @@ func (c *checker) binary(e *binaryExpr) *typ {
 			c.fail(e.p, "%s needs numbers (or strings for +), found %s", e.op, lt)
 		}
 		return lt
+	case `\`:
+		c.unify(e.p, lt, rt, "set difference")
+		if lt.find().k != kSet {
+			c.fail(e.p, `\ is the difference of two sets, found %s`, lt)
+		}
+		return lt
 	case `\in`, `\notin`:
 		switch r := rt.find(); r.k {
 		case kSet, kMap, kList:
@@ -558,6 +564,9 @@ func (c *checker) stmt(s stmt) {
 			c.fail(s.p, "loop variable %s shadows another name", s.varName)
 		}
 		c.locals[s.varName] = it.a
+		if s.guard != nil {
+			c.unify(s.guard.position(), c.expr(s.guard), tBool, "loop guard")
+		}
 		for _, b := range s.body {
 			c.stmt(b)
 		}

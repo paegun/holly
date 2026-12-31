@@ -180,6 +180,8 @@ func (e *emitter) binary(x *binaryExpr) string {
 		return "(" + l + " " + x.op + " " + r + ")"
 	case "!=":
 		return "(" + l + " != " + r + ")"
+	case `\`:
+		return "runtime.Without(" + l + ", " + r + ")"
 	case `\in`, `\notin`:
 		fn := "runtime.Has"
 		if e.ck.types[x.r].find().k == kList {
@@ -278,6 +280,9 @@ func (e *emitter) stmt(s stmt) {
 	case *forStmt:
 		v := ident(s.varName)
 		e.p("for _, %s := range %s {\n_ = %s\n", v, e.expr(s.iter), v)
+		if s.guard != nil {
+			e.p("if !(%s) {\ncontinue\n}\n", e.expr(s.guard))
+		}
 		for _, b := range s.body {
 			e.stmt(b)
 		}

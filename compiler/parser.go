@@ -640,7 +640,12 @@ func (p *parser) stmt() stmt {
 		}
 		p.next()
 		iter := p.postfix()
-		return &forStmt{varName: id.name, iter: iter, body: p.block(), p: start.pos}
+		var guard expr
+		if p.isWord("when") {
+			p.next()
+			guard = p.expr()
+		}
+		return &forStmt{varName: id.name, iter: iter, guard: guard, body: p.block(), p: start.pos}
 	}
 	if t.kind == tkSym {
 		switch t.text {
@@ -741,7 +746,7 @@ func (p *parser) cmp() expr {
 
 func (p *parser) add() expr {
 	l := p.unary()
-	for p.isSym("+") || p.isSym("-") {
+	for p.isSym("+") || p.isSym("-") || p.isSym(`\`) {
 		t := p.next()
 		l = &binaryExpr{op: t.text, l: l, r: p.unary(), p: t.pos}
 	}

@@ -297,6 +297,18 @@ func Domain[K cmp.Ordered, V any](m map[K]V) []K {
 	return out
 }
 
+// Without returns a new set of the elements of a that are not in b. Compiled holly uses it for
+// `a \ b`.
+func Without[K comparable](a, b map[K]struct{}) map[K]struct{} {
+	out := make(map[K]struct{}, len(a))
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			out[k] = struct{}{}
+		}
+	}
+	return out
+}
+
 // Contains reports whether x is an element of l. Compiled holly uses it for `x \in list`.
 func Contains[T comparable](l []T, x T) bool {
 	for _, y := range l {

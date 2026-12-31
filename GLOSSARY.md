@@ -135,6 +135,8 @@ Open: starvation if timeouts are continuously due.
 | `extern actor X` | X is an actor the Go side spawns (a driver, a codec); `uses X` may name it. Its messages are not checked. |
 | `(_ : Init) { }` | State initialisation handler. |
 | `(env : Init) { }` | Init that reads its configuration: `env` is a `map[string]string` given at spawn, like twelve-factor environment variables (`env["PING_PERIOD"]`). Richer only if proven necessary. |
+| `a \ b` | Set difference: a new set of what is in `a` and not in `b`; both must be sets of one type. Same precedence as `+`. |
+| `x \in xs when cond { }` | Loop that runs its body only for elements meeting `cond`. |
 | `(m : T) when guard { }` | Handler with guard; first match wins. |
 | `(m : T) with x = expr when guard { }` | Binds `x` for the guard and body. Re-evaluated for every message in both, so it must be side-effect free. Confirmed. |
 | `(m : Group) { }` | **[interim]** `group G = A \| B` expands to one handler per member. An artifact of a singleton keyed by id; not expected to survive. |

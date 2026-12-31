@@ -122,3 +122,43 @@ func TestNothingLeftSetAsideOnTheServer(t *testing.T) {
 	}
 	t.Logf("%d of %d seeds strand a connection's messages with a mute registry; the other four properties hold in all", stranded, seeds)
 }
+
+func TestMembershipAgreesSeesWhatBreaksIt(t *testing.T) {
+	join := func(conn string) runtime.Delivery {
+		return delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: conn, Nick: conn})
+	}
+	record := func(conn string, channels ...string) runtime.Delivery {
+		return delivered("ConnState", conn, &ircv1.ConnRecord{Nick: conn, Channels: channels})
+	}
+	forget := func(conn string) runtime.Delivery { return delivered("ConnState", conn, &ircv1.DeleteConn{}) }
+	leaves := func(m runtime.Message) runtime.Delivery { return delivered("Channels##ch", "#ch", m) }
+	cases := []struct {
+		name  string
+		trace []runtime.Delivery
+		want  string
+	}{
+		{"nothing", nil, ""},
+		{"joined and recorded", []runtime.Delivery{join("c1"), record("c1", "#ch")}, ""},
+		{"recorded first", []runtime.Delivery{record("c1", "#ch"), join("c1")}, ""},
+		{"a member its connection does not list", []runtime.Delivery{join("c1")}, "a ghost: a channel lists a member its connection does not: c1|#ch"},
+		{"a channel the connection lists and the channel does not", []runtime.Delivery{record("c1", "#ch")}, "missing: a connection lists a channel that does not list it: c1|#ch"},
+		{"parted and recorded", []runtime.Delivery{join("c1"), record("c1", "#ch"), leaves(&ircv1.Part{ConnId: "c1"}), record("c1")}, ""},
+		{"parted, the record not written", []runtime.Delivery{join("c1"), record("c1", "#ch"), leaves(&ircv1.Part{ConnId: "c1"})}, "missing"},
+		{"the record written, the part lost", []runtime.Delivery{join("c1"), record("c1", "#ch"), record("c1")}, "a ghost"},
+		{"left by its departure and deleted", []runtime.Delivery{join("c1"), record("c1", "#ch"), leaves(&ircv1.Left{ConnId: "c1"}), forget("c1")}, ""},
+		{"deleted, still listed", []runtime.Delivery{join("c1"), record("c1", "#ch"), forget("c1")}, "a ghost"},
+		{"a member that went down", []runtime.Delivery{join("c1"), record("c1", "#ch"), leaves(&ircv1.MemberDown{ConnId: "c1"}), forget("c1")}, ""},
+		{"withdrawn", []runtime.Delivery{join("c1"), record("c1", "#ch"), leaves(&ircv1.Withdraw{ConnId: "c1"}), record("c1")}, ""},
+		{"two connections, one ghost", []runtime.Delivery{join("c1"), join("c2"), record("c1", "#ch")}, "c2|#ch"},
+		{"a record replaces the last", []runtime.Delivery{join("c1"), record("c1", "#a"), record("c1", "#ch")}, ""},
+	}
+	for _, c := range cases {
+		err := runtime.Check(c.trace, irc.MembershipAgrees)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: got %v, want a violation with %q", c.name, err, c.want)
+		}
+	}
+}

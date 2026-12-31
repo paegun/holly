@@ -1049,3 +1049,41 @@ func TestCompileRejectsAHandlerThatCanNeverRun(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileLoopFilterRunsTheBodyForWhatMeetsIt(t *testing.T) {
+	body := func(guard string) string {
+		return "actor A {\n(_ : Init) { seen = [] }\n(m : CmdQuit) {\nx \\in [m.reason] " + guard + " { seen += x }\n}\n}"
+	}
+	out, err := Compile("a.holly", header+body("when x != \"\""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "continue") {
+		t.Errorf("a loop with a filter should skip the elements that fail it:\n%s", out)
+	}
+	if _, err := Compile("a.holly", header+body("when x")); err == nil || !strings.Contains(err.Error(), "loop guard") {
+		t.Errorf("a loop filter that is not a bool should be rejected, got %v", err)
+	}
+	if _, err := Compile("a.holly", header+body("")); err != nil {
+		t.Errorf("a loop with no filter: %v", err)
+	}
+}
+
+func TestCompileSetDifference(t *testing.T) {
+	ok := "actor A {\n(_ : Init) { a = {}\nb = {}\nseen = [] }\n(m : CmdQuit) {\na \\/= m.reason\nx \\in domain(a \\ b) { seen += x }\n}\n}"
+	out, err := Compile("a.holly", header+ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "runtime.Domain(runtime.Without(") {
+		t.Errorf("a difference of sets should be emitted as runtime.Without:\n%s", out)
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"lists", "actor A {\n(m : CmdQuit) with d = [m.reason] \\ [m.reason] { }\n}", "difference of two sets"},
+		{"unlike elements", "actor A {\n(_ : Init) { a = {}\nb = {} }\n(m : CmdQuit) { a \\/= m.reason\nb \\/= 1\nx \\in domain(a \\ b) { } }\n}", "set difference"},
+	} {
+		if _, err := Compile("a.holly", header+c.body); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want an error with %q", c.name, err, c.want)
+		}
+	}
+}

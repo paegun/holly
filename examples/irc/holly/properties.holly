@@ -282,3 +282,66 @@ actor NothingLeftSetAside : Property {
         violated m.id + " was set aside and never handed over again"
     }
 }
+
+// P2: a connection is in a channel if and only if the channel is in what ConnState keeps of that
+// connection. The channels hold their members, and the store holds the channels of each
+// connection, each told as it changes, so the property keeps both from what each was told: a
+// Join adds a member and a Part, Left, MemberDown or Withdraw removes one, and a ConnRecord
+// replaces the channels of its connection and a DeleteConn drops them. What the two disagree on
+// at the end of the run is a "ghost" (the channel lists a member its connection does not) or
+// "missing" (the connection lists a channel that does not list it).
+//
+// It reads no state and changes nothing: it is told what was handled. It claims agreement for a
+// run where no channel instance is lost, as P3 does, since a channel that is restarted has
+// forgotten what it was told and the property has not.
+actor MembershipAgrees : Property {
+    uses Channels
+    uses ConnState
+
+    (_ : Init) {
+        listed = {}    // "conn|channel" for each member the channels hold
+        recorded = {}  // "conn|channel" for each channel the store holds of a connection
+        written = #[]  // connection id to the channels of its last record
+    }
+
+    (m : Join) at Channels {
+        listed \/= m.conn_id + "|" + m.id
+    }
+    (m : Part) at Channels {
+        listed -= m.conn_id + "|" + m.id
+    }
+    (m : Left) at Channels {
+        listed -= m.conn_id + "|" + m.id
+    }
+    (m : MemberDown) at Channels {
+        listed -= m.conn_id + "|" + m.id
+    }
+    (m : Withdraw) at Channels {
+        listed -= m.conn_id + "|" + m.id
+    }
+
+    (m : ConnRecord) at ConnState with before = written[m.id] {
+        written[m.id] = m.channels
+        c \in before {
+            recorded -= m.id + "|" + c
+        }
+        c \in m.channels {
+            recorded \/= m.id + "|" + c
+        }
+    }
+    (m : DeleteConn) at ConnState {
+        c \in written[m.id] {
+            recorded -= m.id + "|" + c
+        }
+        written -= m.id
+    }
+
+    (_ : End) {
+        k \in domain(listed \ recorded) {
+            violated "a ghost: a channel lists a member its connection does not: " + k
+        }
+        k \in domain(recorded \ listed) {
+            violated "missing: a connection lists a channel that does not list it: " + k
+        }
+    }
+}
