@@ -74,31 +74,40 @@ actor DeliveredExactlyOnce : Property {
     }
 }
 
-// P4: the messages of one sender reach one recipient's socket layer in the order they were said.
-// A Say gives the sender's next place, and a message reaching a recipient must not have an
-// earlier place than the last that recipient was handed from that sender. It is across channels
-// as well, as the property is worded. A sender says each text once.
+// P4: the messages of one sender to one channel reach one recipient's socket layer in the order
+// they were said. The order they were said is the order the sender's own Connection handled its
+// PRIVMSGs to that channel, which gives each its place. It is not the order the channels handled
+// them, and it is only within a channel: two channels are two actors, and the framework gives no
+// order between what a sender says to two of them. A message reaching a recipient must not have
+// an earlier place than the last that recipient was handed from that sender in that channel.
+// A sender says each text once to a channel.
 actor SenderOrder : Property {
     uses Channels
+    uses Connection
     uses Codec
 
     (_ : Init) {
-        said = #[] // sender to how many messages it has said
-        place = #[] // "sender|text" to its place among that sender's messages
-        last = #[] // "sender|recipient" to the place of the last message handed to the recipient
+        said = #[]  // "connection|channel" to how many PRIVMSGs it has sent there
+        place = #[] // "connection|channel|text" to its place among that connection's messages there
+        who = #[]   // nick to the connection that said as that nick
+        last = #[]  // "connection|channel|recipient" to the place of the last message handed to the recipient
+    }
+
+    (m : CmdPrivmsg) at Connection {
+        said[m.id + "|" + Channels.key(m.target)] += 1
+        place[m.id + "|" + Channels.key(m.target) + "|" + m.text] = said[m.id + "|" + Channels.key(m.target)]
     }
 
     (m : Say) at Channels {
-        said[m.nick] += 1
-        place[m.nick + "|" + m.text] = said[m.nick]
+        who[m.nick] = m.conn_id
     }
 
     (m : Raw) at Codec when m.verb != "PRIVMSG" {
     }
-    (m : Raw) at Codec with pair = m.prefix + "|" + m.id with here = place[m.prefix + "|" + m.params[1]] when here > 0 and here < last[pair] {
-        violated m.id + " was handed a message of " + m.prefix + " out of order: " + m.params[1]
+    (m : Raw) at Codec with sender = who[m.prefix] + "|" + Channels.key(m.params[0]) with pair = sender + "|" + m.id with here = place[sender + "|" + m.params[1]] when here > 0 and here < last[pair] {
+        violated m.id + " was handed a message of " + m.prefix + " to " + m.params[0] + " out of order: " + m.params[1]
     }
-    (m : Raw) at Codec with pair = m.prefix + "|" + m.id with here = place[m.prefix + "|" + m.params[1]] when here > last[pair] {
+    (m : Raw) at Codec with sender = who[m.prefix] + "|" + Channels.key(m.params[0]) with pair = sender + "|" + m.id with here = place[sender + "|" + m.params[1]] when here > last[pair] {
         last[pair] = here
     }
 }

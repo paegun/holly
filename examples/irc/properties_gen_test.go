@@ -97,6 +97,7 @@ func SenderOrder() runtime.Property {
 	var (
 		said  map[string]int
 		place map[string]int
+		who   map[string]string
 		last  map[string]int
 	)
 	{
@@ -104,41 +105,53 @@ func SenderOrder() runtime.Property {
 		_ = henv
 		said = map[string]int{}
 		place = map[string]int{}
+		who = map[string]string{}
 		last = map[string]int{}
 	}
 	return runtime.Property{
 		Name:    "SenderOrder",
-		Watches: []runtime.Addr{"Channels", "Codec"},
+		Watches: []runtime.Addr{"Channels", "Connection", "Codec"},
 		Handlers: []runtime.Saw{
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
+				said[((henv.ID() + "|") + casemap_rfc2812(m.Target))] += 1
+				place[((((henv.ID() + "|") + casemap_rfc2812(m.Target)) + "|") + m.Text)] = said[((henv.ID() + "|") + casemap_rfc2812(m.Target))]
+			}),
 			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Say, henv runtime.Envelope) {
-				said[m.Nick] += 1
-				place[((m.Nick + "|") + m.Text)] = said[m.Nick]
+				who[m.Nick] = m.ConnId
 			}),
 			runtime.Seen("Codec", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (m.Verb != "PRIVMSG") }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
 			}),
 			runtime.Seen("Codec", func(m *ircv1.Raw, henv runtime.Envelope) bool {
-				pair := ((m.Prefix + "|") + henv.ID())
+				sender := ((who[m.Prefix] + "|") + casemap_rfc2812(runtime.At(m.Params, 0)))
+				_ = sender
+				pair := ((sender + "|") + henv.ID())
 				_ = pair
-				here := place[((m.Prefix + "|") + runtime.At(m.Params, 1))]
+				here := place[((sender + "|") + runtime.At(m.Params, 1))]
 				_ = here
 				return ((here > 0) && (here < last[pair]))
 			}, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
-				pair := ((m.Prefix + "|") + henv.ID())
+				sender := ((who[m.Prefix] + "|") + casemap_rfc2812(runtime.At(m.Params, 0)))
+				_ = sender
+				pair := ((sender + "|") + henv.ID())
 				_ = pair
-				here := place[((m.Prefix + "|") + runtime.At(m.Params, 1))]
+				here := place[((sender + "|") + runtime.At(m.Params, 1))]
 				_ = here
-				hreport.Violated(((((henv.ID() + " was handed a message of ") + m.Prefix) + " out of order: ") + runtime.At(m.Params, 1)))
+				hreport.Violated(((((((henv.ID() + " was handed a message of ") + m.Prefix) + " to ") + runtime.At(m.Params, 0)) + " out of order: ") + runtime.At(m.Params, 1)))
 			}),
 			runtime.Seen("Codec", func(m *ircv1.Raw, henv runtime.Envelope) bool {
-				pair := ((m.Prefix + "|") + henv.ID())
+				sender := ((who[m.Prefix] + "|") + casemap_rfc2812(runtime.At(m.Params, 0)))
+				_ = sender
+				pair := ((sender + "|") + henv.ID())
 				_ = pair
-				here := place[((m.Prefix + "|") + runtime.At(m.Params, 1))]
+				here := place[((sender + "|") + runtime.At(m.Params, 1))]
 				_ = here
 				return (here > last[pair])
 			}, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
-				pair := ((m.Prefix + "|") + henv.ID())
+				sender := ((who[m.Prefix] + "|") + casemap_rfc2812(runtime.At(m.Params, 0)))
+				_ = sender
+				pair := ((sender + "|") + henv.ID())
 				_ = pair
-				here := place[((m.Prefix + "|") + runtime.At(m.Params, 1))]
+				here := place[((sender + "|") + runtime.At(m.Params, 1))]
 				_ = here
 				last[pair] = here
 			}),

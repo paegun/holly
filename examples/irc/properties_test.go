@@ -66,9 +66,22 @@ func TestDeliveredExactlyOnceSeesWhatBreaksIt(t *testing.T) {
 	}
 }
 
+// sends is the PRIVMSG a connection handled, which gives a message its place among its sender's.
+func sends(conn, text string) runtime.Delivery {
+	return delivered("Connection#"+conn, conn, &ircv1.CmdPrivmsg{Target: "#ch", Text: text})
+}
+
+func sendsTo(conn, channel, text string) runtime.Delivery {
+	return delivered("Connection#"+conn, conn, &ircv1.CmdPrivmsg{Target: channel, Text: text})
+}
+
+func reachesIn(conn, from, channel, text string) runtime.Delivery {
+	return delivered("Codec", conn, &ircv1.Raw{Prefix: from, Verb: "PRIVMSG", Params: []string{channel, text}})
+}
+
 func TestSenderOrderSeesWhatBreaksIt(t *testing.T) {
 	ab := []runtime.Delivery{joins("c1", "a"), joins("c2", "b"), joins("c3", "c")}
-	said := cat(ab, says("c1", "a", "one"), says("c1", "a", "two"), says("c3", "c", "x"))
+	said := cat(ab, sends("c1", "one"), sends("c1", "two"), sends("c3", "x"), says("c1", "a", "one"), says("c1", "a", "two"), says("c3", "c", "x"))
 	cases := []struct {
 		name  string
 		trace []runtime.Delivery
@@ -79,6 +92,10 @@ func TestSenderOrderSeesWhatBreaksIt(t *testing.T) {
 		{"senders in any order to each recipient", cat(said, reaches("c2", "c", "x"), reaches("c2", "a", "one"), reaches("c3", "a", "one")), ""},
 		{"out of order", cat(said, reaches("c2", "a", "two"), reaches("c2", "a", "one")), "out of order"},
 		{"out of order for one of two recipients", cat(said, reaches("c2", "a", "one"), reaches("c2", "a", "two"), reaches("c3", "a", "two"), reaches("c3", "a", "one")), "c3 was handed"},
+		{"said in one order and handled by the channels in the other", cat(ab, sends("c1", "one"), sends("c1", "two"), says("c1", "a", "two"), says("c1", "a", "one"), reaches("c2", "a", "two"), reaches("c2", "a", "one")), "out of order"},
+		{"to two channels, in either order: P4 is within a channel", cat(ab, sendsTo("c1", "#x", "one"), sendsTo("c1", "#y", "two"), says("c1", "a", "two"), says("c1", "a", "one"), reachesIn("c2", "a", "#Y", "two"), reachesIn("c2", "a", "#X", "one")), ""},
+		{"to two channels, each in order", cat(ab, sendsTo("c1", "#x", "one"), sendsTo("c1", "#x", "uno"), sendsTo("c1", "#y", "two"), says("c1", "a", "two"), reachesIn("c2", "a", "#y", "two"), reachesIn("c2", "a", "#x", "one"), reachesIn("c2", "a", "#X", "uno")), ""},
+		{"to two channels, one out of order", cat(ab, sendsTo("c1", "#x", "one"), sendsTo("c1", "#x", "uno"), sendsTo("c1", "#y", "two"), says("c1", "a", "two"), reachesIn("c2", "a", "#x", "uno"), reachesIn("c2", "a", "#y", "two"), reachesIn("c2", "a", "#x", "one")), "out of order"},
 		{"a text that was never said is not its concern", cat(said, reaches("c2", "a", "two"), reaches("c2", "a", "ghost"), reaches("c2", "a", "two")), ""},
 	}
 	for _, c := range cases {

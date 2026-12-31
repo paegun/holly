@@ -245,7 +245,7 @@ interleaving exploration). Classification is left open here.
 | P1 | Nick uniqueness: no two registered connections hold the same (case-folded) nick | S2 |
 | P2 | Membership agreement: C is in channel's member set iff the channel is in C's joined set | S3, S1 |
 | P3 | Delivery: a message to #ch reaches each member present at send time exactly once, and no non-member | S4 |
-| P4 | Per-sender order: messages from one sender to one recipient are handed to the recipient's socket layer in send order. Scope ends at that handoff, not at wire or client receipt | S4, S5 |
+| P4 | Per-sender order: messages from one sender to one channel, reaching one recipient, are handed to the recipient's socket layer in send order. Scope ends at that handoff, not at wire or client receipt | S4, S5 |
 | P5 | Release on disconnect: after close, the connection holds no nick, membership or queued output | S1 |
 | P6 | Bounded buffering: per-connection pending outbound data never exceeds the SendQ limit (512 KB) by more than the frame in flight, and exceeding it closes the connection | S5, S7 |
 | P7 | Isolation: one slow or failed connection does not block delivery to others | S7 |

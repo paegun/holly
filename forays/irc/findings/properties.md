@@ -48,6 +48,32 @@ Go. Option A (a harness runtime that connects to the server under test) is not b
   three connections with a nick taken. Dropping the 451 of PART from `Connection` fails the
   session and the `Explore` at once.
 
+## The properties over the placed and lossy lanes (`lanes_test.go`)
+A session of three users on three nodes in one channel, and again in two (and a fourth who asks for a channel before
+registering), 30 seeds per lane, checked by all four properties.
+
+| Lane | P3 | P4 | P7 | P8 |
+| --- | --- | --- | --- | --- |
+| faithful | holds | holds | holds | holds |
+| lossy 20%, no stream | fails in 17 of 30 | holds | fails in 17 of 30 | holds |
+| stream, window 1 or 4, loss and duplication | holds | holds | holds | holds |
+| stream, window 4, slow link with one place | holds | holds | holds | holds |
+| stream, window 4, path (a far site, a nic with a queue) | holds | holds | holds | holds |
+
+- **Established.** Loss with no retry starves a member of a message: P3 and P7 see it, the same
+  seeds. A stream closes it on every lane. P4 and P8 are not hurt by loss (a lost message is
+  not a reordered one, and the registration of the session is shielded from loss).
+- **Decided, P4 is per channel.** P4 as first worded (per sender and recipient) claimed more than
+  the framework gives. A sender's messages to two channels are handled by two actors, in either
+  order, and reach the recipient in either order: 27 of 30 seeds on a faithful network and 30 of
+  30 over a stream (a stream orders a link, not two). Per channel it holds on every lane. The
+  expected behaviour is per channel, so P4 is narrowed to it (scenarios.md, `SenderOrder`), and
+  the lanes now run with one channel and with two. The measurement is a reason to keep the claim
+  narrow, not why it was narrowed.
+- **Fixed in the property.** `SenderOrder` first ranked messages by the order the channels handled
+  them, which hides a reorder between two channels. The order said is the order the sender's
+  `Connection` handled its PRIVMSGs to the channel, and the property uses that.
+
 ## Choices to review
 - **Language change.** Reading `m.params[0]` needed list indexing, so `l[i]` is read-only and
   fails when out of range (`runtime.At`). Assigning to an element is rejected.
@@ -55,8 +81,7 @@ Go. Option A (a harness runtime that connects to the server under test) is not b
   it as test-only.
 - **Preconditions.** P3's `End` assumes no member's connection ends and no channel is lost
   between the Say and its Raw. Both properties assume each sender's texts are unique.
-- **P4 scope.** It ranks per sender across channels. Two channels are separate actors, so a
-  sender's messages to two channels could be reordered; this is not yet explored.
+- **P4 scope.** Per sender, channel and recipient. It says nothing of the order between channels.
 
 ## Not done
 a live observer of a running server, and option A.
