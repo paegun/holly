@@ -7,6 +7,7 @@ messages irc.v1
 // record is deleted by Connection when it closes, or by Departure when it crashed, and either
 // waits for the store's ConnDeleted and sends the delete again if the store loses it.
 actor ConnState : Store {
+    placement where spawned // its records are on this node's storage, so each node has its own
     value ConnRecord
     get GetConn
     missing ConnMissing

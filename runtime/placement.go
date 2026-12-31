@@ -149,21 +149,31 @@ type Hop struct{ From, To Addr }
 // work is", and it undercounts when a floating actor's message was itself sent by a
 // floating actor, or from outside any handler: those are counted as local.
 type Traffic struct {
-	mu     sync.Mutex
-	p      *Placement
-	keyed  func(base Addr) bool
-	pins   map[Addr]string
-	origin map[Addr]bool // actors placed by the node named in their key
-	lost   map[string]bool
-	float  map[Addr]bool // actors outside the placement, such as the network's
-	cur    string        // the node a floating actor's current handler is running on, if known
-	Local  int
-	Remote int
-	ByPair map[string]int // "Sender -> Receiver" by actor name, remote messages only
+	mu       sync.Mutex
+	p        *Placement
+	keyed    func(base Addr) bool
+	isLocal  func(addr Addr) bool // an actor that says `placement where spawned`
+	byOrigin func(base Addr) bool // a keyed actor, or a child of one, that says `placement with origin`
+	pins     map[Addr]string
+	origin   map[Addr]bool                            // actors placed by the node named in their key
+	home     map[Addr]func(key string) (string, bool) // actors placed by a rule of their own
+	lost     map[string]bool
+	float    map[Addr]bool // actors outside the placement, such as the network's
+	cur      string        // the node a floating actor's current handler is running on, if known
+	Local    int
+	Remote   int
+	ByPair   map[string]int // "Sender -> Receiver" by actor name, remote messages only
+	// ByNode counts every message, local or not, by the actor that receives it and the node it
+	// lives on ("NickRegistry@n0"). It is the load a placement puts on a node, where Remote is the
+	// cost of the distance. Only an actor whose node is known is counted.
+	ByNode map[string]int
 }
 
 // Pin fixes the node an unkeyed actor lives on, for example a socket driver.
 func (t *Traffic) Pin(addr Addr, node string) {
+	if t.isLocal(addr) {
+		panic(fmt.Sprintf("runtime: %s is placed where it was spawned, so it cannot be pinned to %s", addr, node))
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pins[addr] = node
@@ -183,14 +193,32 @@ func (t *Traffic) Origin(bases ...Addr) {
 	}
 }
 
+// Home places the instances of a keyed actor by a rule of its own, in place of the ring: f is
+// given the routing key of an instance, and says the node it lives on, or false to leave it to
+// the ring. It is how a placement other than by key is measured (an instance beside the most of
+// its peers, or every instance of an actor on one node).
+func (t *Traffic) Home(base Addr, f func(key string) (string, bool)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.home[base] = f
+}
+
 func (t *Traffic) fixed(a Addr) (string, bool) {
 	base, key, inst := strings.Cut(string(a), "#")
 	if t.float[Addr(base)] {
 		return "", false
 	}
-	if inst && t.origin[Addr(base)] {
-		node, _, ok := strings.Cut(key, ".")
-		return node, ok
+	if f := t.home[Addr(base)]; inst && f != nil {
+		if n, ok := f(key); ok {
+			return n, true
+		}
+	}
+	if inst && (t.origin[Addr(base)] || t.byOrigin(Addr(base))) {
+		if node, _, ok := strings.Cut(key, "."); ok {
+			return node, true
+		}
+		// A key with no node in it was not minted by a driver that names its node (a single
+		// server), so there is nothing to place it by but the ring.
 	}
 	if inst && t.keyed(Addr(base)) {
 		return t.p.Node(key), true
@@ -230,6 +258,9 @@ func (t *Traffic) observe(env Envelope) (from, to string, remote bool) {
 		from, fromKnown = t.cur, true
 	}
 	to, toKnown := t.fixed(rcv)
+	if toKnown {
+		t.ByNode[name(rcv)+"@"+to]++
+	}
 	if !fromKnown || !toKnown || from == to {
 		t.Local++
 		return "", "", false

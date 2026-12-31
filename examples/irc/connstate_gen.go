@@ -9,7 +9,7 @@ import (
 
 // ConnState is compiled from connstate.holly. It keeps ConnRecord by string key; its storage is memory unless given a backend.
 func ConnState(opts ...runtime.StoreOption) runtime.Actor {
-	return runtime.Store(runtime.StoreSpec{
+	store := runtime.Store(runtime.StoreSpec{
 		Value:   &ircv1.ConnRecord{},
 		Get:     &ircv1.GetConn{},
 		Missing: &ircv1.ConnMissing{},
@@ -22,4 +22,6 @@ func ConnState(opts ...runtime.StoreOption) runtime.Actor {
 			{Name: "by_channel", Field: "channels"},
 		},
 	}, opts...)
+	store.Local = true
+	return store
 }

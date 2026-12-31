@@ -198,6 +198,10 @@ with the same identifier are colocated. **Ring:** which node owns each partition
 consistent-hash ring, so a change of nodes moves only the partitions whose owner changed. The
 partition count and the hash (a name from a registry, default `fnv1a`) are chosen by the
 deployment in the environment, not in holly source. Changing either re-shards everything.
+The ring is the default and is not written. **`placement with origin`** names the exception: the
+actor (a Supervisor, whose children follow, or a keyed actor) lives on the node in its key
+(`node.rest`), where its socket was accepted. **`placement where spawned`** is for an actor with one
+instance and something that cannot move (a Store's storage): every node has its own.
 Stateless actors have no placement of their own: they run where their work is. In this
 repository placement is only simulated (`System.Place`, which counts messages that would cross
 nodes); nothing is sent between nodes.

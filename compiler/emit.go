@@ -338,7 +338,7 @@ func (e *emitter) supervisor(a *actor) {
 		return "runtime.Policy{}"
 	}
 	e.p("// %s is compiled from %s. It has one instance per key, which owns an instance of each child.\n", goName(a.path), e.src)
-	e.p("func %s() runtime.Keyed {\nreturn runtime.Supervisor(runtime.SupervisorSpec{\n", goName(a.path))
+	e.p("func %s() runtime.Keyed {\nk := runtime.Supervisor(runtime.SupervisorSpec{\n", goName(a.path))
 	e.p("Starts: runtime.Is[*%s],\nEntry: %q,\nChildren: []runtime.Child{\n", e.msgType(s.starts), s.entry)
 	for _, c := range s.children {
 		e.p("{Addr: %q, OnStop: %s, OnCrash: %s},\n", c.name, policy(c.onStop), policy(c.onCrash))
@@ -351,7 +351,11 @@ func (e *emitter) supervisor(a *actor) {
 		}
 		e.p("},\n")
 	}
-	e.p("})\n}\n")
+	e.p("})\n")
+	if a.origin {
+		e.p("k.Origin = true\n")
+	}
+	e.p("return k\n}\n")
 }
 
 // store emits a Store: a runtime.Store built from the declarations.
@@ -359,7 +363,7 @@ func (e *emitter) store(a *actor) {
 	s := a.store
 	fn := goName(a.path)
 	e.p("// %s is compiled from %s. It keeps %s by string key; its storage is memory unless given a backend.\n", fn, e.src, s.value)
-	e.p("func %s(opts ...runtime.StoreOption) runtime.Actor {\nreturn runtime.Store(runtime.StoreSpec{\n", fn)
+	e.p("func %s(opts ...runtime.StoreOption) runtime.Actor {\nstore := runtime.Store(runtime.StoreSpec{\n", fn)
 	e.p("Value: &%s{},\n", e.msgType(s.value))
 	for _, f := range []struct{ field, msg string }{{"Get", s.get}, {"Missing", s.missing}, {"Delete", s.del}, {"Deleted", s.deleted}, {"Scan", s.scan}, {"Done", s.done}} {
 		if f.msg != "" {
@@ -373,7 +377,11 @@ func (e *emitter) store(a *actor) {
 		}
 		e.p("},\n")
 	}
-	e.p("}, opts...)\n}\n")
+	e.p("}, opts...)\n")
+	if a.local {
+		e.p("store.Local = true\n")
+	}
+	e.p("return store\n}\n")
 }
 
 // property emits a Property: a function that makes one run's worth of a runtime.Property, whose
@@ -459,6 +467,9 @@ func (e *emitter) actor(a *actor) {
 		}
 		e.p("// %s is compiled from %s. It has one instance per key.\nfunc %s() runtime.Keyed {\n", fn, e.src, fn)
 		e.p("return runtime.Keyed{\nCreates: runtime.AnyOf(%s),\n", strings.Join(creates, ", "))
+		if a.origin {
+			e.p("Origin: true,\n")
+		}
 		if a.keyMap != "" {
 			e.p("Canon: %s,\n", casemapFunc(a.keyMap))
 		}
@@ -509,6 +520,9 @@ func (e *emitter) actor(a *actor) {
 		e.p(")\n")
 	}
 	e.p("return runtime.Actor{\n")
+	if a.local {
+		e.p("Local: true,\n")
+	}
 	owns := len(a.children) > 0 && !statem
 	if a.init != nil || owns {
 		e.p("Init: func(hctx *runtime.Ctx, henv runtime.Env) {\n")

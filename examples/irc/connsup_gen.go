@@ -9,7 +9,7 @@ import (
 
 // ConnSupervisor is compiled from connsup.holly. It has one instance per key, which owns an instance of each child.
 func ConnSupervisor() runtime.Keyed {
-	return runtime.Supervisor(runtime.SupervisorSpec{
+	k := runtime.Supervisor(runtime.SupervisorSpec{
 		Starts: runtime.Is[*ircv1.ConnOpened],
 		Entry:  "Keepalive",
 		Children: []runtime.Child{
@@ -22,4 +22,6 @@ func ConnSupervisor() runtime.Keyed {
 			{To: "Departure", Msg: &ircv1.ConnAborted{}},
 		},
 	})
+	k.Origin = true
+	return k
 }

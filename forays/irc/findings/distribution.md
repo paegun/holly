@@ -1,7 +1,7 @@
 # Distribution and placement
 
-Status: leg 8 first pass done: key to partition and a simulated N-node ring are built and
-measured on two scenarios. Nothing is distributed for real. Single node only in leg 3. See [index](index.md).
+Status: leg 8 placement is built as a simulation (a ring, `origin`, nodes that can be lost, a
+simulated network) and compared per actor below. Nothing is distributed for real. See [index](index.md).
 
 Placement strategies tried against concrete scenarios. Single node first.
 
@@ -43,8 +43,23 @@ actors; local-to-sender for Stateless workers (`Delivery`, `Codec`); pinned to t
 for the driver. A hot channel is one key and so one node: partitions spread many channels, not
 one busy one, and the way to scale a hot channel is its fan-out.
 
-Open: the holly syntax. The sketch is `placement ring` on a keyed actor, naming a placement
-whose parameters come from the environment; `placement with X` only if two actors must differ.
+The holly syntax is **decided and built**: ring is the default and is not written, because
+nearly every keyed actor takes it, and only the exception is named, `placement with origin`,
+in the actor's body. It is for actors that must live with a socket: a Supervisor says it, and
+its children follow it (`ConnSupervisor` for `Keepalive`, `CloseArbiter` and `Connection`),
+as does a keyed actor outside the ensemble (`Departure`). The hash and the partitions are the
+deployment's, not the source's. Any other placement word is an error, `placement ring` too
+(it would be a second way to say the default), and so is naming it on an actor with no key.
+A second, for an actor with one instance and something that cannot move: **`placement where
+spawned`**. `ConnState` is a Store, a singleton whose records are in its own node's storage and
+which holds every connection's record, so no key places it. Each node has its own, and a send
+reaches the one on the sender's node; `Connection` and `Departure` are both on the socket's
+node, so they share it. A lost node takes its records with it, as it takes its sockets. It is
+an error on a keyed actor or Supervisor, and the simulation refuses to `Pin` such an actor.
+(An earlier note here said `ConnState` would follow the ring under `origin`; it is not keyed,
+so it never did: the simulation counted it local.)
+`Keyed.Origin` and `Actor.Local` carry the two to the runtime; the simulated cluster reads it, where it was a Go
+list of actors.
 
 ## Leg 8 first pass: what was built and measured
 `runtime/placement.go`: `NewPlacement(PlacementConfig{Partitions, Hash}, nodes...)`,
@@ -101,13 +116,52 @@ Findings (**Observed** unless marked):
 - **Ordering across senders.** First pass built: the network is simulated by actors; see
   "The network as actors" below. Built since: drop, partition, a rate and a bounded queue, and the nic/lan/wan path (below).
 - **`failed`/`Failed` and `monitor` across nodes:** first pass built (`LoseNode`); see below.
-- **The holly syntax**: a keyed actor says it is placed by its key (it already has `key`); the
-  environment names the hash and partitions. Not implemented; the simulation reads them from Go.
-- **Alternatives compared per actor.** Only keyed-by-identifier for every keyed actor was
-  measured. Candidates: `Channels` placed with the majority of its members, `NickRegistry`
-  pinned to one node, `Delivery` at the sender or at the receivers.
+- **`Delivery` at the receivers** is not measured. `Delivery` is a Stateless worker, so the model
+  puts it with the work; at the receivers the same messages would cross, as a `Deliver` to
+  `Delivery` instead of a `Raw` from it. The count is the same by construction, so only what
+  crosses (the bytes) would differ, and the model does not size messages.
 
-## Decisions on sockets and node loss (discussion, not yet built)
+## Per-actor comparison
+`TestPlacementComparisonPerActor` (`examples/irc/placement_test.go`) moves one actor at a time
+off the ring with `Traffic.Home` and counts remote messages of the same two scenarios. Same
+messages are sent each time; only where they land changes. `busiest` is the most messages one
+node receives.
+
+| Scenario, nodes | ring | `NickRegistry` on one node | `Channels` beside most of its members |
+|---|---|---|---|
+| hot channel (16 members), 2 | 229 | 229 | 227 |
+| hot channel, 4 | 298 | 294 | 298 |
+| 16 channels of 2, 2 | 114 | 106 | **68** |
+| 16 channels of 2, 4 | 152 | 152 | **106** |
+
+- **`Channels` beside its members** saves about 40% of remote messages (a third at 4 nodes)
+  when channels are small, and nothing for the hot channel: 16 members spread over the ring have
+  no node holding most of them, and the channel is one key on one node however it is placed. The
+  saving is real only if members are known at placement time. A ring cannot know them. Placing a
+  channel needs a rule that reads its membership, which means a channel can move as people join
+  and leave; that is a state-migration problem this foray has not solved. Here the members'
+  nodes come from the ring, which a real deployment (sockets pinned where accepted, `origin`)
+  would not give; with `origin` the membership is whichever node each user connected to.
+- **`NickRegistry` on one node** saves nothing worth the choice: under the ring a claim is
+  already local with probability 1/n, and pinning gives the same. It also makes one node the
+  owner of every nick, so it is the busiest node for nothing. The test fails if pinning saved
+  more than a tenth.
+- **No one strategy fits every actor** (plan step 4):
+
+| Actor | Place by | Why |
+|---|---|---|
+| `Connection` and its companions (`Keepalive`, `CloseArbiter`, `ConnState`, `ConnSupervisor`) | `origin` | the socket is on a node; they share its id and never cross |
+| `Channels` | ring by channel key (default); beside its members is a candidate for small channels | the ring is stable; membership-following wins 33-40% on small channels, and needs migration |
+| `NickRegistry` | ring by nick | global uniqueness needs one owner per nick, which the key gives; pinning gains nothing |
+| `Delivery`, `Codec` | with the work (floating, Stateless) | they hold no state, so there is nothing to place |
+| the driver | pinned to its socket's node | it owns the sockets |
+
+Two placements, ring and `origin`, cover every actor. Following-members is the only third
+kind, and it is not adopted: it costs migration and buys nothing for the hot channel, which is
+where cost is greatest. The syntax above is that decision: nothing for ring, and
+`placement with origin` where the actor's key is minted by a driver.
+
+## Decisions on sockets and node loss
 - **Sockets are pinned where they were accepted.** Moving a live socket during a ring change is
   unsolved, so `Connection` and its same-key companions live on the accepting node and the
   ring never moves them. This also matches how sockets fail: a lost node ends its sockets.

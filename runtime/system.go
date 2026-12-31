@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -618,8 +619,22 @@ func (s *System) monitor(by, target Addr, notify Envelope) {
 func (s *System) Place(p *Placement) *Traffic {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := &Traffic{p: p, pins: map[Addr]string{}, origin: map[Addr]bool{}, float: map[Addr]bool{}, lost: map[string]bool{}, ByPair: map[string]int{},
-		keyed: func(base Addr) bool { _, ok := s.keyed[base]; return ok }} // called with s.mu held, from deliver
+	t := &Traffic{p: p, pins: map[Addr]string{}, origin: map[Addr]bool{}, home: map[Addr]func(string) (string, bool){}, ByNode: map[string]int{}, float: map[Addr]bool{}, lost: map[string]bool{}, ByPair: map[string]int{},
+		keyed: func(base Addr) bool { _, ok := s.keyed[base]; return ok },
+		isLocal: func(addr Addr) bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			e, ok := s.actors[addr]
+			return ok && e.actor.Local
+		},
+		byOrigin: func(base Addr) bool {
+			for a, k := range s.keyed {
+				if k.k.Origin && (a == base || slices.Contains(k.k.Children, base)) {
+					return true
+				}
+			}
+			return false
+		}} // called with s.mu held, from deliver
 	s.traffic = t
 	return t
 }

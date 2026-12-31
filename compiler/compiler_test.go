@@ -974,3 +974,30 @@ func TestCompilePropertyIsATestFileOfWatchingHandlers(t *testing.T) {
 		t.Error("a file mixing a property and an actor should be rejected")
 	}
 }
+
+func TestCompilePlacementWithOriginIsTheOnlyPlacementToName(t *testing.T) {
+	out, err := Compile("a.holly", header+"actor K : Keyed {\nplacement with origin\n(m : CmdQuit) creates {}\n}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "Origin:  true") {
+		t.Errorf("a keyed actor placed with origin should say so:\n%s", out)
+	}
+	local, err := Compile("a.holly", header+"actor A {\nplacement where spawned\n(m : CmdQuit) {}\n}")
+	if err != nil || !strings.Contains(string(local), "Local: true") {
+		t.Errorf("an actor placed where it was spawned should say so: %v\n%s", err, local)
+	}
+	for _, c := range []struct{ name, src, want string }{
+		{"ring is the default", "actor K : Keyed {\nplacement ring\n(m : CmdQuit) creates {}\n}", "not written"},
+		{"unknown", "actor K : Keyed {\nplacement with spread\n(m : CmdQuit) creates {}\n}", "origin"},
+		{"twice", "actor K : Keyed {\nplacement with origin\nplacement with origin\n(m : CmdQuit) creates {}\n}", "two placements"},
+		{"where spawned on a keyed actor", "actor K : Keyed {\nplacement where spawned\n(m : CmdQuit) creates {}\n}", "one instance"},
+		{"where what", "actor A {\nplacement where moved\n(m : CmdQuit) {}\n}", "where spawned"},
+		{"two kinds", "actor A {\nplacement where spawned\nplacement with origin\n(m : CmdQuit) {}\n}", "two placements"},
+		{"unkeyed", "actor A {\nplacement with origin\n(m : CmdQuit) {}\n}", "not keyed"},
+	} {
+		if _, err := Compile("a.holly", header+c.src); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}

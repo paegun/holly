@@ -296,6 +296,29 @@ func (p *parser) actor(parent *actor) *actor {
 			}
 			a.keyPos = p.cur().pos
 			a.keyMap = p.ident("casemap name").text
+		case p.isWord("placement"):
+			p.next()
+			pos := p.cur().pos
+			if a.origin || a.local {
+				p.fail(p.cur(), "actor %s has two placements", a.name)
+			}
+			switch {
+			case p.isWord("with"):
+				p.next()
+				if w := p.ident("placement"); w.text != "origin" {
+					p.fail(w, "unknown placement with %s: the one to name is `with origin`", w.text)
+				}
+				a.origin = true
+			case p.isWord("where"):
+				p.next()
+				if w := p.ident("placement"); w.text != "spawned" {
+					p.fail(w, "unknown placement where %s: the one to name is `where spawned`", w.text)
+				}
+				a.local = true
+			default:
+				p.fail(p.cur(), "expected `placement with origin` or `placement where spawned`: placement by key is the default and is not written")
+			}
+			a.originPos = pos
 		case p.isWord("initial"):
 			p.next()
 			if a.initial != "" {

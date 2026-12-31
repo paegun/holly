@@ -130,7 +130,6 @@ func newCluster(t *testing.T, choose runtime.Chooser, nodes ...string) *cluster 
 		t.Fatal(err)
 	}
 	c.traffic = c.sim.Sys.Place(p)
-	c.traffic.Origin(irc.ConnectionAddr, irc.KeepaliveAddr, irc.CloserAddr, irc.ConnsAddr, irc.DepartureAddr)
 	drivers := map[string]runtime.Addr{}
 	for _, n := range nodes {
 		da := runtime.Addr("Driver@" + n)
@@ -744,4 +743,108 @@ func TestAJoinAcrossAPartitionIsGivenUpAndWhatTheHealDeliversIsUndone(t *testing
 		}
 		ann.close()
 	}
+}
+
+// A variant is a way to place one actor, applied to the traffic of a scenario.
+type variant struct {
+	name  string
+	apply func(tr *runtime.Traffic, members map[string][]string)
+}
+
+// majority is the node most of the connections ring-placed there live on; on a tie, the one
+// whose first connection came first.
+func majority(p *runtime.Placement, conns []string) string {
+	count := map[string]int{}
+	best := p.Node(conns[0])
+	for _, c := range conns {
+		n := p.Node(c)
+		count[n]++
+		if count[n] > count[best] {
+			best = n
+		}
+	}
+	return best
+}
+
+var placementVariants = []variant{
+	{"ring (every keyed actor by its key)", func(*runtime.Traffic, map[string][]string) {}},
+	{"NickRegistry on one node", func(tr *runtime.Traffic, _ map[string][]string) {
+		tr.Home("NickRegistry", func(string) (string, bool) { return "n0", true })
+	}},
+	{"Channels with the majority of its members", func(tr *runtime.Traffic, members map[string][]string) {
+		tr.Home("Channels", func(key string) (string, bool) {
+			m, ok := members[key]
+			if !ok {
+				return "", false
+			}
+			return majority(tr.Placement(), m), true
+		})
+	}},
+}
+
+// connIDs are the ids the driver mints, in dial order: c1, c2, ...
+func connIDs(from, n int) []string {
+	var ids []string
+	for i := 0; i < n; i++ {
+		ids = append(ids, fmt.Sprint("c", from+i))
+	}
+	return ids
+}
+
+func TestPlacementComparisonPerActor(t *testing.T) {
+	hot := map[string][]string{"#hot": connIDs(1, 16)}
+	spread := map[string][]string{}
+	for i := 0; i < 16; i++ {
+		spread[fmt.Sprint("#c", i)] = connIDs(2*i+1, 2)
+	}
+	for _, sc := range []struct {
+		name    string
+		run     func(*testing.T, *server)
+		members map[string][]string
+	}{{"hot channel, 16 members", hotChannel(16), hot}, {"16 channels of 2", manyChannels(16), spread}} {
+		for _, n := range []int{2, 4} {
+			remote := map[string]int{}
+			for _, v := range placementVariants {
+				var nodes []string
+				for i := 0; i < n; i++ {
+					nodes = append(nodes, fmt.Sprint("n", i))
+				}
+				p, err := runtime.NewPlacement(runtime.PlacementConfig{Partitions: 256}, nodes...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := newServer(t, nil)
+				tr := s.sim.Sys.Place(p)
+				v.apply(tr, sc.members)
+				sc.run(t, s)
+				remote[v.name[:strings.IndexAny(v.name, " (")]] = tr.Remote
+				t.Logf("%s, %d nodes, %s: local=%d remote=%d busiest=%d  [%s]", sc.name, n, v.name, tr.Local, tr.Remote, busiest(tr), report(tr))
+			}
+			ring, nick, ch := remote["ring"], remote["NickRegistry"], remote["Channels"]
+			if sc.members["#hot"] == nil && ch >= ring*80/100 {
+				t.Errorf("%s, %d nodes: Channels beside its members should save over a fifth of %d remote messages when channels are small, got %d", sc.name, n, ring, ch)
+			}
+			if sc.members["#hot"] != nil && ch < ring*95/100 {
+				t.Errorf("%s, %d nodes: one hot channel has no majority to move to, yet remote fell from %d to %d", sc.name, n, ring, ch)
+			}
+			if nick < ring*90/100 {
+				t.Errorf("%s, %d nodes: pinning NickRegistry saved more than a tenth (%d to %d); the finding no longer holds", sc.name, n, ring, nick)
+			}
+		}
+	}
+}
+
+// busiest is the most messages any one node received for the actors placed on it.
+func busiest(tr *runtime.Traffic) int {
+	per := map[string]int{}
+	for k, v := range tr.ByNode {
+		per[k[strings.Index(k, "@")+1:]] += v
+	}
+	max := 0
+	for _, v := range per {
+		if v > max {
+			max = v
+		}
+	}
+	return max
 }

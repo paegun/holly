@@ -11,6 +11,7 @@ extern actor Deadline
 // waits for ConnState's answer to the delete, and sends it again when ConnState loses it,
 // up to three more times, then goes on without.
 actor Departure : Keyed {
+    placement with origin
     uses Channels
     uses Connection
     uses ConnState

@@ -39,6 +39,11 @@ type Actor struct {
 	// message is lost. It is never used after an Init crash, which a restart would only
 	// repeat.
 	Restart func() Actor
+
+	// Local says the actor holds something that cannot move to another node, so every node
+	// has one of its own, and a send reaches the one on the sender's node. It is
+	// `placement where spawned`.
+	Local bool
 }
 
 // Stateless is the archetype of an actor with nothing to lose to a crash: it changes nothing
@@ -211,6 +216,11 @@ type Keyed struct {
 	// to the identifiers of every message and monitor for this actor, so no sender can reach
 	// an instance by a spelling the actor does not treat as the same.
 	Canon func(key string) string
+
+	// Origin places every instance, and those of its Children, on the node its key names
+	// (node.rest) instead of on the ring: a socket's actors live where it was accepted. It is
+	// `placement with origin`.
+	Origin bool
 
 	// Late, if set, says where a message goes that is for an instance that does not exist
 	// and does not start one, instead of becoming a dead letter: the address it is delivered

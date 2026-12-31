@@ -15,6 +15,7 @@ extern actor Driver
 actor ConnSupervisor : Supervisor {
     starts ConnOpened
     entry Keepalive
+    placement with origin // the socket lives where it was accepted, and so do its children
     child Keepalive    stop: stop_all crash: stop_all
     child CloseArbiter stop: stop_all crash: stop_all
     child Connection   stop: stop_all crash: stop_all

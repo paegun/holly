@@ -12,6 +12,7 @@ import (
 func Departure() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.Depart], runtime.Is[*ircv1.ConnAborted]),
+		Origin:  true,
 		Late: func(payload runtime.Message) (runtime.Addr, bool) {
 			switch payload.(type) {
 			case *ircv1.Peers:

@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/paegun/holly/runtime"
@@ -60,4 +61,26 @@ func TestPlacementHashIsChosenByNameAndUnknownNamesAreRefused(t *testing.T) {
 	if _, err := runtime.NewPlacement(runtime.PlacementConfig{Hash: "nope"}, "a"); err == nil {
 		t.Fatal("an unregistered hash must be refused")
 	}
+}
+
+func TestAnActorPlacedWhereSpawnedCannotBePinned(t *testing.T) {
+	p, err := runtime.NewPlacement(runtime.PlacementConfig{Partitions: 16}, "n0", "n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := runtime.NewSim(nil)
+	if err := s.Sys.Spawn("Mine", runtime.Actor{Local: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sys.Spawn("Free", runtime.Actor{}); err != nil {
+		t.Fatal(err)
+	}
+	tr := s.Sys.Place(p)
+	tr.Pin("Free", "n1")
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "where it was spawned") {
+			t.Errorf("pinning Mine should panic saying why, got %v", r)
+		}
+	}()
+	tr.Pin("Mine", "n1")
 }

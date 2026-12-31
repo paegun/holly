@@ -64,6 +64,9 @@ type actor struct {
 	store     *storeDecl // a Store's declarations
 	init      *handler
 	handlers  []*handler
+	origin    bool // `placement with origin`
+	local     bool // `placement where spawned`
+	originPos pos
 	keyMap    string // `key casemap name`: how identifiers become the routing key
 	keyPos    pos
 	failed    []*handler // `(m : Msg) fails { ... }`: what to send when a crash loses a Msg

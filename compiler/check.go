@@ -744,12 +744,20 @@ func (c *checker) watching(a *actor) {
 			c.fail(h.pos, "at is for a Property's handler: it names the watched actor the handler applies to")
 		}
 	}
+	if a.origin && !a.property() && !a.keyed() && a.archetype != "Supervisor" {
+		c.fail(a.originPos, "actor %s is not keyed, so it has no node in its key to be placed by", a.name)
+	}
+	if a.local && !a.property() && (a.keyed() || a.archetype == "Supervisor") {
+		c.fail(a.originPos, "actor %s has instances by key, which the ring or origin places: `where spawned` is for an actor with one instance", a.name)
+	}
 	if !a.property() {
 		return
 	}
 	switch {
 	case len(a.uses) == 0:
 		c.fail(a.pos, "Property %s watches nothing: name the actors it watches with `uses`", a.name)
+	case a.origin || a.local:
+		c.fail(a.originPos, "Property %s is not placed: it watches a run", a.name)
 	case a.keyMap != "" || len(a.children) > 0 || a.parent != nil:
 		c.fail(a.pos, "Property %s is a top-level actor with no key and no nested actors", a.name)
 	}
