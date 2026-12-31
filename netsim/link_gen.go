@@ -78,73 +78,121 @@ func Link() runtime.Keyed {
 // Stream is compiled from link.holly. It has one instance per key.
 func Stream() runtime.Keyed {
 	return runtime.Keyed{
-		Creates: runtime.AnyOf(runtime.Is[*netv1.Wire]),
+		Creates: runtime.AnyOf(runtime.Is[*netv1.Wire], runtime.Is[*netv1.Wire]),
 		New: func() runtime.Actor {
-			hstate := "Idle"
+			hstate := "Open"
 			_ = hstate
 			var (
-				RTO   time.Duration
-				TRIES int
-				left  int
-				cur   int
-				tag   string
+				RTO    time.Duration
+				TRIES  int
+				WINDOW int
+				left   map[int]int
+				tags   map[int]string
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 					RTO = runtime.EnvDuration(henv, "RTO", (100)*time.Millisecond)
 					TRIES = runtime.EnvInt(henv, "TRIES", 0)
-					left = 0
-					cur = 0
-					tag = ""
+					WINDOW = runtime.EnvInt(henv, "WINDOW", 1)
+					left = map[int]int{}
+					tags = map[int]string{}
 				},
 				Handlers: []runtime.Handler{
-					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return hstate == "Idle" }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
-						cur = int(m.Seq)
-						tag = m.Tag
-						left = TRIES
+					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool {
+						if hstate != "Open" {
+							return false
+						}
+						return ((len(left) + 1) == WINDOW)
+					}, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						left[int(m.Seq)] = TRIES
+						tags[int(m.Seq)] = m.Tag
 						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(henv.ID()))
 						hctx.CueSelf(RTO, &netv1.Retry{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
-						if hstate != "Sending" {
-							hstate = "Sending"
+						if hstate != "Full" {
+							hstate = "Full"
 							hctx.RetryPostponed()
 						}
 					}),
-					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return hstate == "Sending" }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
-						hctx.Postpone()
+					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return hstate == "Open" }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						left[int(m.Seq)] = TRIES
+						tags[int(m.Seq)] = m.Tag
+						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(RTO, &netv1.Retry{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(func(m *netv1.Retry, henv runtime.Envelope) bool {
-						if hstate != "Sending" {
+						if hstate != "Open" {
 							return false
 						}
-						return ((int(m.Seq) == cur) && (left == 1))
+						return (runtime.Has(left, int(m.Seq)) && (left[int(m.Seq)] == 1))
 					}, func(hctx *runtime.Ctx, m *netv1.Retry, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Egress"), &netv1.Abandon{Seq: uint64(int(m.Seq))})
-						if hstate != "Idle" {
-							hstate = "Idle"
-							hctx.RetryPostponed()
-						}
+						delete(left, int(m.Seq))
+						delete(tags, int(m.Seq))
 					}),
 					runtime.On(func(m *netv1.Retry, henv runtime.Envelope) bool {
-						if hstate != "Sending" {
+						if hstate != "Open" {
 							return false
 						}
-						return (int(m.Seq) == cur)
+						return runtime.Has(left, int(m.Seq))
 					}, func(hctx *runtime.Ctx, m *netv1.Retry, henv runtime.Envelope) {
-						left -= 1
-						tag = (tag + "r")
-						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: tag}, runtime.WithIdentifiers(henv.ID()))
+						left[int(m.Seq)] -= 1
+						tags[int(m.Seq)] = (tags[int(m.Seq)] + "r")
+						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: tags[int(m.Seq)]}, runtime.WithIdentifiers(henv.ID()))
 						hctx.CueSelf(RTO, &netv1.Retry{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(func(m *netv1.Delivered, henv runtime.Envelope) bool {
-						if hstate != "Sending" {
+						if hstate != "Open" {
 							return false
 						}
-						return (int(m.Seq) == cur)
+						return runtime.Has(left, int(m.Seq))
 					}, func(hctx *runtime.Ctx, m *netv1.Delivered, henv runtime.Envelope) {
 						switch hctx.Choose("told", "drop") {
 						case 0:
-							if hstate != "Idle" {
-								hstate = "Idle"
+							delete(left, int(m.Seq))
+							delete(tags, int(m.Seq))
+						case 1:
+						}
+					}),
+					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return hstate == "Full" }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						hctx.Postpone()
+					}),
+					runtime.On(func(m *netv1.Retry, henv runtime.Envelope) bool {
+						if hstate != "Full" {
+							return false
+						}
+						return (runtime.Has(left, int(m.Seq)) && (left[int(m.Seq)] == 1))
+					}, func(hctx *runtime.Ctx, m *netv1.Retry, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Egress"), &netv1.Abandon{Seq: uint64(int(m.Seq))})
+						delete(left, int(m.Seq))
+						delete(tags, int(m.Seq))
+						if hstate != "Open" {
+							hstate = "Open"
+							hctx.RetryPostponed()
+						}
+					}),
+					runtime.On(func(m *netv1.Retry, henv runtime.Envelope) bool {
+						if hstate != "Full" {
+							return false
+						}
+						return runtime.Has(left, int(m.Seq))
+					}, func(hctx *runtime.Ctx, m *netv1.Retry, henv runtime.Envelope) {
+						left[int(m.Seq)] -= 1
+						tags[int(m.Seq)] = (tags[int(m.Seq)] + "r")
+						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: tags[int(m.Seq)]}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(RTO, &netv1.Retry{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *netv1.Delivered, henv runtime.Envelope) bool {
+						if hstate != "Full" {
+							return false
+						}
+						return runtime.Has(left, int(m.Seq))
+					}, func(hctx *runtime.Ctx, m *netv1.Delivered, henv runtime.Envelope) {
+						switch hctx.Choose("told", "drop") {
+						case 0:
+							delete(left, int(m.Seq))
+							delete(tags, int(m.Seq))
+							if hstate != "Open" {
+								hstate = "Open"
 								hctx.RetryPostponed()
 							}
 						case 1:

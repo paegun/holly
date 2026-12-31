@@ -362,12 +362,14 @@ it is for: a lifetime tie between actors, which a reliable link does not express
 
 `Config.Reliable` puts a `Stream` (holly, `netsim/holly/link.holly`) over each directed link, as TCP
 is over IP: a protocol above it is written as though the network lost and repeated nothing, and a
-link that does is not its concern. A `Statem` per lane, with two states. `Idle` takes the next
-`Wire`, hands it to the `Link` (the unchanged medium, with its `choose`) and sets a timer, and goes
-to `Sending`. `Sending` postpones further `Wire`s (so order is kept: one message on the link at a
-time), sends the message again when the timer (`Retry`, RTO 100ms by default, on the virtual clock)
-finds it still unanswered, and goes back to `Idle` on `Delivered`, which `Egress` sends for every
-copy it is released, even one it had already delivered. The tell can be lost too (a `choose` with
+link that does is not its concern. A `Statem` per lane, with two states (below: it began as `Idle` and
+`Sending`, one message at a time). `Open` takes the next `Wire`, hands it to the `Link` (the unchanged
+medium, with its `choose`), notes it in `left` and `tags` (maps from the message to its sends
+allowed and its tag) and sets a timer; when it has `WINDOW` messages on the link it goes to `Full`,
+which postpones further `Wire`s. Either state sends a message again when its timer (`Retry`, RTO
+100ms by default, on the virtual clock) finds it still unanswered, and on `Delivered`, which
+`Egress` sends for every copy it is released, even one it had already delivered, forgets it, going
+back to `Open` from `Full`. The tell can be lost too (a `choose` with
 the same `drop` label and so the same budget and weight), so the receiver tells again.
 
 What the runtime does differently with a stream: a message in flight stays until it is delivered,
@@ -384,8 +386,34 @@ were not changed for it. The gaps 1 to 4 above are closed at the link, so the pr
 their lossy run on a link without a stream as the record of what is being protected against.
 The test harness lets virtual time pass while a message is in flight (`server.rto`).
 
-Limits: stop-and-wait holds a lane to one message per round trip, which a window would relax. (The
-give-up, the lifetime ties and the late `Left` that were listed here are built: see below.)
+(The give-up, the lifetime ties, the late `Left` and the window that were listed here as limits are
+built: see below.)
+
+### A window (`WINDOW`, `Config.Window`)
+
+With a window of 1, the default and what the section above describes, a lane carries a message per
+round trip, or per latency here (the tell does not cross the link): ten messages over a 100ms link
+take a second. `Config.Window` lets a lane have that many messages on the link at once, so
+`TestAStreamWithAWindowCarriesThatManyMessagesPerLatency` has a window of 5 carry the ten in 200ms.
+
+The price is order. With stop-and-wait order was kept by having nothing to overtake; now a loss
+leaves a message to come again while the ones after it arrive, so the *receiving* end orders, as
+TCP's does: `Egress` gives each message of a lane its place when it is carried (`network.where`),
+hands the receiver the next one due and holds one that came early (`laneOrder.held`) until the
+ones before it have been delivered. A held message is told delivered, since the receiver has it, so
+the sender stops sending it. A message that is given up (`Tries`) no longer holds the rest back: its
+place is passed over (`skipped`) and the ones waiting are delivered. A held message is never given
+up, though its tell be lost: it will be delivered, and the sender is not told it failed.
+
+`TestAStreamWithAWindowKeepsOrderOverALossyLink` (30 seeds, 30% loss, 20% duplication, window 4, 20
+messages: each once and in order; fails if `Egress` does not hold early messages),
+`TestAStreamWithAWindowGivesUpOnAPartitionWithoutHoldingBackTheRest`, and the IRC test
+`TestAStreamClosesTheGapsALossyNetworkOpens`, which now runs for windows 1 and 4 (80 sessions, no
+ghosts, joins and leaves complete).
+
+Limits: the window is fixed, with no slow start or flow control, and `skipped` is for a message that
+is given up while an earlier one is still being sent, which equal `Tries` and RTO do not produce, so
+it is not exercised by a test.
 
 ### Giving up (`Tries`)
 

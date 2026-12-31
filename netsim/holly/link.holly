@@ -70,11 +70,13 @@ actor Link : Keyed {
 
 // Stream is the reliable layer over a Link, one instance per direction (identifiers is
 // [lane]), as TCP is over IP: the protocols above it send as though the network lost and
-// repeated nothing, and a link that does is no concern of theirs. It hands the link one
-// message at a time, in the order it got them, and sends that one again after RTO until
+// repeated nothing, and a link that does is no concern of theirs. It hands the link up to
+// WINDOW messages at a time, in the order it got them, and sends each again after RTO until
 // the receiver says it has it (Delivered, which Egress sends, however often the message was
 // delivered: the receiver drops a repeat). So the receiver gets each message once and in
-// order. The tell of a delivery can be lost as well, which is why the receiver tells again.
+// order: with a window a later message can overtake a lost one on the link, and Egress holds
+// it until the one before has come. The tell of a delivery can be lost as well, which is why
+// the receiver tells again. With a window of 1 the lane carries a message per round trip.
 // With TRIES it gives up, as TCP does on a connection that stays silent (a partition, a node
 // that is gone): after that many sends of a message it asks Egress to abandon it, which tells
 // the sender what it set in `failed:`, if anything, and goes on to the next message. The
@@ -84,44 +86,73 @@ actor Stream : Statem {
     uses Link
     uses Egress
 
-    initial Idle
+    initial Open
 
     (env : Init) {
         env RTO duration = 100 milliseconds // how long to wait for the tell before sending again
         env TRIES int = 0                   // sends of a message before it is given up, 0 for never
-        left = 0  // sends of the message on the link still allowed
-        cur = 0   // the message on the link
-        tag = ""  // its tag, which differs for each attempt
+        env WINDOW int = 1                  // messages on the link at a time, unanswered
+        left = #[] // for each message on the link, the sends of it still allowed
+        tags = #[] // for each, its tag, which differs for each attempt
     }
 
-    state Idle {
-        (m : Wire) creates {
-            cur = m.seq
-            tag = m.tag
-            left = TRIES
+    state Open {
+        (m : Wire) creates when #left + 1 = WINDOW {
+            left[m.seq] = TRIES
+            tags[m.seq] = m.tag
             Link ! Wire{ id: m.id, seq: m.seq, tag: m.tag }
             cue RTO { ! Retry{ id: m.id, seq: m.seq } }
-            goto Sending
+            goto Full
+        }
+        (m : Wire) creates {
+            left[m.seq] = TRIES
+            tags[m.seq] = m.tag
+            Link ! Wire{ id: m.id, seq: m.seq, tag: m.tag }
+            cue RTO { ! Retry{ id: m.id, seq: m.seq } }
+        }
+        (m : Retry) when m.seq \in left and left[m.seq] = 1 {
+            Egress ! Abandon{ seq: m.seq }
+            left -= m.seq
+            tags -= m.seq
+        }
+        (m : Retry) when m.seq \in left {
+            left[m.seq] -= 1
+            tags[m.seq] = tags[m.seq] + "r"
+            Link ! Wire{ id: m.id, seq: m.seq, tag: tags[m.seq] }
+            cue RTO { ! Retry{ id: m.id, seq: m.seq } }
+        }
+        (m : Delivered) when m.seq \in left {
+            choose {
+                told {
+                    left -= m.seq
+                    tags -= m.seq
+                }
+                drop { }
+            }
         }
     }
-    state Sending {
+    state Full {
         (m : Wire) {
             postpone
         }
-        (m : Retry) when m.seq = cur and left = 1 {
+        (m : Retry) when m.seq \in left and left[m.seq] = 1 {
             Egress ! Abandon{ seq: m.seq }
-            goto Idle
+            left -= m.seq
+            tags -= m.seq
+            goto Open
         }
-        (m : Retry) when m.seq = cur {
-            left -= 1
-            tag = tag + "r"
-            Link ! Wire{ id: m.id, seq: m.seq, tag: tag }
+        (m : Retry) when m.seq \in left {
+            left[m.seq] -= 1
+            tags[m.seq] = tags[m.seq] + "r"
+            Link ! Wire{ id: m.id, seq: m.seq, tag: tags[m.seq] }
             cue RTO { ! Retry{ id: m.id, seq: m.seq } }
         }
-        (m : Delivered) when m.seq = cur {
+        (m : Delivered) when m.seq \in left {
             choose {
                 told {
-                    goto Idle
+                    left -= m.seq
+                    tags -= m.seq
+                    goto Open
                 }
                 drop { }
             }

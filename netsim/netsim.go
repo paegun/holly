@@ -31,6 +31,10 @@ type Config struct {
 	// Tries is how many times a stream sends a message before it gives up on it, and the
 	// sender is told by the `failed:` of the send, if it set one; 0 is never.
 	Tries int
+	// Window is how many messages a stream has on a link at a time, unanswered; a message is
+	// then carried per round trip, or per latency, and a lane of a long link goes no faster
+	// than Window messages for each. 1 if zero. The receiver still has them in order.
+	Window int
 }
 
 // Start sends the messages that cross nodes of the placement given to sys.Place through
@@ -67,6 +71,10 @@ func Start(sys *runtime.System, cfg Config) error {
 		}
 		env["RTO"] = cfg.RTO.String()
 		env["TRIES"] = strconv.Itoa(cfg.Tries)
+		if cfg.Window == 0 {
+			cfg.Window = 1
+		}
+		env["WINDOW"] = strconv.Itoa(cfg.Window)
 		if err := sys.SpawnKeyed(runtime.StreamAddr, Stream(), runtime.WithEnv(env)); err != nil {
 			return err
 		}

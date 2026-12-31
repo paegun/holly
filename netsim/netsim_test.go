@@ -293,3 +293,63 @@ func TestAStreamDeliversWhatAPartitionHeldOnceItHeals(t *testing.T) {
 		t.Fatalf("arrived %v with %d in flight after the heal, want 1 2 3", *got, sim.Sys.InFlight())
 	}
 }
+
+// A stream with a window has that many messages on the link at a time, so a lane of a link
+// with a latency carries a window of them for each latency rather than one.
+func TestAStreamWithAWindowCarriesThatManyMessagesPerLatency(t *testing.T) {
+	for _, tc := range []struct{ window, within, want int }{{1, 200, 2}, {5, 200, 10}, {5, 100, 5}} {
+		sim, got, _ := twoNodes(t, nil, netsim.Config{Latency: 100 * time.Millisecond, Reliable: true, RTO: time.Second, Window: tc.window})
+		sendN(sim, 10)
+		sim.RunUntilIdle()
+		for i := 0; i < tc.within/10; i++ {
+			sim.Advance(10 * time.Millisecond)
+			sim.RunUntilIdle()
+		}
+		if len(*got) != tc.want || !inOrder(*got) {
+			t.Fatalf("window %d: %v arrived within %dms, want %d", tc.window, *got, tc.within, tc.want)
+		}
+	}
+}
+
+// The link may lose a message that a later one does not, which then comes first: the receiver
+// still has them each once and in order, and a message given up does not hold the rest back.
+func TestAStreamWithAWindowKeepsOrderOverALossyLink(t *testing.T) {
+	for seed := uint64(1); seed <= 30; seed++ {
+		sim, got, _ := twoNodes(t, runtime.SeededChooser(seed), netsim.Config{Loss: 0.3, Dup: 0.2, Seed: seed, Latency: 10 * time.Millisecond, Reliable: true, Window: 4})
+		sendN(sim, 20)
+		sim.RunUntilIdle()
+		for sim.AdvanceToNextTimer() {
+			sim.RunUntilIdle()
+		}
+		if !reflect.DeepEqual(*got, seq(20)) || sim.Sys.InFlight() != 0 {
+			t.Fatalf("seed %d: arrived %v with %d in flight", seed, *got, sim.Sys.InFlight())
+		}
+	}
+}
+
+func TestAStreamWithAWindowGivesUpOnAPartitionWithoutHoldingBackTheRest(t *testing.T) {
+	sim, got, _ := twoNodes(t, nil, netsim.Config{Reliable: true, Tries: 3, Window: 4})
+	netsim.Partition(sim.Sys, "n1", "n2")
+	sendN(sim, 6)
+	sim.RunUntilIdle()
+	for i := 0; i < 50 && sim.AdvanceToNextTimer(); i++ {
+		sim.RunUntilIdle()
+	}
+	netsim.Heal(sim.Sys, "n1", "n2")
+	sim.Sys.Send(runtime.Envelope{Sender: "a", Receiver: "b", Payload: &netv1.Matured{Seq: 7}})
+	sim.RunUntilIdle()
+	for sim.AdvanceToNextTimer() {
+		sim.RunUntilIdle()
+	}
+	if !reflect.DeepEqual(*got, []uint64{7}) || sim.Sys.GivenUp() != 6 || sim.Sys.InFlight() != 0 {
+		t.Fatalf("arrived %v, %d given up, %d in flight", *got, sim.Sys.GivenUp(), sim.Sys.InFlight())
+	}
+}
+
+func seq(n int) []uint64 {
+	var s []uint64
+	for i := 1; i <= n; i++ {
+		s = append(s, uint64(i))
+	}
+	return s
+}
