@@ -245,6 +245,7 @@ func Connection() runtime.Keyed {
 						joined = runtime.Remove(joined, casemap_rfc2812(m.Channel))
 						joining = runtime.Remove(joining, casemap_rfc2812(m.Channel))
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
+						hctx.Send(runtime.Addr("Channels"), &ircv1.Withdraw{ConnId: henv.ID()}, runtime.WithIdentifiers(m.Channel))
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "437", Params: []string{nick, m.Channel, "Channel is temporarily unavailable"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(func(m *ircv1.JoinFailed, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.JoinFailed, henv runtime.Envelope) {

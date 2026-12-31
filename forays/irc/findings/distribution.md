@@ -406,9 +406,7 @@ partition delays a lane by that for each queued message, which a lane with a bac
 `TestAStreamGivesUpOnAPartitionAndTellsTheSender` (loss 1: nothing arrives, the sender is told of
 each message in order, nothing stays in flight, 3 sends of each) fails without the `Abandon`;
 `TestAStreamThatMayGiveUpStillDeliversWhatALossyLinkLetsThrough` holds that `Tries` bounds
-patience, not reliability. Not yet shown at the IRC level: which of the server's sends have a
-`failed:` for a partition to reach (only `ConnState`'s writes do), and what a partition between
-nodes does to a connection; that needs a partition that ends (a heal), the next fault to add.
+patience, not reliability. The IRC level is in "Partition and heal" below.
 
 ## The monitor from a channel to its members
 
@@ -509,3 +507,36 @@ first four messages after the `JOIN` in turn and requires the client is told onc
 
 A give-up can still leave a member the channel made (the `Join` arrived, and every answer was
 lost); the channel's monitor removes it when the connection ends, but until then P2 reads "ghost".
+
+## Partition and heal
+
+`Link` has a `cut` state: `Cut` makes it lose every message handed to it, and every one that
+matures on it, whatever its faults, and `Mend` ends that. `netsim.Partition(sys, a, b)` cuts both
+directions between two nodes and `netsim.Heal` mends them. Without a stream what the partition
+lost is lost; with one, the stream holds the message and sends it again, so a heal delivers what
+was held, once and in order (`TestAStreamDeliversWhatAPartitionHeldOnceItHeals`), unless it has
+`Tries` and gave up.
+
+**What the heal exposed.** A client joins a channel across a partition. Its connection sends the
+`Join`, resends it three times, gives up and tells the client 437. A stream without `Tries` has held
+all four, and the heal delivers them: the channel takes a member the client was told it did not
+join, and her peers, who hear her `JOIN`, never hear her leave (P2 ghost, until her connection
+ends). The give-up of a join was a decision about the connection's own copy of the state only.
+
+**Fix: `Withdraw`.** The connection sends `Channels ! Withdraw{conn_id}` as it gives the join up.
+It is behind the joins on the same lane, and a link and stream keep a lane's order, so it arrives
+after whichever join the heal delivers and undoes it: the member is removed and the others hear her
+part (`PartNotice`); a channel that has no such member ignores it, and one that does not exist
+answers it `late DevNull`. It is one way, because the sender has nothing to wait for. This is the
+usual shape of a give-up in a protocol: the loser of the exchange takes back what it may have
+started, in the order it started it.
+
+`TestAJoinAcrossAPartitionIsGivenUpAndWhatTheHealDeliversIsUndone` has a member bob on the channel,
+partitions n0 from n2, has ann join for 12 seconds (437), heals, and requires P2 and that bob heard
+as many parts of ann as joins; for `Tries` 0 and 3. Without the `Withdraw` it fails with a ghost and
+one join and no part; with `Tries` 3 the stream abandons the joins and there is nothing to undo.
+
+Notes: the harness's `settle` lets 200 virtual seconds pass while a message is in flight, which a
+partition makes permanent, and keepalive would end the connection; the test uses `cluster.pass`,
+which steps time and settles. A `Withdraw` that finds the channel has already ended is not a problem,
+but one the stream gave up on (`Tries`) leaves the member to the monitor, as before.

@@ -162,6 +162,13 @@ message Left {
   string conn_id = 1;
 }
 
+// Connection -> Channels (identifiers: [foldedChannel]): the connection gave up its join, so it is
+// not on the channel. If a join of it was taken, the member is removed and the others are told it
+// parted; nobody is answered. Sent behind the joins, on a link that keeps order, it undoes them.
+message Withdraw {
+  string conn_id = 1;
+}
+
 // Channels' own monitor of a member connection (identifiers: [foldedChannel]): it has ended,
 // by Close or by a crash, whether or not it said it was leaving.
 message MemberDown {

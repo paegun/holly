@@ -4,7 +4,9 @@ import (
 	"strconv"
 	"time"
 
+	netv1 "github.com/paegun/holly/proto/net/v1"
 	"github.com/paegun/holly/runtime"
+	"google.golang.org/protobuf/proto"
 )
 
 // Config is how the links between nodes behave.
@@ -71,4 +73,18 @@ func Start(sys *runtime.System, cfg Config) error {
 		return sys.NetworkWithStream()
 	}
 	return sys.Network()
+}
+
+// Partition cuts the links between nodes a and b, in both directions: each loses every message
+// until Heal. With a stream over them, what it holds waits for the heal, or is given up
+// on if it has Tries. Nothing tells either node, as nothing tells it of a lost message.
+func Partition(sys *runtime.System, a, b string) { each(sys, a, b, &netv1.Cut{}) }
+
+// Heal ends a Partition: the links carry messages again.
+func Heal(sys *runtime.System, a, b string) { each(sys, a, b, &netv1.Mend{}) }
+
+func each(sys *runtime.System, a, b string, m proto.Message) {
+	for _, lane := range []string{a + ">" + b, b + ">" + a} {
+		sys.Send(runtime.Envelope{Receiver: runtime.LinkAddr, Identifiers: []string{lane}, Payload: m})
+	}
 }

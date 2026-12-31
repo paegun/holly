@@ -270,3 +270,26 @@ func TestAStreamThatMayGiveUpStillDeliversWhatALossyLinkLetsThrough(t *testing.T
 		}
 	}
 }
+
+// A partition loses everything on the links between two nodes until it heals, and a stream
+// over them, which does not give up, delivers what it held once it has, each once and in order.
+func TestAStreamDeliversWhatAPartitionHeldOnceItHeals(t *testing.T) {
+	sim, got, _ := twoNodes(t, nil, netsim.Config{Reliable: true})
+	netsim.Partition(sim.Sys, "n1", "n2")
+	sendN(sim, 3)
+	sim.RunUntilIdle()
+	for i := 0; i < 50 && sim.AdvanceToNextTimer(); i++ {
+		sim.RunUntilIdle()
+	}
+	if lost, _ := sim.Sys.Faults(); len(*got) != 0 || lost == 0 {
+		t.Fatalf("arrived %v, %d lost, during the partition", *got, lost)
+	}
+	netsim.Heal(sim.Sys, "n1", "n2")
+	sim.RunUntilIdle()
+	for sim.AdvanceToNextTimer() {
+		sim.RunUntilIdle()
+	}
+	if !reflect.DeepEqual(*got, []uint64{1, 2, 3}) || sim.Sys.InFlight() != 0 {
+		t.Fatalf("arrived %v with %d in flight after the heal, want 1 2 3", *got, sim.Sys.InFlight())
+	}
+}

@@ -40,6 +40,8 @@ actor Channels : Statem {
     (m : Left) late NoChannel
     // The channel ended before the notice that a member's connection did: nothing is left to remove.
     (m : MemberDown) late DevNull
+    // A Withdraw for a channel that is not there: no join of it was taken, or the channel ended.
+    (m : Withdraw) late DevNull
     // A Say that could not be taken: its sender is told, as for a channel it may not send to.
     (m : Say) fails {
         Connection ! Reply{ id: m.conn_id, code: "404", params: [m.nick, m.id, "Cannot send to channel"] }
@@ -116,6 +118,21 @@ actor Channels : Statem {
         }
         (m : MemberDown) {
             members -= m.conn_id
+        }
+
+        // A connection that gave up its join, which the channel took after all (its answer was
+        // lost, or the join was held by a partition), is not on the channel: it is removed and the
+        // others hear it part, as no departure will tell them.
+        (m : Withdraw) when m.conn_id \notin members {
+        }
+        (m : Withdraw) when #members = 1 {
+            stop
+        }
+        (m : Withdraw) {
+            members -= m.conn_id
+            c \in members {
+                Delivery ! PartNotice{ to: c, nick: nick_of[m.conn_id], channel: shown, reason: "" }
+            }
         }
 
         // A departing connection is always answered, with who is left to tell. Its connection

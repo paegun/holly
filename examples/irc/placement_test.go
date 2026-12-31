@@ -182,6 +182,16 @@ func (c *cluster) lapse(t *testing.T, d time.Duration) {
 	c.nodes[c.order[0]].settle(t)
 }
 
+// pass lets d of virtual time pass in steps, each settled, so that what a step cues, such as
+// the next send of a stream or of a join, falls due in a later one. It is for a run with a
+// partition, which the harness's own settle cannot wait out: it would let minutes pass.
+func (c *cluster) pass(t *testing.T, d, step time.Duration) {
+	t.Helper()
+	for left := d; left > 0; left -= step {
+		c.lapse(t, step)
+	}
+}
+
 func (c *cluster) dial(t *testing.T, node string) *client { return c.nodes[node].dial(t) }
 
 // lose declares the node lost: its actors end, and its sockets close.
@@ -642,5 +652,66 @@ func TestAJoinThatTheNetworkLosesIsSentAgain(t *testing.T) {
 	}
 	if delayed == 0 {
 		t.Fatal("no message lost delayed the join, so the test did not exercise a resend")
+	}
+}
+
+// partitioned is a cluster of three nodes with a stream over the links and a channel on n2, which
+// bob on n1 has joined. Then n0 and n2 are partitioned, and ann on n0 joins it for 12 seconds.
+func partitioned(t *testing.T, tries int) (c *cluster, ann, bob *client, channel string, answer []string) {
+	t.Helper()
+	c = newCluster(t, nil, "n0", "n1", "n2")
+	c.network(t, netsim.Config{Reliable: true, Tries: tries})
+	for i := 0; channel == ""; i++ {
+		if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
+			channel = ch
+		}
+	}
+	bob = c.dial(t, "n1")
+	bob.register("bob")
+	bob.send("JOIN " + channel)
+	bob.recv()
+	ann = c.dial(t, "n0")
+	ann.register("ann")
+	for _, n := range c.nodes {
+		n.rto = 0 // time passes by pass, as a partition holds messages in flight
+	}
+	netsim.Partition(c.sim.Sys, "n0", "n2")
+	ann.send("JOIN " + channel)
+	c.pass(t, 12*time.Second, 500*time.Millisecond)
+	return c, ann, bob, channel, ann.recv()
+}
+
+// The heal exposes what a give-up leaves behind: the stream held the joins, and delivers them
+// once the link is back, so the channel takes a member who was told her join failed. The
+// connection withdraws the join as it gives it up, behind the joins on the same link, so what
+// the heal delivers is undone: no ghost, and the channel's other members, who heard her join,
+// hear her part. With Tries the stream gives the joins up itself and there is nothing to undo.
+func TestAJoinAcrossAPartitionIsGivenUpAndWhatTheHealDeliversIsUndone(t *testing.T) {
+	for _, tries := range []int{0, 3} {
+		c, ann, bob, _, answer := partitioned(t, tries)
+		if len(answer) == 0 || !strings.Contains(answer[0], " 437 ") {
+			t.Fatalf("tries %d: the client was told %q during the partition, want the join given up (437)", tries, answer)
+		}
+		netsim.Heal(c.sim.Sys, "n0", "n2")
+		c.pass(t, 2*time.Second, 100*time.Millisecond)
+		if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
+			t.Errorf("tries %d: P2 after the heal: ghosts %v, missing %v", tries, ghosts, missing)
+		}
+		joins, parts := 0, 0
+		for _, l := range bob.recv() {
+			if strings.HasPrefix(l, ":ann JOIN ") {
+				joins++
+			}
+			if strings.HasPrefix(l, ":ann PART ") {
+				parts++
+			}
+		}
+		if joins != parts {
+			t.Errorf("tries %d: the other member heard %d joins and %d parts of ann", tries, joins, parts)
+		}
+		if tries == 0 && joins == 0 {
+			t.Errorf("tries 0: the heal delivered no join, so the test did not exercise the withdraw")
+		}
+		ann.close()
 	}
 }

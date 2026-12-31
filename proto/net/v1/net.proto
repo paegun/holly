@@ -56,3 +56,12 @@ message Pass {
   uint64 seq = 1;
   string tag = 2;
 }
+
+// Cut makes a link a partition: every message handed to it, and every one that matures on it
+// while it is cut, is lost, silently (identifiers: [lane]). It creates the link if it is not
+// there yet.
+message Cut {}
+
+// Mend ends a Cut: the link carries messages again (identifiers: [lane]). What was lost stays
+// lost, and a stream over the link sends what it still holds again.
+message Mend {}

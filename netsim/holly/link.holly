@@ -10,7 +10,8 @@ extern actor Egress
 // first is left to the scheduler. With FAULTS the link is UDP-like as well: a message may be
 // lost, or delivered twice, which `choose` leaves to the runtime (the first option is the
 // normal one, and the budgets of "drop" and "dup" say how many faults a run may have). A
-// lost message is not a dead letter and no one is told, unlike one for a lost node.
+// lost message is not a dead letter and no one is told, unlike one for a lost node. A link
+// that is Cut is a partition: it loses every message until it is Mended, whatever the faults.
 actor Link : Keyed {
     uses Flight
     uses Egress
@@ -19,6 +20,17 @@ actor Link : Keyed {
         env LATENCY duration = 0 seconds // time in flight, on the virtual clock
         env REORDER bool     = false     // messages may overtake one another
         env FAULTS bool      = false     // messages may be lost or duplicated
+        cut = false                      // a partition: every message is lost
+    }
+
+    (m : Cut) creates {
+        cut = true
+    }
+    (m : Mend) creates {
+        cut = false
+    }
+    (m : Wire) creates when cut {
+        Egress ! Drop{ seq: m.seq }
     }
 
     (m : Wire) creates when FAULTS {
@@ -47,6 +59,9 @@ actor Link : Keyed {
     }
     (m : Wire) creates {
         cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
+    }
+    (m : Matured) when cut {
+        Egress ! Drop{ seq: m.seq }
     }
     (m : Matured) {
         Egress ! Release{ seq: m.seq, lane: m.id }

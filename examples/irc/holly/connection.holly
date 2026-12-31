@@ -142,7 +142,9 @@ actor Connection : Statem {
         // A join that is not answered in time is sent again, as many times as JOIN_TRIES says:
         // the channel takes a repeat of a join it has as one, so a join that was taken and
         // whose answer was lost is not made twice. Then it is given up as though the channel
-        // had said it could not take it. A member the channel made after all is removed when
+        // had said it could not take it, and the channel is told to withdraw it: it goes behind
+        // the joins on the link, which keeps their order, so a join the link held and delivers
+        // later is undone. A member the channel made that this does not reach is removed when
         // this connection ends, which the channel monitors.
         (m : JoinExpired) when Channels.key(m.channel) \notin joining {
         }
@@ -154,6 +156,7 @@ actor Connection : Statem {
             joined -= Channels.key(m.channel)
             joining -= Channels.key(m.channel)
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
+            Channels ! Withdraw{ id: m.channel, conn_id: m.id }
             Codec ! Reply{ id: m.id, next: Driver, code: "437", params: [nick, m.channel, "Channel is temporarily unavailable"] }
         }
         (m : JoinFailed) {

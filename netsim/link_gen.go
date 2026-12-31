@@ -12,7 +12,7 @@ import (
 // Link is compiled from link.holly. It has one instance per key.
 func Link() runtime.Keyed {
 	return runtime.Keyed{
-		Creates: runtime.AnyOf(runtime.Is[*netv1.Wire], runtime.Is[*netv1.Wire], runtime.Is[*netv1.Wire]),
+		Creates: runtime.AnyOf(runtime.Is[*netv1.Cut], runtime.Is[*netv1.Mend], runtime.Is[*netv1.Wire], runtime.Is[*netv1.Wire], runtime.Is[*netv1.Wire], runtime.Is[*netv1.Wire]),
 		New: func() runtime.Actor {
 			hstate := ""
 			_ = hstate
@@ -20,14 +20,25 @@ func Link() runtime.Keyed {
 				LATENCY time.Duration
 				REORDER bool
 				FAULTS  bool
+				cut     bool
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 					LATENCY = runtime.EnvDuration(henv, "LATENCY", (0)*time.Second)
 					REORDER = runtime.EnvBool(henv, "REORDER", false)
 					FAULTS = runtime.EnvBool(henv, "FAULTS", false)
+					cut = false
 				},
 				Handlers: []runtime.Handler{
+					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Cut, henv runtime.Envelope) {
+						cut = true
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Mend, henv runtime.Envelope) {
+						cut = false
+					}),
+					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return cut }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Egress"), &netv1.Drop{Seq: uint64(int(m.Seq))})
+					}),
 					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return FAULTS }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
 						switch hctx.Choose("deliver", "drop", "dup") {
 						case 0:
@@ -51,6 +62,9 @@ func Link() runtime.Keyed {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
 						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
+					}),
+					runtime.On(func(m *netv1.Matured, henv runtime.Envelope) bool { return cut }, func(hctx *runtime.Ctx, m *netv1.Matured, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Egress"), &netv1.Drop{Seq: uint64(int(m.Seq))})
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Matured, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq)), Lane: henv.ID()})
