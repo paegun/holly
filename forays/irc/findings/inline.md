@@ -13,7 +13,8 @@ built, and what it costs.
 - The harness's 1.1-1.3 ms per `PRIVMSG` is not hop cost: 80 deliveries are about 30 us.
 
 ## Built
-`inline` in a Stateless actor's body (`Actor.Inline` in the runtime). Applied to `Channels/Delivery`.
+`inline` in a Stateless actor's body (`Actor.Inline` in the runtime). Applied to `Channels/Delivery`
+and, by hand in Go (`codec.go`, which is pure, total and has no externs), to `Codec`.
 - Checked: only Stateless, and no extern calls (Go code cannot be seen to be quick).
 - A send from a handler to an inline actor runs its handler at once, up to 16 calls deep (past it,
   the send is queued). `System.Send` from Go still queues.
@@ -27,7 +28,7 @@ built, and what it costs.
   independent connections differs), P3, P4, P7 and P8 hold in both, and every `Delivery` step
   of the queued run is an inline one in the other.
 - Runtime tests: the callee runs in the caller's step, is traced in order, and a panic ends the caller.
-- Result: `Delivery` leaves the scheduler: 80 to 64 deliveries at 16 members.
+- Result: `Delivery` and `Codec` leave the scheduler: 80 to 48 deliveries at 16 members (2 members: 10 to 6).
 
 ## Costs
 - **A bug in `Delivery` now ends the channel.** Before, `Delivery` restarted in place and the
@@ -39,5 +40,14 @@ built, and what it costs.
 - A cycle of inline actors is cut by the depth limit; a compile-time check is not written.
 - Fault injection (`Sim.CrashWhen`) cannot reach an inline callee, as it is not a scheduled step.
 
+## Keepalive is not inlined
+It is not a call-shaped actor, and what looked like its share of the path is not work.
+- It is Keyed, with state (`missed`), timers and a creating message. A call would run its
+  handler ahead of what is already queued for the same key, which its own comment
+  ("applied as the event is dequeued, ahead of any PingDue queued behind it") relies on being a queue.
+- The 20% is the driver's `SendQBytes`, emitted for every frame written (`driver.go`, one per
+  frame), which `Keepalive` has no handler for. 15 of its 16 deliveries per 16-member `PRIVMSG`
+  are that notice, delivered and dropped. Inlining would hide it, not remove it.
+
 ## Not done
-`Codec` (a Go actor), `Keepalive`, and an observed gain in latency, which the simulator cannot show.
+An observed gain in latency, which the simulator cannot show.

@@ -58,25 +58,30 @@ func TestInlineCallsChangeNothingButTheScheduling(t *testing.T) {
 				t.Errorf("seed %d: %s fails without them: %v", seed, p.name, err)
 			}
 		}
-		var inline, queued int
+		// every step an inline actor takes when queued is still in the trace, as a call
+		inline, queued := map[runtime.Addr]int{}, map[runtime.Addr]int{}
 		for _, d := range onTrace {
 			if d.Inline {
-				inline++
+				inline[d.Actor]++
 			}
 		}
 		for _, d := range offTrace {
 			if d.Inline {
 				t.Fatalf("seed %d: a delivery is marked inline with inlining off", seed)
 			}
-			if d.Actor == "Channels/Delivery" {
-				queued++
+			if inline[d.Actor] > 0 || d.Actor == "Codec" || d.Actor == "Channels/Delivery" {
+				queued[d.Actor]++
 			}
 		}
-		// every handling by Delivery is still in the trace, as a call
-		if inline != queued {
-			t.Errorf("seed %d: %d Delivery steps queued, %d as calls", seed, queued, inline)
+		for _, a := range []runtime.Addr{"Codec", "Channels/Delivery"} {
+			if inline[a] != queued[a] {
+				t.Errorf("seed %d: %s handled %d steps queued, %d as calls", seed, a, queued[a], inline[a])
+			}
+			if inline[a] == 0 {
+				t.Errorf("seed %d: %s was never called inline", seed, a)
+			}
+			calls += inline[a]
 		}
-		calls += inline
 	}
 	if calls == 0 {
 		t.Fatal("no inline call was made; the test would pass vacuously")

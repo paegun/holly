@@ -102,7 +102,8 @@ func Codec() runtime.Actor {
 
 func codec() runtime.Actor {
 	server := defaultServerName
-	return runtime.Actor{Init: func(_ *runtime.Ctx, env runtime.Env) {
+	// Inline: parse and format are total, quick and pure, so a send to it is a call.
+	return runtime.Actor{Inline: true, Init: func(_ *runtime.Ctx, env runtime.Env) {
 		server = runtime.EnvString(env, "SERVER_HOST", defaultServerName)
 	}, Handlers: []runtime.Handler{
 		runtime.On(nil, func(c *runtime.Ctx, m *ircv1.FrameReceived, env runtime.Envelope) {
