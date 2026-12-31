@@ -136,3 +136,55 @@ func TestExploreChannelMessagesKeepTheProperties(t *testing.T) {
 		t.Fatalf("%v", res.Failure)
 	}
 }
+
+func TestIsolationSeesWhatBlocksTheOthers(t *testing.T) {
+	ab := []runtime.Delivery{joins("c1", "a"), joins("c2", "b"), joins("c3", "c")}
+	slow := delivered("Connection#c3", "c3", &ircv1.SendQExceeded{})
+	cases := []struct {
+		name  string
+		trace []runtime.Delivery
+		want  string
+	}{
+		{"all reached", cat(ab, says("c1", "a", "hi"), reaches("c2", "a", "hi"), reaches("c3", "a", "hi")), ""},
+		{"the failed one is not owed", cat(ab, says("c1", "a", "hi"), slow, reaches("c2", "a", "hi")), ""},
+		{"it failed before the say", cat(ab, slow, says("c1", "a", "hi"), reaches("c2", "a", "hi")), ""},
+		{"a socket that closed", cat(ab, says("c1", "a", "hi"), delivered("Connection#c3", "c3", &ircv1.SocketClosed{}), reaches("c2", "a", "hi")), ""},
+		{"the channel dropped it", cat(ab, says("c1", "a", "hi"), delivered("Channels##ch", "#ch", &ircv1.MemberDown{ConnId: "c3"}), reaches("c2", "a", "hi")), ""},
+		{"the others starved by the slow one", cat(ab, says("c1", "a", "hi"), slow), "c2 was never handed"},
+		{"a healthy one missed", cat(ab, says("c1", "a", "hi"), reaches("c2", "a", "hi")), "c3 was never handed"},
+		{"one of two messages missed", cat(ab, says("c1", "a", "one"), says("c1", "a", "two"), reaches("c2", "a", "one"), reaches("c3", "a", "one"), reaches("c3", "a", "two")), "c2 was never handed"},
+	}
+	for _, c := range cases {
+		err := runtime.Check(c.trace, irc.Isolation)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: got %v, want a violation with %q", c.name, err, c.want)
+		}
+	}
+}
+
+// One of three members drops and the others are still handed everything, whichever step the
+// connection crashed at: the crash is the failure, and the channel learns of it as MemberDown.
+func TestExploreAFailedMemberDoesNotBlockTheOthers(t *testing.T) {
+	conns := map[string][]string{
+		"c1": {"NICK a", "USER u 0 * :r", "JOIN #ch", "PRIVMSG #ch :one"},
+		"c2": {"NICK b", "USER u 0 * :r", "JOIN #ch", "PRIVMSG #ch :two"},
+		"c3": {"NICK c", "USER u 0 * :r", "JOIN #ch"},
+	}
+	res := runtime.Explore{
+		Setup: ircScenario(conns),
+		Check: func(s *runtime.Sim) error {
+			return runtime.Check(s.Trace, irc.Isolation)
+		},
+		MaxRuns:  5000,
+		MaxSteps: 500,
+		Crashes:  1,
+		CanCrash: func(a runtime.Addr) bool { return strings.HasPrefix(string(a), "Connection#c3") },
+	}.Run()
+	t.Logf("%d runs, %d pruned, exhausted %v", res.Runs, res.Pruned, res.Exhausted)
+	if res.Failure != nil {
+		t.Fatalf("%v", res.Failure)
+	}
+}

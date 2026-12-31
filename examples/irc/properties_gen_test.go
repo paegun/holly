@@ -146,3 +146,94 @@ func SenderOrder() runtime.Property {
 		End: []runtime.Ended{},
 	}
 }
+
+// Isolation is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func Isolation() runtime.Property {
+	var (
+		members map[string][]string
+		due     map[string]int
+	)
+	{
+		henv := runtime.Env{}
+		_ = henv
+		members = map[string][]string{}
+		due = map[string]int{}
+	}
+	return runtime.Property{
+		Name:    "Isolation",
+		Watches: []runtime.Addr{"Channels", "Connection", "Codec"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("Channels", func(m *ircv1.Join, henv runtime.Envelope) bool { return runtime.Contains(members[henv.ID()], m.ConnId) }, func(hreport *runtime.Report, m *ircv1.Join, henv runtime.Envelope) {
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Join, henv runtime.Envelope) {
+				members[henv.ID()] = append(members[henv.ID()], m.ConnId)
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Part, henv runtime.Envelope) {
+				members[henv.ID()] = runtime.Remove(members[henv.ID()], m.ConnId)
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Withdraw, henv runtime.Envelope) {
+				members[henv.ID()] = runtime.Remove(members[henv.ID()], m.ConnId)
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.Left, henv runtime.Envelope) {
+				for _, ch := range runtime.Domain(members) {
+					_ = ch
+					members[ch] = runtime.Remove(members[ch], m.ConnId)
+				}
+				delete(due, m.ConnId)
+			}),
+			runtime.Seen("Channels", nil, func(hreport *runtime.Report, m *ircv1.MemberDown, henv runtime.Envelope) {
+				for _, ch := range runtime.Domain(members) {
+					_ = ch
+					members[ch] = runtime.Remove(members[ch], m.ConnId)
+				}
+				delete(due, m.ConnId)
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.SendQExceeded, henv runtime.Envelope) {
+				for _, ch := range runtime.Domain(members) {
+					_ = ch
+					members[ch] = runtime.Remove(members[ch], henv.ID())
+				}
+				delete(due, henv.ID())
+			}),
+			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.SocketClosed, henv runtime.Envelope) {
+				for _, ch := range runtime.Domain(members) {
+					_ = ch
+					members[ch] = runtime.Remove(members[ch], henv.ID())
+				}
+				delete(due, henv.ID())
+			}),
+			runtime.Seen("Channels", func(m *ircv1.Say, henv runtime.Envelope) bool {
+				others := members[henv.ID()]
+				_ = others
+				return runtime.Contains(others, m.ConnId)
+			}, func(hreport *runtime.Report, m *ircv1.Say, henv runtime.Envelope) {
+				others := members[henv.ID()]
+				_ = others
+				others = runtime.Remove(others, m.ConnId)
+				for _, c := range others {
+					_ = c
+					due[c] += 1
+				}
+			}),
+			runtime.Seen("Codec", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (m.Verb != "PRIVMSG") }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+			}),
+			runtime.Seen("Codec", func(m *ircv1.Raw, henv runtime.Envelope) bool { return !runtime.Has(due, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+			}),
+			runtime.Seen("Codec", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (due[henv.ID()] == 1) }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				delete(due, henv.ID())
+			}),
+			runtime.Seen("Codec", nil, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				due[henv.ID()] -= 1
+			}),
+		},
+		End: []runtime.Ended{
+			runtime.Ending(nil, func(hreport *runtime.Report) {
+				for _, c := range runtime.Domain(due) {
+					_ = c
+					hreport.Violated((c + " was never handed a channel message, though it had not failed"))
+				}
+			}),
+		},
+	}
+}

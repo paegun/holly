@@ -60,7 +60,7 @@ Each capability the app needed, and where it ended up. Tags as above.
 | Retry (delete, three attempts) | application, carried in the message (`left`) | Established | No retry facility in the language. A counter in the failure message was enough |
 | Rate limiting | not needed | n/a | Not in the subset |
 | Schedule exploration, crash injection | runtime test utility (`Explore`, `Sim`, `CrashWhen`) | Established | Not language. Holly's contribution is that the protocol is declared, so one terminal check serves every change (testing.md) |
-| Property language (invariants) | the `Property` archetype: an actor that watches the deliveries of a run and says `violated` (properties.md) | First slice | P3 and P4 are holly. P2, P7, P8 stay in Go tests (testing.md) |
+| Property language (invariants) | the `Property` archetype: an actor that watches the deliveries of a run and says `violated` (properties.md) | First slice | P3, P4 and P7 are holly. P2 and P8 stay in Go tests (testing.md) |
 | Cross-sender ordering model | nowhere | Open question | The explorer models per-pair FIFO only. Leg 8 |
 | Crashed-channel recovery | nowhere | Deferred | Durable holly (lifecycle-failure.md) |
 

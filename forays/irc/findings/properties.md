@@ -13,10 +13,23 @@ Go. Option A (a harness runtime that connects to the server under test) is not b
   `Explore{Check}` takes it directly, so a property is held under every interleaving.
 - **Established.** A property that panics (for example on a message it cannot read) is reported
   as a violation, "the property itself failed".
-- P3 `DeliveredExactlyOnce` and P4 `SenderOrder` observe the `Raw` that reaches the `Codec`, the
+- P7 `Isolation` is below. P3 `DeliveredExactlyOnce` and P4 `SenderOrder` observe the `Raw` that reaches the `Codec`, the
   last step before the bytes. Both are held to hand-made traces that break them in each way
   (a second copy, the sender hearing itself, a non-member, a part, a missing delivery, a reorder),
   to S4, to an `Explore` of two members talking and joining, and to duplicating reliable links.
+
+## P7 `Isolation`
+- **Established.** A connection has failed when its driver reports `SendQExceeded` or
+  `SocketClosed`, or its channel is told `Left` or `MemberDown`. It is then owed nothing and is
+  no one's recipient. Every other member must still be handed each message said; what is due at
+  the end was held up. It counts per recipient, so unlike P3 it does not tell copies apart.
+- Held to hand-made traces (starved by a slow one, a healthy one missed, a failure before or
+  after the say), to S7 (asserting the trace holds a `SendQExceeded`, so it is not vacuous), and
+  to an `Explore` of three members with one connection crash.
+- **Awkward case, harvest.** Without `if`, a local or a helper, "forget this connection in every
+  channel" is a loop over `domain(members)` with an unconditional remove, and "failed" is
+  repeated across four handlers where a group over differently named ids would do. The
+  property is stated as counts and set removal, because a loop cannot filter.
 
 ## Choices to review
 - **Language change.** Reading `m.params[0]` needed list indexing, so `l[i]` is read-only and
@@ -29,4 +42,4 @@ Go. Option A (a harness runtime that connects to the server under test) is not b
   sender's messages to two channels could be reordered; this is not yet explored.
 
 ## Not done
-P7 and P8, a live observer of a running server, and option A.
+P8, a live observer of a running server, and option A.

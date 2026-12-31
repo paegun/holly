@@ -94,7 +94,7 @@ established. "By construction" means the mechanism makes it true and nothing che
 | P4 per-sender order | `SenderOrder`, a holly `Property` actor (properties.md) | S4 | as P3 |
 | P5 release on disconnect | partial: `Keyed` plus `stop`, the lifecycle warning, `fails`, `Stateless` shape | S1 tests | **no instance outlives a connection, under every schedule and one or two crashes; sockets closed; `ConnState` empty**. `connectionEnds` (a client that closed): faithful and reordering links, 0 violations; lossy links (20%), fails in 32 of 100 seeds |
 | P6 bounded buffering | none (a driver property) | driver tests, S7 | none |
-| P7 isolation | none | **S7** | none |
+| P7 isolation | `Isolation`, a holly `Property` actor (properties.md) | **S7**; the property over the S7 trace | every interleaving of three members with one connection crashed (5000 runs) |
 | P8 registration gating | none | S2 tests | none |
 | P9 frame integrity | none (a driver and codec property) | **framer tests, including "result does not depend on chunking"** | none |
 | P10 liveness | none | **S6 on virtual time** | PONG racing the tick, 40 seeds |

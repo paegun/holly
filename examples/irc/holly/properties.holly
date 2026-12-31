@@ -102,3 +102,72 @@ actor SenderOrder : Property {
         last[pair] = here
     }
 }
+
+// P7: one slow or failed connection does not block delivery to the others. A connection has
+// failed once its driver reports it past the SendQ limit or its socket closed, or the channel
+// is told it left or went down; from then on it is owed nothing and is no one's recipient. The
+// rest of the members must still be handed each message said to the channel: what is still due
+// at the end of the run was held up, by whoever failed or by something else. Due is counted per
+// recipient, so unlike P3 it does not tell apart copies, only that the others were not starved.
+actor Isolation : Property {
+    uses Channels
+    uses Connection
+    uses Codec
+
+    (_ : Init) {
+        members = #[] // folded channel to the connection ids in it, as the channel was told
+        due = #[]     // connection id to how many channel messages it is still owed
+    }
+
+    (m : Join) at Channels when m.conn_id \in members[m.id] {
+    }
+    (m : Join) at Channels {
+        members[m.id] += m.conn_id
+    }
+    (m : Part) at Channels {
+        members[m.id] -= m.conn_id
+    }
+    (m : Withdraw) at Channels {
+        members[m.id] -= m.conn_id
+    }
+    (m : Left) at Channels {
+        ch \in domain(members) { members[ch] -= m.conn_id }
+        due -= m.conn_id
+    }
+    (m : MemberDown) at Channels {
+        ch \in domain(members) { members[ch] -= m.conn_id }
+        due -= m.conn_id
+    }
+    (m : SendQExceeded) at Connection {
+        ch \in domain(members) { members[ch] -= m.id }
+        due -= m.id
+    }
+    (m : SocketClosed) at Connection {
+        ch \in domain(members) { members[ch] -= m.id }
+        due -= m.id
+    }
+
+    (m : Say) at Channels with others = members[m.id] when m.conn_id \in others {
+        others -= m.conn_id
+        c \in others {
+            due[c] += 1
+        }
+    }
+
+    (m : Raw) at Codec when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at Codec when m.id \notin due {
+    }
+    (m : Raw) at Codec when due[m.id] = 1 {
+        due -= m.id
+    }
+    (m : Raw) at Codec {
+        due[m.id] -= 1
+    }
+
+    (_ : End) {
+        c \in domain(due) {
+            violated c + " was never handed a channel message, though it had not failed"
+        }
+    }
+}

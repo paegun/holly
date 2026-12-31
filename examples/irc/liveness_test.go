@@ -171,6 +171,18 @@ func TestS7SlowConsumerIsDroppedWhileOthersAreNeverBlocked(t *testing.T) {
 	if !(&client{conn: slow.conn}).closedSoon() {
 		t.Fatal("slow consumer's socket is still open")
 	}
+	dropped := 0
+	for _, d := range s.sim.Trace {
+		if _, ok := d.Env.Payload.(*ircv1.SendQExceeded); ok {
+			dropped++
+		}
+	}
+	if dropped == 0 {
+		t.Fatal("the trace has no SendQExceeded, so isolation was not tested")
+	}
+	if err := runtime.Check(s.sim.Trace, irc.Isolation); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // recorder stands in for a Connection and keeps the reasons of the Closes it receives.
