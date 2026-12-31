@@ -112,9 +112,11 @@ func (p *Property) protect(f func()) {
 }
 
 // Observe gives the property the delivery at index step of the trace. A step that crashed
-// ran no handler, so nothing was handled and it is not seen.
+// ran no handler, so nothing was handled and it is not seen. A step that set the message aside
+// handled nothing either: the message is seen when it is handed over again, and a property
+// follows the handling of a message, so it does not model what the actor sets aside.
 func (p *Property) Observe(step int, d Delivery) {
-	if d.Crashed || !p.watches(d.Actor) {
+	if d.Crashed || d.Postponed || !p.watches(d.Actor) {
 		return
 	}
 	p.report.name, p.report.step, p.report.cur = p.Name, step, &d

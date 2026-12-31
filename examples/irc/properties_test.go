@@ -193,6 +193,12 @@ func commandTo(conn string, payload runtime.Message) runtime.Delivery {
 	return delivered("Connection#"+conn, conn, payload)
 }
 
+// aside is a delivery the actor set aside, to be handed over again.
+func aside(d runtime.Delivery) runtime.Delivery {
+	d.Postponed = true
+	return d
+}
+
 func answered451(conn string) runtime.Delivery {
 	return delivered("Codec", conn, &ircv1.Reply{Code: "451"})
 }
@@ -217,9 +223,11 @@ func TestRegistrationGateSeesWhatBreaksIt(t *testing.T) {
 		{"joined without a user", []runtime.Delivery{nick, claimed, join, answered451("c1"), delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c1", Nick: "a"})}, "joined a channel before it registered"},
 		{"spoke without a nick", []runtime.Delivery{user, delivered("Channels##ch", "#ch", &ircv1.Say{ConnId: "c1", Nick: "a"})}, "spoke to a channel before it registered"},
 		{"left before registering", []runtime.Delivery{delivered("Channels##ch", "#ch", &ircv1.Part{ConnId: "c1"})}, "left a channel before it registered"},
-		{"set aside while the claim is in flight", []runtime.Delivery{nick, join, claimed, user, join, delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c1", Nick: "a"})}, ""},
-		{"set aside, then the nick is taken", []runtime.Delivery{nick, join, commandTo("c1", &ircv1.NickTaken{}), join, answered451("c1")}, ""},
-		{"set aside, then the nick is taken, never answered", []runtime.Delivery{nick, join, commandTo("c1", &ircv1.NickTaken{}), join}, "not answered 451"},
+		{"set aside while the claim is in flight", []runtime.Delivery{nick, aside(join), aside(user), claimed, user, join, delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c1", Nick: "a"})}, ""},
+		{"set aside, then the nick is taken", []runtime.Delivery{nick, aside(join), commandTo("c1", &ircv1.NickTaken{}), join, answered451("c1")}, ""},
+		{"set aside, then the nick is taken, never answered", []runtime.Delivery{nick, aside(join), commandTo("c1", &ircv1.NickTaken{}), join}, "not answered 451"},
+		{"set aside and never handled again owes nothing", []runtime.Delivery{nick, aside(join)}, ""},
+		{"a user seen only as set aside is no registration", []runtime.Delivery{nick, claimed, aside(user), delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c1", Nick: "a"})}, "joined a channel before it registered"},
 		{"told to close, so dropped", []runtime.Delivery{commandTo("c1", &ircv1.Close{}), join}, ""},
 		{"another connection is not affected", cat(registered, delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c2", Nick: "b"})), "c2 joined"},
 	}

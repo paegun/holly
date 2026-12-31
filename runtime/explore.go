@@ -220,7 +220,7 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 			injected++
 			addr = crashOpts[f.choice-len(opts)]
 			sim.Sys.fp = &footprint{}
-			env, _ := sim.Sys.run(addr, true)
+			env, _, _ := sim.Sys.run(addr, true)
 			fp = sim.Sys.fp
 			sim.Sys.fp = nil
 			sim.Trace = append(sim.Trace, Delivery{Actor: addr, Env: env, Crashed: true})
@@ -240,11 +240,11 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 		} else {
 			addr = opts[f.choice]
 			sim.Sys.fp = &footprint{}
-			env, _ := sim.Sys.step(addr)
+			env, _, postponed := sim.Sys.step(addr)
 			fp = sim.Sys.fp
 			sim.Sys.fp = nil
 			forks[at].fps[f.choice] = fp
-			sim.Trace = append(sim.Trace, Delivery{Actor: addr, Env: env})
+			sim.Trace = append(sim.Trace, Delivery{Actor: addr, Env: env, Postponed: postponed})
 		}
 
 		// Steps that were asleep, and options already explored here, stay asleep only if

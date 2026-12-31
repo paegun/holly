@@ -96,7 +96,8 @@ type Ctx struct {
 	self Addr
 	cur  Envelope
 
-	stopped bool
+	stopped   bool
+	postponed bool // the current message was set aside
 }
 
 func (c *Ctx) Self() Addr { return c.self }
@@ -177,6 +178,7 @@ func (c *Ctx) Postpone() {
 	defer c.sys.mu.Unlock()
 	e := c.sys.actors[c.self]
 	e.mb.postponed = append(e.mb.postponed, c.cur)
+	c.postponed = true
 }
 
 // RetryPostponed returns postponed messages to the head of the mailbox in their original

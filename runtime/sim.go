@@ -24,6 +24,9 @@ type Delivery struct {
 	Env   Envelope
 	// Crashed marks a step that Explore made crash instead of run.
 	Crashed bool
+	// Postponed marks a step in which the actor set the message aside to be handed over again
+	// when its state changes. It was seen, not handled: the handling is the later step.
+	Postponed bool
 }
 
 // Sim is the deterministic scheduler: a virtual clock, one handler step at a time, a
@@ -59,13 +62,13 @@ func (s *Sim) Step() bool {
 	if s.CrashWhen != nil {
 		if head, ok := s.Sys.peek(addr); ok && s.CrashWhen(addr, head) {
 			s.CrashWhen = nil
-			env, _ := s.Sys.run(addr, true)
+			env, _, _ := s.Sys.run(addr, true)
 			s.Trace = append(s.Trace, Delivery{Actor: addr, Env: env, Crashed: true})
 			return true
 		}
 	}
-	env, _ := s.Sys.step(addr)
-	s.Trace = append(s.Trace, Delivery{Actor: addr, Env: env})
+	env, _, postponed := s.Sys.step(addr)
+	s.Trace = append(s.Trace, Delivery{Actor: addr, Env: env, Postponed: postponed})
 	return true
 }
 

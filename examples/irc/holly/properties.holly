@@ -175,23 +175,22 @@ actor Isolation : Property {
 group Gated = CmdJoin | CmdPart | CmdPrivmsg
 
 // P8: until a connection has registered, a command that needs it (JOIN, PART, PRIVMSG) is answered
-// 451 and changes nothing. The property follows the registration of each connection from what
-// its Connection is handed: a nick that is claimed and a user, in either order, with what comes
-// while the claim is in flight set aside, as the connection sets it aside, and judged when it
-// comes again. Each such command owes one 451 to the Codec, and a 451 with no command to
-// answer is wrong too. A connection that has not registered must not be seen on a channel: no
-// Join, Part or Say of it reaches Channels. What a connection is handed once it is told to close
-// is dropped, so it owes nothing.
+// 451 and changes nothing. A connection is registered once it has been told its nick is claimed
+// and has handled USER, in either order. Each such command owes one 451 to the Codec, and a 451
+// with no command to answer is wrong too. A connection that has not registered must not be seen
+// on a channel: no Join, Part or Say of it reaches Channels. What a connection is handed once it
+// is told to close is dropped, so it owes nothing. What the connection sets aside while a nick
+// claim is in flight is not seen until it is handed over again, which is the tap's doing
+// (Delivery.Postponed): the property follows handling and does not model the Connection.
 actor RegistrationGate : Property {
     uses Channels
     uses Connection
     uses Codec
 
     (_ : Init) {
-        claiming = {}   // connections with a nick claim in flight
-        claimed = {}    // connections that hold a nick
-        has_user = {}   // connections that have sent USER
-        registered = {} // connections that hold a nick and have sent USER
+        claimed = {}    // connections told their nick is claimed
+        has_user = {}   // connections that have handled USER
+        registered = {} // connections that are both
         over = {}       // connections told to close
         due = #[]       // connection id to the 451s it is still owed
     }
@@ -201,31 +200,12 @@ actor RegistrationGate : Property {
         due -= m.id
     }
 
-    (m : CmdNick) at Connection when m.nick = "" {
-    }
-    (m : CmdNick) at Connection when m.id \in claiming {
-    }
-    (m : CmdNick) at Connection when m.id \in claimed {
-    }
-    (m : CmdNick) at Connection {
-        claiming \/= m.id
-    }
     (m : NickClaimed) at Connection when m.id \in has_user {
-        claiming -= m.id
         claimed \/= m.id
         registered \/= m.id
     }
     (m : NickClaimed) at Connection {
-        claiming -= m.id
         claimed \/= m.id
-    }
-    (m : NickTaken) at Connection {
-        claiming -= m.id
-    }
-    (m : ClaimFailed) at Connection {
-        claiming -= m.id
-    }
-    (m : CmdUser) at Connection when m.id \in claiming {
     }
     (m : CmdUser) at Connection when m.id \in claimed {
         has_user \/= m.id
@@ -236,8 +216,6 @@ actor RegistrationGate : Property {
     }
 
     (m : Gated) at Connection when m.id \in over {
-    }
-    (m : Gated) at Connection when m.id \in claiming {
     }
     (m : Gated) at Connection when m.id \in registered {
     }

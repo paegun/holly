@@ -502,16 +502,17 @@ func (s *System) nextDue() (time.Time, bool) {
 
 // step takes one message for addr and runs the first matching handler. The caller must
 // not run step for the same actor concurrently.
-func (s *System) step(addr Addr) (Envelope, bool) { return s.run(addr, false) }
+func (s *System) step(addr Addr) (Envelope, bool, bool) { return s.run(addr, false) }
 
-// run is step, or with inject, a step whose handler crashes before doing anything.
-func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
+// run is step, or with inject, a step whose handler crashes before doing anything. It returns
+// the message, whether there was one, and whether the handler set it aside (Ctx.Postpone).
+func (s *System) run(addr Addr, inject bool) (Envelope, bool, bool) {
 	s.mu.Lock()
 	e := s.actors[addr]
 	env, ok := e.mb.pop(s.clock.Now())
 	s.mu.Unlock()
 	if !ok {
-		return Envelope{}, false
+		return Envelope{}, false, false
 	}
 	c := &Ctx{sys: s, self: addr, cur: env}
 	if s.traffic != nil {
@@ -528,12 +529,12 @@ func (s *System) run(addr Addr, inject bool) (Envelope, bool) {
 		}
 	}); v != nil {
 		s.crash(addr, env, false, v.val)
-		return env, true
+		return env, true, false
 	}
 	if c.stopped {
 		s.remove(addr, true, Stopped)
 	}
-	return env, true
+	return env, true, c.postponed
 }
 
 // remove drops a stopped actor. What was still queued for it becomes dead letters, except

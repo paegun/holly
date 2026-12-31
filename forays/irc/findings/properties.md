@@ -36,11 +36,14 @@ Go. Option A (a harness runtime that connects to the server under test) is not b
   handed (a claimed nick and a user, in either order, and `Close`), then holds three rules: each
   JOIN, PART or PRIVMSG handled before registration owes one 451 at the `Codec`; a 451 with no such
   command is wrong; and no `Join`, `Part` or `Say` of an unregistered connection reaches `Channels`.
-- **Awkward case, harvest.** The trace shows a postponed message each time it is handed over, so
-  the property must model `Claiming` (what is set aside) to judge a command once, which restates
-  a part of the connection's own state machine. A property over the effects alone (the 451s) cannot
-  tell a postponed command from a handled one. Either the tap marks a postponed delivery, or a
-  property keeps a model; the first is the more general fix.
+- **Awkward case, then fixed.** The first version modelled the connection's `Claiming` state to
+  judge a command once, because the trace showed a postponed message each time it was handed
+  over. That restates the unit under test, which a property must not. The tap now marks the step
+  in which an actor set a message aside (`Delivery.Postponed`, from `Ctx.Postpone`), and a
+  property is not shown that step: it follows handling, and sees the message when it is handed
+  over again. `claiming`, `NickTaken`, `ClaimFailed` and the `CmdNick` handlers left the property.
+  What remains is the definition of registered (a claimed nick and a handled USER), which is the
+  rule itself. Open: is hiding the step enough, or should a property be able to ask for it?
 - Held to hand-made traces, a server session (asserting at least three 451s), and an `Explore` of
   three connections with a nick taken. Dropping the 451 of PART from `Connection` fails the
   session and the `Explore` at once.

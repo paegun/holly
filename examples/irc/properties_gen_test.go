@@ -242,7 +242,6 @@ func Isolation() runtime.Property {
 // deliveries of the run (runtime.Check).
 func RegistrationGate() runtime.Property {
 	var (
-		claiming   map[string]struct{}
 		claimed    map[string]struct{}
 		has_user   map[string]struct{}
 		registered map[string]struct{}
@@ -252,7 +251,6 @@ func RegistrationGate() runtime.Property {
 	{
 		henv := runtime.Env{}
 		_ = henv
-		claiming = map[string]struct{}{}
 		claimed = map[string]struct{}{}
 		has_user = map[string]struct{}{}
 		registered = map[string]struct{}{}
@@ -267,31 +265,12 @@ func RegistrationGate() runtime.Property {
 				over[henv.ID()] = struct{}{}
 				delete(due, henv.ID())
 			}),
-			runtime.Seen("Connection", func(m *ircv1.CmdNick, henv runtime.Envelope) bool { return (m.Nick == "") }, func(hreport *runtime.Report, m *ircv1.CmdNick, henv runtime.Envelope) {
-			}),
-			runtime.Seen("Connection", func(m *ircv1.CmdNick, henv runtime.Envelope) bool { return runtime.Has(claiming, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdNick, henv runtime.Envelope) {
-			}),
-			runtime.Seen("Connection", func(m *ircv1.CmdNick, henv runtime.Envelope) bool { return runtime.Has(claimed, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdNick, henv runtime.Envelope) {
-			}),
-			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.CmdNick, henv runtime.Envelope) {
-				claiming[henv.ID()] = struct{}{}
-			}),
 			runtime.Seen("Connection", func(m *ircv1.NickClaimed, henv runtime.Envelope) bool { return runtime.Has(has_user, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.NickClaimed, henv runtime.Envelope) {
-				delete(claiming, henv.ID())
 				claimed[henv.ID()] = struct{}{}
 				registered[henv.ID()] = struct{}{}
 			}),
 			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.NickClaimed, henv runtime.Envelope) {
-				delete(claiming, henv.ID())
 				claimed[henv.ID()] = struct{}{}
-			}),
-			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.NickTaken, henv runtime.Envelope) {
-				delete(claiming, henv.ID())
-			}),
-			runtime.Seen("Connection", nil, func(hreport *runtime.Report, m *ircv1.ClaimFailed, henv runtime.Envelope) {
-				delete(claiming, henv.ID())
-			}),
-			runtime.Seen("Connection", func(m *ircv1.CmdUser, henv runtime.Envelope) bool { return runtime.Has(claiming, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdUser, henv runtime.Envelope) {
 			}),
 			runtime.Seen("Connection", func(m *ircv1.CmdUser, henv runtime.Envelope) bool { return runtime.Has(claimed, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdUser, henv runtime.Envelope) {
 				has_user[henv.ID()] = struct{}{}
@@ -305,12 +284,6 @@ func RegistrationGate() runtime.Property {
 			runtime.Seen("Connection", func(m *ircv1.CmdPart, henv runtime.Envelope) bool { return runtime.Has(over, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdPart, henv runtime.Envelope) {
 			}),
 			runtime.Seen("Connection", func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return runtime.Has(over, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
-			}),
-			runtime.Seen("Connection", func(m *ircv1.CmdJoin, henv runtime.Envelope) bool { return runtime.Has(claiming, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdJoin, henv runtime.Envelope) {
-			}),
-			runtime.Seen("Connection", func(m *ircv1.CmdPart, henv runtime.Envelope) bool { return runtime.Has(claiming, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdPart, henv runtime.Envelope) {
-			}),
-			runtime.Seen("Connection", func(m *ircv1.CmdPrivmsg, henv runtime.Envelope) bool { return runtime.Has(claiming, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdPrivmsg, henv runtime.Envelope) {
 			}),
 			runtime.Seen("Connection", func(m *ircv1.CmdJoin, henv runtime.Envelope) bool { return runtime.Has(registered, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.CmdJoin, henv runtime.Envelope) {
 			}),
