@@ -1,7 +1,8 @@
 # Properties as holly (leg 8, first slice)
 
 Option B of the two ways to test properties: a holly actor that watches a run, with generated
-Go. Option A (a harness runtime that connects to the server under test) is not built.
+Go. Option A, a harness that connects to the server under test and checks what its clients are
+handed, is the last section.
 
 ## What exists
 - **Established.** The `Property` archetype (`examples/irc/holly/properties.holly`). It `uses`
@@ -83,5 +84,35 @@ registering), 30 seeds per lane, checked by all four properties.
   between the Say and its Raw. Both properties assume each sender's texts are unique.
 - **P4 scope.** Per sender, channel and recipient. It says nothing of the order between channels.
 
+## Option A: the wire (leg 9 follow-up)
+- **Built.** `examples/irc/wire`: a `Tap` that records what clients write and what they are handed
+  as `Raw` deliveries to `ClientTx` and `ClientRx`, with the client's id, from the simulator's
+  sockets (`fakenet`) or real ones. The same `Property` archetype checks it: `holly/wire.holly` has
+  W3, W4 and W8, which are P3, P4 and P8 as a client could state them (nothing of P7 yet). A client
+  is a member from its own JOIN, or from the end of its names, and a PRIVMSG it writes is owed to
+  the others who are members then.
+- **Held.** To hand-made lines that break each rule (`TestWirePropertiesSeeWhatBreaksThem`); to
+  every lane P3, P4, P7 and P8 are held to, with the same verdicts; and over real TCP with the real
+  driver and runner (`TestWirePropertiesOverRealTCP`, five runs, and under `-race`).
+- **Finding: it sees what the tap cannot.** The tap owes a message from the moment its channel is told
+  (`Say`); the wire from the moment the client wrote it. On the lossy lane with no stream, 20 of 30
+  seeds lose a message before its channel: P3 holds in all of them and W3 flags all of them
+  (`TestTheWireSeesAMessageLostBeforeItsChannel...`). Where the tap flags and the wire does not: 0.
+- **Finding: faults after the tap.** `Options.WrapCodec` puts a fault in the Codec, where the tap
+  records what it was handed and not what it did. A Codec that drops a character, swallows a
+  recipient's messages, sends each twice, or swaps each pair: P3, P4, P7 and P8 hold in every case, and
+  W3 (the first three) or W4 (the swap) flags it (`TestTheWireSeesWhatACodecDoesAfterTheTapLooks`),
+  in the simulator and over TCP.
+- **Finding: a barrier is not a wait.** Over TCP a PING is answered while a nick is still being claimed
+  (the claim is postponed, the PING is not), so a test that reads to the PONG has not read the
+  welcome. The harness waits for the 001 and the end of the names instead; the rest of a run is
+  settled with a barrier, twice. This lane finds more than it explains: it is timing, not replay.
+- **Costs.** The order of the wire trace across clients is the order the harness read them in,
+  which in the simulator is after each settle and over TCP is per client. Within a client it is the
+  socket's. W3 and W4 assume each text is said once to a channel, as P3 and P4 do, and a client
+  that never hears its join (both lost) is not owed anything and is handed what it is not owed.
+  The Codec fault hook is a production option used only by tests.
+
 ## Not done
-a live observer of a running server, and option A.
+A live observer of a running server, P7 on the wire, and faults in the driver and the network
+below the Codec (the wire sees them, but none was injected).

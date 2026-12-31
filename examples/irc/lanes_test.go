@@ -28,6 +28,21 @@ var properties = []struct {
 // property says of the run, and how many messages the network lost.
 func talk(t *testing.T, seed uint64, cfg netsim.Config, oneChannel bool) (verdicts map[string]error, lost int) {
 	t.Helper()
+	c := session(t, seed, cfg, oneChannel)
+	verdicts = map[string]error{}
+	for _, p := range properties {
+		verdicts[p.name] = runtime.Check(c.sim.Trace, p.make)
+	}
+	for _, p := range wireProperties {
+		verdicts[p.name] = runtime.Check(c.tap.Trace(), p.make)
+	}
+	lost, _ = c.sim.Sys.Faults()
+	return verdicts, lost
+}
+
+// session is the talk, run: the cluster it ran on holds the trace and the wire.
+func session(t *testing.T, seed uint64, cfg netsim.Config, oneChannel bool) *cluster {
+	t.Helper()
 	cfg.Seed = seed
 	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
 	c.network(t, cfg)
@@ -60,12 +75,10 @@ func talk(t *testing.T, seed uint64, cfg netsim.Config, oneChannel bool) (verdic
 	ann.send("PRIVMSG "+north+" :a1", "PRIVMSG "+south+" :b1", "PRIVMSG "+north+" :a2", "PRIVMSG "+south+" :b2")
 	bob.send("PRIVMSG " + north + " :c1")
 	c.pass(t, 10*time.Second, time.Second)
-	verdicts = map[string]error{}
-	for _, p := range properties {
-		verdicts[p.name] = runtime.Check(c.sim.Trace, p.make)
+	for _, u := range []*client{ann, bob, dee} {
+		u.recv()
 	}
-	lost, _ = c.sim.Sys.Faults()
-	return verdicts, lost
+	return c
 }
 
 // The same session over a faithful network, a lossy one with no retry, and one with a stream
@@ -99,7 +112,7 @@ func TestPropertiesOverThePlacedAndLossyLanes(t *testing.T) {
 			for seed := uint64(0); seed < seeds; seed++ {
 				verdicts, lost := talk(t, seed, lane.cfg, oneChannel)
 				lostAll += lost
-				for _, p := range properties {
+				for _, p := range append(append(properties[:0:0], properties...), wireProperties...) {
 					if err := verdicts[p.name]; err != nil {
 						broke[p.name]++
 						if first[p.name] == nil {
@@ -112,11 +125,11 @@ func TestPropertiesOverThePlacedAndLossyLanes(t *testing.T) {
 				}
 			}
 			var rows []string
-			for _, p := range properties {
+			for _, p := range append(append(properties[:0:0], properties...), wireProperties...) {
 				rows = append(rows, fmt.Sprintf("%s %d", p.name, broke[p.name]))
 			}
 			t.Logf("%-44s one channel %-5v %d messages lost; seeds of %d with a violation: %s", lane.name, oneChannel, lostAll, seeds, strings.Join(rows, ", "))
-			for _, p := range properties {
+			for _, p := range append(append(properties[:0:0], properties...), wireProperties...) {
 				if first[p.name] != nil {
 					t.Logf("    first %s: %.230s", p.name, strings.ReplaceAll(first[p.name].Error(), "\n", " "))
 				}

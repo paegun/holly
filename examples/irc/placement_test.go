@@ -10,6 +10,7 @@ import (
 	"github.com/paegun/holly/driver/tcpsentinel"
 	"github.com/paegun/holly/driver/tcpsentinel/fakenet"
 	"github.com/paegun/holly/examples/irc"
+	"github.com/paegun/holly/examples/irc/wire"
 	"github.com/paegun/holly/netsim"
 	ircv1 "github.com/paegun/holly/proto/irc/v1"
 	"github.com/paegun/holly/runtime"
@@ -117,6 +118,7 @@ type cluster struct {
 	order   []string
 	sim     *runtime.Sim
 	traffic *runtime.Traffic
+	tap     *wire.Tap // what the clients of every node wrote and were handed
 }
 
 func newCluster(t *testing.T, choose runtime.Chooser, nodes ...string) *cluster {
@@ -125,7 +127,7 @@ func newCluster(t *testing.T, choose runtime.Chooser, nodes ...string) *cluster 
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &cluster{nodes: map[string]*server{}, order: nodes, sim: runtime.NewSim(choose)}
+	c := &cluster{nodes: map[string]*server{}, order: nodes, sim: runtime.NewSim(choose), tap: &wire.Tap{}}
 	if err := irc.Start(c.sim.Sys); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +136,7 @@ func newCluster(t *testing.T, choose runtime.Chooser, nodes ...string) *cluster 
 	for _, n := range nodes {
 		da := runtime.Addr("Driver@" + n)
 		drivers[n] = da
-		s := &server{sim: c.sim, fake: fakenet.New()}
+		s := &server{sim: c.sim, fake: fakenet.New(), tap: c.tap}
 		d, err := tcpsentinel.New(c.sim.Sys, s.fake, da, tcpsentinel.WithNode(n))
 		if err != nil {
 			t.Fatal(err)

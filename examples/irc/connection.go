@@ -33,6 +33,17 @@ type Options struct {
 	PingPeriod time.Duration // PING_PERIOD
 	MaxMissed  int           // MAX_MISSED
 	ServerHost string        // SERVER_HOST, the name replies and PINGs carry
+
+	// WrapCodec, if set, replaces the Codec by what it returns for it. It is for tests that put
+	// a fault between the last delivery the trace tap sees and the bytes.
+	WrapCodec func(runtime.Actor) runtime.Actor
+}
+
+func (o Options) codec() runtime.Actor {
+	if o.WrapCodec != nil {
+		return o.WrapCodec(Codec())
+	}
+	return Codec()
 }
 
 // env is the environment the actors that read settings are spawned with: only what is set.
@@ -61,7 +72,7 @@ func StartWith(sys *runtime.System, opts Options) error {
 		a    runtime.Actor
 		env  runtime.Env
 	}{
-		{CodecAddr, Codec(), opts.env()},
+		{CodecAddr, opts.codec(), opts.env()},
 		{StateAddr, ConnState(), nil},
 		{runtime.DeadlineAddr, runtime.Deadline(), nil},
 	} {

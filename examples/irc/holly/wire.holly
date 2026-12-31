@@ -1,0 +1,155 @@
+package irc
+messages irc.v1
+
+// extern actors here are the two ends of the wire: ClientTx is where a line a client wrote is
+// delivered, and ClientRx where a line handed to a client is. Their deliveries are made by the
+// wire package from what clients write and read, so these properties see the bytes, past the
+// Codec and the driver, where properties.holly ends at the Codec.
+extern actor ClientTx
+extern actor ClientRx
+
+// The properties of properties.holly, as a client could state them. A client is known to the
+// harness by the id the wire package gave it, and to the server by the nick it was welcomed as
+// (001). It is in a channel once it is handed its own JOIN (or the end of its names), and out once it is handed its own
+// PART. A message it writes to a channel is owed to every other client in it then.
+//
+// They claim nothing for runs where a client leaves, or where its connection ends, between
+// the PRIVMSG and the line that pays it.
+
+// W3 is P3 on the wire: a message to a channel is handed to each other client in the channel,
+// once, and to no one else. A message is told apart by channel, sender, text and recipient, so
+// a scenario says each text once.
+actor WireDelivered : Property {
+    uses Channels
+    uses ClientRx
+    uses ClientTx
+
+    (_ : Init) {
+        nick = #[]    // client id to the nick it was welcomed as
+        members = #[] // folded channel to the client ids in it
+        owed = #[]    // "channel|sender|text|recipient" to the lines still due
+    }
+
+    (m : Raw) at ClientRx when m.verb = "001" {
+        nick[m.id] = m.params[0]
+    }
+    // A join is shown to the client by its own JOIN and, after the names, by 366. Either proves it, so
+    // that one lost on the way does not leave a client of the channel unknown to the property.
+    (m : Raw) at ClientRx when m.verb = "JOIN" and m.prefix = nick[m.id] and m.id \in members[Channels.key(m.params[0])] {
+    }
+    (m : Raw) at ClientRx when m.verb = "JOIN" and m.prefix = nick[m.id] {
+        members[Channels.key(m.params[0])] += m.id
+    }
+    (m : Raw) at ClientRx when m.verb = "366" and m.id \in members[Channels.key(m.params[1])] {
+    }
+    (m : Raw) at ClientRx when m.verb = "366" {
+        members[Channels.key(m.params[1])] += m.id
+    }
+    (m : Raw) at ClientRx when m.verb = "PART" and m.prefix = nick[m.id] {
+        members[Channels.key(m.params[0])] -= m.id
+    }
+
+    (m : Raw) at ClientTx when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at ClientTx with others = members[Channels.key(m.params[0])] when m.id \in others {
+        others -= m.id
+        c \in others {
+            owed[Channels.key(m.params[0]) + "|" + nick[m.id] + "|" + m.params[1] + "|" + c] += 1
+        }
+    }
+
+    (m : Raw) at ClientRx when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at ClientRx with key = Channels.key(m.params[0]) + "|" + m.prefix + "|" + m.params[1] + "|" + m.id when key \notin owed {
+        violated m.id + " was handed a channel message it was not owed (a non-member, the sender, a second copy, or text the sender did not write): " + key
+    }
+    (m : Raw) at ClientRx with key = Channels.key(m.params[0]) + "|" + m.prefix + "|" + m.params[1] + "|" + m.id when owed[key] = 1 {
+        owed -= key
+    }
+    (m : Raw) at ClientRx with key = Channels.key(m.params[0]) + "|" + m.prefix + "|" + m.params[1] + "|" + m.id {
+        owed[key] -= 1
+    }
+
+    (_ : End) {
+        k \in domain(owed) {
+            violated "a channel message was never handed to its recipient: " + k
+        }
+    }
+}
+
+// W4 is P4 on the wire: what one sender wrote to one channel is handed to one recipient in the
+// order it was written. A sender says each text once to a channel, and is known by the nick it
+// was welcomed as.
+actor WireOrder : Property {
+    uses Channels
+    uses ClientRx
+    uses ClientTx
+
+    (_ : Init) {
+        nick = #[]  // client id to the nick it was welcomed as
+        who = #[]   // nick to the client id
+        wrote = #[] // "client|channel" to how many PRIVMSGs it has written there
+        place = #[] // "client|channel|text" to its place among them
+        last = #[]  // "client|channel|recipient" to the place of the last of them handed to the recipient
+    }
+
+    (m : Raw) at ClientRx when m.verb = "001" {
+        nick[m.id] = m.params[0]
+        who[m.params[0]] = m.id
+    }
+
+    (m : Raw) at ClientTx when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at ClientTx {
+        wrote[m.id + "|" + Channels.key(m.params[0])] += 1
+        place[m.id + "|" + Channels.key(m.params[0]) + "|" + m.params[1]] = wrote[m.id + "|" + Channels.key(m.params[0])]
+    }
+
+    (m : Raw) at ClientRx when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at ClientRx with sender = who[m.prefix] + "|" + Channels.key(m.params[0]) with pair = sender + "|" + m.id with here = place[sender + "|" + m.params[1]] when here > 0 and here < last[pair] {
+        violated m.id + " was handed a message of " + m.prefix + " to " + m.params[0] + " out of order: " + m.params[1]
+    }
+    (m : Raw) at ClientRx with sender = who[m.prefix] + "|" + Channels.key(m.params[0]) with pair = sender + "|" + m.id with here = place[sender + "|" + m.params[1]] when here > last[pair] {
+        last[pair] = here
+    }
+}
+
+// W8 is P8 on the wire: a client that has not been welcomed (001) is answered 451 to each JOIN,
+// PART or PRIVMSG it writes, and to nothing else; a 451 with no such command is wrong.
+actor WireGate : Property {
+    uses ClientRx
+    uses ClientTx
+
+    (_ : Init) {
+        registered = {} // client ids that were welcomed
+        due = #[]       // client id to the 451s it is still owed
+    }
+
+    (m : Raw) at ClientRx when m.verb = "001" {
+        registered \/= m.id
+    }
+    (m : Raw) at ClientRx when m.verb != "451" {
+    }
+    (m : Raw) at ClientRx when m.id \notin due {
+        violated m.id + " was answered 451 with no command that needed it to register"
+    }
+    (m : Raw) at ClientRx when due[m.id] = 1 {
+        due -= m.id
+    }
+    (m : Raw) at ClientRx {
+        due[m.id] -= 1
+    }
+
+    (m : Raw) at ClientTx when m.id \in registered {
+    }
+    (m : Raw) at ClientTx when m.verb = "JOIN" or m.verb = "PART" or m.verb = "PRIVMSG" {
+        due[m.id] += 1
+    }
+
+    (_ : End) {
+        c \in domain(due) {
+            violated c + " was not answered 451 for a command written before it was welcomed"
+        }
+    }
+}

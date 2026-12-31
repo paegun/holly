@@ -318,4 +318,5 @@ the Go caller supplies only overrides.
 
 ## Properties
 - **Property**: an actor archetype that watches a run and keeps its own state. It `uses` the actors it watches, handles their messages with `at Actor`, and says `violated "why"`; its `End` handler runs when the run is over. It cannot send, cue, monitor or change state outside itself. It compiles to a `x_gen_test.go` file and runs with `runtime.Check(trace, props...)`, for instance as the `Check` of `Explore`.
+- **Wire tap** (`examples/irc/wire`): the client side of a test, a trace of what clients wrote (`ClientTx`) and were handed (`ClientRx`) as `Raw` deliveries. The same Property archetype checks it (`holly/wire.holly`), so a rule can be stated of what a client sees, past the Codec and the driver, where the trace tap ends. It runs over the simulator's sockets or real ones.
 - **Trace tap**: the deliveries of a `Sim` (`Sim.Trace`), in handler order, which a Property observes.

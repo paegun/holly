@@ -31,3 +31,4 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [awkward-cases.md](awkward-cases.md) | all | M7 review |
 | [retrospective.md](retrospective.md) | 9 | first draft for review |
 | [inline.md](inline.md) | 9 | hop cost measured; `inline` calls for stateless workers |
+| [properties.md](properties.md) (option A) | 9 | the wire: W3, W4 and W8 over the clients of the simulator and of real TCP; what the tap cannot see |

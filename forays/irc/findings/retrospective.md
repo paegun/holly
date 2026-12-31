@@ -118,8 +118,10 @@ either way. Three small string externs remain and none grew in four legs.
 - **Hypothesis:** the trace tap plus properties is the right shape. A property watches
   deliveries and does not re-implement the unit, and it needed one change to the tap to be
   right (marking postponed deliveries). Open: a property cannot ask to see postponed steps.
-- **Not built:** a harness runtime that connects to the system under test (option A), P6, P9
-  and P10 as holly properties, and P2 as a holly property.
+- **Established:** a harness that is a client sees what the tap cannot (`wire`; properties.md). It
+  flags the messages the network loses before their channel, which P3 never owed, and faults put in
+  the Codec after the tap, 
+- **Not built:** P7 on the wire, P6, P9 and P10 as holly properties, and P2 as a holly property.
 
 ## 6. Limits and tradeoffs
 - **Fan-out is the cost and placement cannot remove it.** One hot channel is one key and so
@@ -174,7 +176,7 @@ Questions and considerations, not rankings.
 ## 9. Open items before the foray closes
 1. Whether the driver should emit `SendQBytes` for every frame, when `Keepalive` drops it (20% of
    deliveries; inline.md). Latency in a real deployment, which only a second host could show.
-2. The harness runtime (option A), and whether it finds what the trace tap cannot.
+2. Faults in the driver and the network below the Codec, held to the wire properties, and P7 on the wire.
 3. Whether a Property should be able to see postponed steps.
 4. P2 as a holly property.
 5. A second, different application, to test whether the archetype set generalizes.

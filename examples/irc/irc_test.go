@@ -9,15 +9,18 @@ import (
 	"github.com/paegun/holly/driver/tcpsentinel"
 	"github.com/paegun/holly/driver/tcpsentinel/fakenet"
 	"github.com/paegun/holly/examples/irc"
+	"github.com/paegun/holly/examples/irc/wire"
 	"github.com/paegun/holly/runtime"
 )
 
 type server struct {
-	sim    *runtime.Sim
-	fake   *fakenet.Net
-	driver *tcpsentinel.Driver
-	peers  []*server     // the other nodes of a cluster sharing sim, whose drivers settle must also wait for
-	rto    time.Duration // with a stream over the links, how long settle lets a lost message wait to be sent again
+	sim     *runtime.Sim
+	fake    *fakenet.Net
+	driver  *tcpsentinel.Driver
+	peers   []*server // the other nodes of a cluster sharing sim, whose drivers settle must also wait for
+	clients []*client
+	tap     *wire.Tap     // what its clients wrote and were handed, shared by the nodes of a cluster
+	rto     time.Duration // with a stream over the links, how long settle lets a lost message wait to be sent again
 }
 
 func newServer(t *testing.T, choose runtime.Chooser) *server {
@@ -27,7 +30,7 @@ func newServer(t *testing.T, choose runtime.Chooser) *server {
 
 func newServerWith(t *testing.T, choose runtime.Chooser, opts irc.Options) *server {
 	t.Helper()
-	s := &server{sim: runtime.NewSim(choose), fake: fakenet.New()}
+	s := &server{sim: runtime.NewSim(choose), fake: fakenet.New(), tap: &wire.Tap{}}
 	d, err := tcpsentinel.New(s.sim.Sys, s.fake, irc.DriverAddr)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +50,18 @@ func newServerWith(t *testing.T, choose runtime.Chooser, opts irc.Options) *serv
 // settle runs the system until nothing is runnable and every queued byte has reached the
 // socket layer. Client writes are awaited with Drained, so this is deterministic.
 func (s *server) settle(t *testing.T) {
+	t.Helper()
+	s.run(t)
+	// what every client of the cluster was handed is recorded now, where the run put it, and not
+	// when a test next reads it
+	for _, n := range append([]*server{s}, s.peers...) {
+		for _, c := range n.clients {
+			c.pull()
+		}
+	}
+}
+
+func (s *server) run(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for rounds := 0; ; {
@@ -75,7 +90,9 @@ type client struct {
 	t    *testing.T
 	s    *server
 	conn *fakenet.Conn
-	buf  string
+	buf  string   // received bytes that do not end a line yet
+	got  []string // lines received and not yet returned by recv
+	id   string   // its name in the wire trace
 }
 
 func (s *server) dial(t *testing.T, opts ...fakenet.DialOption) *client {
@@ -84,12 +101,15 @@ func (s *server) dial(t *testing.T, opts ...fakenet.DialOption) *client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &client{t: t, s: s, conn: conn}
+	c := &client{t: t, s: s, conn: conn, id: s.tap.Client()}
+	s.clients = append(s.clients, c)
+	return c
 }
 
 // write sends lines without settling, so tests can race clients against each other.
 func (c *client) write(lines ...string) {
 	c.t.Helper()
+	c.s.tap.Wrote(c.id, lines...)
 	for _, l := range lines {
 		if _, err := c.conn.Write([]byte(l + "\r\n")); err != nil {
 			c.t.Fatal(err)
@@ -119,16 +139,25 @@ func (c *client) send(lines ...string) {
 	c.s.settle(c.t)
 }
 
+// pull takes what the socket was handed, and records each line it completes.
+func (c *client) pull() {
+	c.buf += string(c.conn.TakeAvailable())
+	i := strings.LastIndex(c.buf, "\r\n")
+	if i < 0 {
+		return
+	}
+	lines := strings.Split(c.buf[:i], "\r\n")
+	c.buf = c.buf[i+2:]
+	c.s.tap.Heard(c.id, lines...)
+	c.got = append(c.got, lines...)
+}
+
 // recv returns the lines received since the last call.
 func (c *client) recv() []string {
 	c.t.Helper()
 	c.s.settle(c.t)
-	c.buf += string(c.conn.TakeAvailable())
-	if c.buf == "" {
-		return nil
-	}
-	lines := strings.Split(strings.TrimSuffix(c.buf, "\r\n"), "\r\n")
-	c.buf = ""
+	lines := c.got
+	c.got = nil
 	return lines
 }
 
