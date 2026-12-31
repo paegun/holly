@@ -137,7 +137,7 @@ registering), 30 seeds per lane, checked by all four properties.
 - **Built.** `examples/irc/wire`: a `Tap` that records what clients write and what they are handed
   as `Raw` deliveries to `ClientTx` and `ClientRx`, with the client's id, from the simulator's
   sockets (`fakenet`) or real ones. The same `Property` archetype checks it: `holly/wire.holly` has
-  W3, W4 and W8, which are P3, P4 and P8 as a client could state them (nothing of P7 yet). A client
+  W3, W4, W7 and W8, which are P3, P4, P7 and P8 as a client could state them. A client
   is a member from its own JOIN, or from the end of its names, and a PRIVMSG it writes is owed to
   the others who are members then.
 - **Held.** To hand-made lines that break each rule (`TestWirePropertiesSeeWhatBreaksThem`); to
@@ -152,6 +152,28 @@ registering), 30 seeds per lane, checked by all four properties.
   recipient's messages, sends each twice, or swaps each pair: P3, P4, P7 and P8 hold in every case, and
   W3 (the first three) or W4 (the swap) flags it (`TestTheWireSeesWhatACodecDoesAfterTheTapLooks`),
   in the simulator and over TCP.
+- **Finding: P7 on the wire (W7).** A client has failed once another is handed its QUIT, and from then
+  on it is owed nothing; the rest must be handed what is said (counted per recipient, so extra copies
+  are W3's). It holds on the slow-consumer test (S7), where W3, which owes the dropped client the
+  copies it never read, flags the run, so W7 excuses what W3 cannot tell from a loss. It holds on
+  every lane.
+- **Finding: faults below the driver.** A `Net` wrapper (`faultNet`, in `netfaults_test.go`) changes
+  what the driver's sockets are written and read, one connection at a time. The tap holds in every
+  case, as it ends at the Codec, and the wire says:
+
+  | the network | W3 | W4 | W7 | W8 |
+  |---|---|---|---|---|
+  | loses a message to a recipient | flags | | flags | |
+  | delivers one twice | flags | | | |
+  | cuts the end off one, so it joins the next | flags | | flags | |
+  | swaps each pair to a recipient | | flags | | |
+  | loses a line a client wrote on its way in | flags | | flags | |
+  | hands a recipient each message a byte at a time | | | | |
+
+  The last is not a fault: the framer reassembles it, and all four properties hold
+  (`TestTheWireSeesWhatTheNetworkDoesBelowTheDriver`). Only the network was injected: the driver's
+  own code is the real one, so a driver that, say, let one stalled connection hold up the rest would
+  be found by W7 but is not shown here.
 - **Finding: a barrier is not a wait.** Over TCP a PING is answered while a nick is still being claimed
   (the claim is postponed, the PING is not), so a test that reads to the PONG has not read the
   welcome. The harness waits for the 001 and the end of the names instead; the rest of a run is
@@ -163,5 +185,5 @@ registering), 30 seeds per lane, checked by all four properties.
   The Codec fault hook is a production option used only by tests.
 
 ## Not done
-A live observer of a running server, P7 on the wire, and faults in the driver and the network
-below the Codec (the wire sees them, but none was injected).
+A live observer of a running server, the network faults over real TCP, and a fault in the driver's
+own code (a mutant of it) held to W7.

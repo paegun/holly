@@ -228,3 +228,99 @@ func WireGate() runtime.Property {
 		Left: []runtime.Saw{},
 	}
 }
+
+// WireIsolation is compiled from wire.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func WireIsolation() runtime.Property {
+	var (
+		who     map[string]string
+		members map[string][]string
+		due     map[string]int
+	)
+	{
+		henv := runtime.Env{}
+		_ = henv
+		who = map[string]string{}
+		members = map[string][]string{}
+		due = map[string]int{}
+	}
+	return runtime.Property{
+		Name:    "WireIsolation",
+		Watches: []runtime.Addr{"Channels", "ClientRx", "ClientTx"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (m.Verb == "001") }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				who[runtime.At(m.Params, 0)] = henv.ID()
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool {
+				return ((m.Verb == "JOIN") && runtime.Contains(members[casemap_rfc2812(runtime.At(m.Params, 0))], henv.ID()))
+			}, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool {
+				return ((m.Verb == "JOIN") && (who[m.Prefix] != henv.ID()))
+			}, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (m.Verb == "JOIN") }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				members[casemap_rfc2812(runtime.At(m.Params, 0))] = append(members[casemap_rfc2812(runtime.At(m.Params, 0))], henv.ID())
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool {
+				return ((m.Verb == "366") && runtime.Contains(members[casemap_rfc2812(runtime.At(m.Params, 1))], henv.ID()))
+			}, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (m.Verb == "366") }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				members[casemap_rfc2812(runtime.At(m.Params, 1))] = append(members[casemap_rfc2812(runtime.At(m.Params, 1))], henv.ID())
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool {
+				return ((m.Verb == "PART") && (who[m.Prefix] == henv.ID()))
+			}, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				members[casemap_rfc2812(runtime.At(m.Params, 0))] = runtime.Remove(members[casemap_rfc2812(runtime.At(m.Params, 0))], henv.ID())
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool {
+				gone := who[m.Prefix]
+				_ = gone
+				return (m.Verb == "QUIT")
+			}, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				gone := who[m.Prefix]
+				_ = gone
+				for _, ch := range runtime.Domain(members) {
+					_ = ch
+					members[ch] = runtime.Remove(members[ch], gone)
+				}
+				delete(due, gone)
+			}),
+			runtime.Seen("ClientTx", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (m.Verb != "PRIVMSG") }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+			}),
+			runtime.Seen("ClientTx", func(m *ircv1.Raw, henv runtime.Envelope) bool {
+				others := members[casemap_rfc2812(runtime.At(m.Params, 0))]
+				_ = others
+				return runtime.Contains(others, henv.ID())
+			}, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				others := members[casemap_rfc2812(runtime.At(m.Params, 0))]
+				_ = others
+				others = runtime.Remove(others, henv.ID())
+				for _, c := range others {
+					_ = c
+					due[c] += 1
+				}
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (m.Verb != "PRIVMSG") }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool { return !runtime.Has(due, henv.ID()) }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+			}),
+			runtime.Seen("ClientRx", func(m *ircv1.Raw, henv runtime.Envelope) bool { return (due[henv.ID()] == 1) }, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				delete(due, henv.ID())
+			}),
+			runtime.Seen("ClientRx", nil, func(hreport *runtime.Report, m *ircv1.Raw, henv runtime.Envelope) {
+				due[henv.ID()] -= 1
+			}),
+		},
+		End: []runtime.Ended{
+			runtime.Ending(nil, func(hreport *runtime.Report) {
+				for _, c := range runtime.Domain(due) {
+					_ = c
+					hreport.Violated((c + " was starved: a channel message said to it was never handed to it, and it did not fail"))
+				}
+			}),
+		},
+		Left: []runtime.Saw{},
+	}
+}

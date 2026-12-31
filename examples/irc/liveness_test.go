@@ -183,6 +183,14 @@ func TestS7SlowConsumerIsDroppedWhileOthersAreNeverBlocked(t *testing.T) {
 	if err := runtime.Check(s.sim.Trace, irc.Isolation); err != nil {
 		t.Fatal(err)
 	}
+	// What the others were handed, said from the sockets. W3 owes the dropped client its copies, which
+	// it never read, so it cannot tell a drop from a loss; W7 excuses it for its QUIT.
+	if err := runtime.Check(s.tap.Trace(), irc.WireIsolation); err != nil {
+		t.Fatalf("on the wire: %v", err)
+	}
+	if err := runtime.Check(s.tap.Trace(), irc.WireDelivered); err == nil {
+		t.Error("W3 held although the dropped client was never handed its messages, so W7 excuses nothing W3 does not")
+	}
 }
 
 // recorder stands in for a Connection and keeps the reasons of the Closes it receives.

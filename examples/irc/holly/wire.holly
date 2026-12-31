@@ -153,3 +153,70 @@ actor WireGate : Property {
         }
     }
 }
+
+// W7 is P7 on the wire: one slow or failed client does not keep the others from being handed
+// what is said to the channel. A client has failed once another is handed its QUIT (a server
+// drops one it cannot write to, so the QUIT names it); from then on it is owed nothing and is
+// no one's recipient. What is still due to the rest at the end of the run was held up, by whoever
+// failed or by something else. Unlike W3 it excuses the failed client, and unlike W3 it does not
+// tell copies apart, only that the others were not starved.
+actor WireIsolation : Property {
+    uses Channels
+    uses ClientRx
+    uses ClientTx
+
+    (_ : Init) {
+        who = #[]     // nick to the client id it was welcomed as
+        members = #[] // folded channel to the client ids in it
+        due = #[]     // client id to how many channel messages it is still owed
+    }
+
+    (m : Raw) at ClientRx when m.verb = "001" {
+        who[m.params[0]] = m.id
+    }
+    (m : Raw) at ClientRx when m.verb = "JOIN" and m.id \in members[Channels.key(m.params[0])] {
+    }
+    (m : Raw) at ClientRx when m.verb = "JOIN" and who[m.prefix] != m.id {
+    }
+    (m : Raw) at ClientRx when m.verb = "JOIN" {
+        members[Channels.key(m.params[0])] += m.id
+    }
+    (m : Raw) at ClientRx when m.verb = "366" and m.id \in members[Channels.key(m.params[1])] {
+    }
+    (m : Raw) at ClientRx when m.verb = "366" {
+        members[Channels.key(m.params[1])] += m.id
+    }
+    (m : Raw) at ClientRx when m.verb = "PART" and who[m.prefix] = m.id {
+        members[Channels.key(m.params[0])] -= m.id
+    }
+    (m : Raw) at ClientRx with gone = who[m.prefix] when m.verb = "QUIT" {
+        ch \in domain(members) { members[ch] -= gone }
+        due -= gone
+    }
+
+    (m : Raw) at ClientTx when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at ClientTx with others = members[Channels.key(m.params[0])] when m.id \in others {
+        others -= m.id
+        c \in others {
+            due[c] += 1
+        }
+    }
+
+    (m : Raw) at ClientRx when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at ClientRx when m.id \notin due {
+    }
+    (m : Raw) at ClientRx when due[m.id] = 1 {
+        due -= m.id
+    }
+    (m : Raw) at ClientRx {
+        due[m.id] -= 1
+    }
+
+    (_ : End) {
+        c \in domain(due) {
+            violated c + " was starved: a channel message said to it was never handed to it, and it did not fail"
+        }
+    }
+}

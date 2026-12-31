@@ -176,8 +176,14 @@ Questions and considerations, not rankings.
   actor is the closest test, and it ran on one application.
 
 ## 9. Open items before the foray closes
-1. Whether the driver should emit `SendQBytes` for every frame, when `Keepalive` drops it (20% of
-   deliveries; inline.md). Latency in a real deployment, which only a second host could show.
-2. Faults in the driver and the network below the Codec, held to the wire properties, and P7 on the wire.
-3. Whether groups should be shared between files (the `SetAside` group in `properties.holly` repeats `Held`).
-4. A second, different application, to test whether the archetype set generalizes.
+1. **Deferred on purpose, to a later distributed holly foray.** Whether the driver should emit
+   `SendQBytes` for every frame, when `Keepalive` drops it (20% of deliveries; inline.md). Its cost is
+   latency in a real deployment, which only a second host could show.
+2. **Done, in part.** P7 on the wire (W7) and faults in the network below the driver, held to the
+   wire properties (properties.md, option A). Left: those faults over real TCP, and a mutant of the
+   driver's own code.
+3. **Deferred (no gold-plating).** Whether groups should be shared between files (the `SetAside` group
+   in `properties.holly` repeats `Held`). Revisit when a second case appears.
+4. **After 2.** A second, different application, to test whether the archetype set generalizes.
+   Candidates: (a) Raft, for cluster-wide shared state; (b) Plumtree, an epidemic broadcast;
+   (c) a key-value store with a replication factor of 3.

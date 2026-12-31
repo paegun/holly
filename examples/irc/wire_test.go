@@ -20,6 +20,7 @@ var wireProperties = []struct {
 }{
 	{"W3", irc.WireDelivered},
 	{"W4", irc.WireOrder},
+	{"W7", irc.WireIsolation},
 	{"W8", irc.WireGate},
 }
 
@@ -98,6 +99,28 @@ func TestWirePropertiesSeeWhatBreaksThem(t *testing.T) {
 			tap.Heard(id[1], ":ann PRIVMSG #ch :a1", ":ann PRIVMSG #ch :a2")
 			tap.Heard(id[2], ":ann PRIVMSG #ch :a1", ":ann PRIVMSG #ch :a2")
 		}, "W4", true, ""},
+		{"W7: each other member handed it", func(tap *wire.Tap, id []string) {
+			tap.Wrote(id[0], "PRIVMSG #ch :hi")
+			tap.Heard(id[1], ":ann PRIVMSG #ch :hi")
+			tap.Heard(id[2], ":ann PRIVMSG #ch :hi")
+		}, "W7", true, ""},
+		{"W7: one starved", func(tap *wire.Tap, id []string) {
+			tap.Wrote(id[0], "PRIVMSG #ch :hi")
+			tap.Heard(id[1], ":ann PRIVMSG #ch :hi")
+		}, "W7", false, "was starved"},
+		{"W7: one dropped for failing is excused, the rest are not", func(tap *wire.Tap, id []string) {
+			tap.Wrote(id[0], "PRIVMSG #ch :hi")
+			tap.Heard(id[1], ":ann PRIVMSG #ch :hi", ":dee QUIT :Max SendQ exceeded")
+		}, "W7", true, ""},
+		{"W7: the rest of them still owed after one failed", func(tap *wire.Tap, id []string) {
+			tap.Wrote(id[0], "PRIVMSG #ch :hi")
+			tap.Heard(id[1], ":dee QUIT :Max SendQ exceeded")
+		}, "W7", false, "w2 was starved"},
+		{"W7: one that failed is no one's recipient", func(tap *wire.Tap, id []string) {
+			tap.Heard(id[1], ":dee QUIT :Max SendQ exceeded")
+			tap.Wrote(id[0], "PRIVMSG #ch :later")
+			tap.Heard(id[1], ":ann PRIVMSG #ch :later")
+		}, "W7", true, ""},
 		{"answered 451 before it was welcomed", func(tap *wire.Tap, id []string) {
 			x := tap.Client()
 			tap.Wrote(x, "JOIN #ch")

@@ -86,7 +86,12 @@ var codecFaults = []struct {
 // codecChat is three users who join #ch and then say, over a server whose Codec is wrapped.
 func codecChat(t *testing.T, wrap func(runtime.Actor) runtime.Actor) (tapVerdicts, wireVerdicts map[string]error) {
 	t.Helper()
-	s := newServerWith(t, nil, irc.Options{WrapCodec: wrap})
+	return threeUsersChat(t, newServerWith(t, nil, irc.Options{WrapCodec: wrap}))
+}
+
+// threeUsersChat is the three users saying their lines to s, and what each property says of the run.
+func threeUsersChat(t *testing.T, s *server) (tapVerdicts, wireVerdicts map[string]error) {
+	t.Helper()
 	ann, bob, dee := s.dial(t), s.dial(t), s.dial(t)
 	for i, u := range []*client{ann, bob, dee} {
 		u.register([]string{"ann", "bob", "dee"}[i])

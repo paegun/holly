@@ -33,4 +33,4 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [inline.md](inline.md) | 9 | hop cost measured; `inline` calls for stateless workers |
 | [properties.md](properties.md) (P2) | 9 | `MembershipAgrees` in holly, and a loop filter `x \in xs when cond`; agrees with the Go probe on every seed |
 | [properties.md](properties.md) (set aside) | 9 | `Delivery.Again` and a `left` handler: P11, what a connection set aside and never took up |
-| [properties.md](properties.md) (option A) | 9 | the wire: W3, W4 and W8 over the clients of the simulator and of real TCP; what the tap cannot see |
+| [properties.md](properties.md) (option A) | 9 | the wire: W3, W4, W7 and W8 over the clients of the simulator and of real TCP; what the tap cannot see; faults injected below the driver |

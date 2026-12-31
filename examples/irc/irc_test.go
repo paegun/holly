@@ -1,6 +1,7 @@
 package irc_test
 
 import (
+	"net"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,8 +31,19 @@ func newServer(t *testing.T, choose runtime.Chooser) *server {
 
 func newServerWith(t *testing.T, choose runtime.Chooser, opts irc.Options) *server {
 	t.Helper()
+	return newServerOver(t, choose, opts, nil)
+}
+
+// newServerOver is newServerWith with the network under the driver changed: what the driver
+// accepts is wrapped by wrap, which is handed the order of its connections from 1.
+func newServerOver(t *testing.T, choose runtime.Chooser, opts irc.Options, wrap func(k int, c net.Conn) net.Conn) *server {
+	t.Helper()
 	s := &server{sim: runtime.NewSim(choose), fake: fakenet.New(), tap: &wire.Tap{}}
-	d, err := tcpsentinel.New(s.sim.Sys, s.fake, irc.DriverAddr)
+	var under tcpsentinel.Net = s.fake
+	if wrap != nil {
+		under = &faultNet{Net: s.fake, wrap: wrap}
+	}
+	d, err := tcpsentinel.New(s.sim.Sys, under, irc.DriverAddr)
 	if err != nil {
 		t.Fatal(err)
 	}
