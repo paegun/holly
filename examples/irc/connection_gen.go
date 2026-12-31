@@ -496,23 +496,6 @@ func Connection() runtime.Keyed {
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdQuit, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.QuitCause{Reason: ("Quit: " + m.Reason)}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
 					}),
-					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Reply, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: m.Code, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
-					}),
-					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.Raw, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Prefix: m.Prefix, Verb: m.Verb, Params: m.Params}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
-					}),
-					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPing, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Codec"), &ircv1.Raw{Verb: "PONG", Params: []string{SERVER_HOST, m.Token}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
-					}),
-					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdPong, henv runtime.Envelope) {
-					}),
-					runtime.On(func(m *ircv1.CmdQuit, henv runtime.Envelope) bool { return (m.Reason == "") }, func(hctx *runtime.Ctx, m *ircv1.CmdQuit, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.QuitCause{Reason: "Quit: Client Quit"}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
-					}),
-					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdQuit, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("CloseArbiter"), &ircv1.QuitCause{Reason: ("Quit: " + m.Reason)}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Connection")))
-					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *ircv1.CmdUnknown, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "421", Params: []string{nick, firstWord(m.Line), "Unknown command"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),

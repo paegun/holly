@@ -1022,3 +1022,30 @@ func TestCompileInlineIsForPureStatelessActors(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileRejectsAHandlerThatCanNeverRun(t *testing.T) {
+	bad := []struct{ name, body, want string }{
+		{"pasted twice", "actor A {\n(m : CmdQuit) {}\n(m : CmdQuit) {}\n}", "can never run"},
+		{"after one that takes all", "actor A {\n(m : CmdQuit) {}\n(m : CmdQuit) when m.reason = \"\" {}\n}", "takes every CmdQuit first"},
+		{"the same guard twice", "actor A {\n(m : CmdQuit) when m.reason = \"\" {}\n(m : CmdQuit) when m.reason = \"\" {}\n}", "same guard"},
+		{"in the same state", "actor A : Statem {\ninitial S\nstate S {\n(m : Close) creates {}\n(m : CmdQuit) {}\n(m : CmdQuit) {}\n}\n}", "can never run"},
+		{"after a group that holds it", "group G = CmdQuit | CmdPing\nactor A {\n(m : G) {}\n(m : CmdPing) {}\n}", "can never run"},
+	}
+	for _, c := range bad {
+		_, err := Compile("a.holly", header+c.body)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+	good := []struct{ name, body string }{
+		{"a guard, then the rest", "actor A {\n(m : CmdQuit) when m.reason = \"\" {}\n(m : CmdQuit) {}\n}"},
+		{"different guards", "actor A {\n(m : CmdQuit) when m.reason = \"\" {}\n(m : CmdQuit) when m.reason = \"x\" {}\n(m : CmdQuit) {}\n}"},
+		{"one in each state", "actor A : Statem {\ninitial S\nstate S {\n(m : Close) creates {}\n(m : CmdQuit) {}\n}\nstate T {\n(m : CmdQuit) {}\n}\n}"},
+		{"a group of messages is one handler", "group G = CmdQuit | CmdPing\nactor A {\n(m : G) {}\n}"},
+	}
+	for _, c := range good {
+		if _, err := Compile("a.holly", header+c.body); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}

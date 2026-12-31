@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -1153,6 +1154,7 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 		for _, h := range a.handlers {
 			c.handler(h, false)
 		}
+		c.unreachable(a.handlers)
 		// The instance has ended when a fails handler runs, so it can read only its message.
 		held := c.state
 		c.state = map[string]*typ{}
@@ -1189,4 +1191,83 @@ type checked struct {
 	types map[expr]*typ
 	sends []*sendSite
 	reads []*readSite
+}
+
+// unreachable fails a handler that can never run: an earlier handler of the same message, in the
+// same state, for the same watched actor, has no guard or the same guard, so it takes every
+// message first. Such a handler is the mark of a hand edit that pasted a handler twice.
+func (c *checker) unreachable(hs []*handler) {
+	type key struct {
+		state, at, msg string
+		creates, left  bool
+	}
+	seen := map[key][]*handler{}
+	for _, h := range hs {
+		if h.late != "" {
+			continue
+		}
+		k := key{h.state, h.at, h.msg, h.creates, h.left}
+		for _, e := range seen[k] {
+			if e.pos == h.pos {
+				continue // a group handler, once for each of its messages
+			}
+			switch {
+			case e.guard == nil:
+				c.fail(h.pos, "this handler of %s can never run: the handler at %s takes every %s first", h.msg, e.pos, h.msg)
+			case h.guard != nil && sameShape(e.guard, h.guard) && sameShape(e.with, h.with) && e.varName == h.varName:
+				c.fail(h.pos, "this handler of %s repeats the handler at %s, which has the same guard, so it can never run", h.msg, e.pos)
+			}
+		}
+		seen[k] = append(seen[k], h)
+	}
+}
+
+// sameShape reports whether two syntax trees are the same but for where they were written.
+func sameShape(a, b any) bool { return sameValue(reflect.ValueOf(a), reflect.ValueOf(b)) }
+
+func sameValue(a, b reflect.Value) bool {
+	if a.IsValid() != b.IsValid() {
+		return false
+	}
+	if !a.IsValid() || a.Type() != b.Type() {
+		return !a.IsValid()
+	}
+	switch a.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if a.IsNil() || b.IsNil() {
+			return a.IsNil() == b.IsNil()
+		}
+		return sameValue(a.Elem(), b.Elem())
+	case reflect.Struct:
+		if a.Type() == reflect.TypeOf(pos{}) {
+			return true
+		}
+		for i := 0; i < a.NumField(); i++ {
+			if !sameValue(a.Field(i), b.Field(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Slice:
+		if a.Len() != b.Len() {
+			return false
+		}
+		for i := 0; i < a.Len(); i++ {
+			if !sameValue(a.Index(i), b.Index(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.String:
+		return a.String() == b.String()
+	case reflect.Bool:
+		return a.Bool() == b.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return a.Int() == b.Int()
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return a.Uint() == b.Uint()
+	case reflect.Float32, reflect.Float64:
+		return a.Float() == b.Float()
+	}
+	return false
 }

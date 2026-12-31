@@ -456,3 +456,13 @@ the emitter turns it into `runtime.WithFailed(&Msg{})`, which sets `Envelope.Fai
 runtime sends it back in the three places a message is lost: a crash while handling, a
 crash with the message queued, and delivery to no actor. It is optional, so no flow rule
 demands it. Departure's read of `ConnState` is the one use so far.
+
+## Unreachable handlers (leg 9)
+
+Handlers are tried in order and the first match wins, so a repeated message type is legitimate
+with guards. The checker now rejects a handler that can never run: an earlier handler of the same
+message, in the same state, for the same watched actor (and the same `creates` or `left`) has no
+guard, or has the same guard and `with` bindings. A group handler counts for each of its messages.
+It found a real one: `connection.holly` held its Reply, Raw, CmdPing, CmdPong and CmdQuit
+handlers twice, from a hand edit that pasted the block. The second copy was removed.
+Not caught: a guard that another guard implies, and handlers of different states.

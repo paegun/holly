@@ -342,27 +342,6 @@ actor Connection : Statem {
         CloseArbiter ! QuitCause{ id: m.id, next: Connection, reason: "Quit: " + m.reason }
     }
 
-    // Output from other actors (channel fan-out and errors) passes to the codec.
-    (m : Reply) {
-        Codec ! Reply{ id: m.id, next: Driver, code: m.code, params: m.params }
-    }
-    (m : Raw) {
-        Codec ! Raw{ id: m.id, next: Driver, prefix: m.prefix, verb: m.verb, params: m.params }
-    }
-
-    (m : CmdPing) {
-        Codec ! Raw{ id: m.id, next: Driver, verb: "PONG", params: [SERVER_HOST, m.token] }
-    }
-    (m : CmdPong) {
-    }
-
-    (m : CmdQuit) when m.reason = "" {
-        CloseArbiter ! QuitCause{ id: m.id, next: Connection, reason: "Quit: Client Quit" }
-    }
-    (m : CmdQuit) {
-        CloseArbiter ! QuitCause{ id: m.id, next: Connection, reason: "Quit: " + m.reason }
-    }
-
     (m : CmdUnknown) {
         Codec ! Reply{ id: m.id, next: Driver, code: "421", params: [nick, firstWord(m.line), "Unknown command"] }
     }
