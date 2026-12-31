@@ -66,6 +66,8 @@ type actor struct {
 	handlers  []*handler
 	origin    bool // `placement with origin`
 	local     bool // `placement where spawned`
+	inline    bool // `inline`: a send to it is a call
+	inlinePos pos
 	originPos pos
 	keyMap    string // `key casemap name`: how identifiers become the routing key
 	keyPos    pos

@@ -27,6 +27,9 @@ type Delivery struct {
 	// Postponed marks a step in which the actor set the message aside to be handed over again
 	// when its state changes. It was seen, not handled: the handling is the later step.
 	Postponed bool
+	// Inline marks a step run as a call inside the step of its sender (Actor.Inline). It is
+	// recorded right after the step that made it, where the scheduler would have put it.
+	Inline bool
 }
 
 // Sim is the deterministic scheduler: a virtual clock, one handler step at a time, a
@@ -48,7 +51,9 @@ func NewSim(choose Chooser) *Sim {
 		choose = FirstRunnable
 	}
 	clock := NewFakeClock()
-	return &Sim{Sys: NewSystem(clock), Clock: clock, Choose: choose}
+	sys := NewSystem(clock)
+	sys.tracing = true
+	return &Sim{Sys: sys, Clock: clock, Choose: choose}
 }
 
 // Step runs one handler for one runnable actor. It reports false when nothing is runnable
@@ -63,13 +68,19 @@ func (s *Sim) Step() bool {
 		if head, ok := s.Sys.peek(addr); ok && s.CrashWhen(addr, head) {
 			s.CrashWhen = nil
 			env, _, _ := s.Sys.run(addr, true)
-			s.Trace = append(s.Trace, Delivery{Actor: addr, Env: env, Crashed: true})
+			s.record(Delivery{Actor: addr, Env: env, Crashed: true})
 			return true
 		}
 	}
 	env, _, postponed := s.Sys.step(addr)
-	s.Trace = append(s.Trace, Delivery{Actor: addr, Env: env, Postponed: postponed})
+	s.record(Delivery{Actor: addr, Env: env, Postponed: postponed})
 	return true
+}
+
+// record adds a step to the trace, then the inline calls it made.
+func (s *Sim) record(d Delivery) {
+	s.Trace = append(s.Trace, d)
+	s.Trace = append(s.Trace, s.Sys.takeInlined()...)
 }
 
 // RunUntilIdle steps until nothing is runnable at the current virtual time and returns

@@ -15,6 +15,9 @@ func TestDeliveryCrashDoesNotEndChannelTrafficForGood(t *testing.T) {
 	for seed := uint64(1); seed <= 100; seed++ {
 		sim := runtime.NewSim(runtime.SeededChooser(seed))
 		frames := map[string][]string{}
+		// Delivery is inline: called, a crash in it ends its caller (the channel), not Delivery
+		// alone. This is about a Delivery restarted in place, which is a queued one.
+		sim.Sys.Inlining(false)
 		ircSystem(sim, frames)
 		queue(sim, map[string][]string{
 			"c1": {"NICK a", "USER u 0 * :r", "JOIN #a"},

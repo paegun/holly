@@ -69,7 +69,12 @@ either way. Three small string externs remain and none grew in four legs.
 - **Established, negative:** composition costs hops. A `PRIVMSG` is seven actor-to-actor
   sends from socket in to socket out, against about one in the surveyed implementations
   (awkward-cases.md item 11). The hops buy per-actor isolation and testability. Their latency
-  was never measured, so whether they are affordable is open.
+  cost was then measured: about 350 ns a delivery on the simulator and 700-900 ns on the
+  production runner, 4 allocations each. A 16-member `PRIVMSG` is 80 deliveries, about 30 us of
+  scheduling; the 1.3 ms the harness shows is its settle and fake network, not hops. Messages
+  are already passed by pointer on a node, so there is no copy to avoid. `Codec` and `Delivery`
+  are 40% of the deliveries. `inline` (glossary) turns `Delivery`'s into calls: 20% fewer
+  through the scheduler, with the trace unchanged (inline.md).
 - **Established, negative:** a fact held in two actors (channel membership, a connection's
   joined list) has no mechanism to reconcile it. Agreement is tested, not enforced, and it
   fails on a lossy network until a stream is under it (testing.md P2, distribution.md).
@@ -167,7 +172,8 @@ Questions and considerations, not rankings.
   actor is the closest test, and it ran on one application.
 
 ## 9. Open items before the foray closes
-1. Hops per message, measured as latency and not only count.
+1. Inline for `Codec` (a Go actor), and whether `Keepalive` (20% of deliveries) should be
+   batched or called. Latency in a real deployment, which only a second host could show.
 2. The harness runtime (option A), and whether it finds what the trace tap cannot.
 3. Whether a Property should be able to see postponed steps.
 4. P2 as a holly property.

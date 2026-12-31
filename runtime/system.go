@@ -22,21 +22,24 @@ type entry struct {
 // execution is driven by a scheduler (see Sim), which runs one handler at a time per
 // actor.
 type System struct {
-	mu      sync.Mutex
-	clock   Clock
-	actors  map[Addr]*entry
-	keyed   map[Addr]keyedEntry
-	managed map[Addr]bool // keyed actors whose instances only a supervisor starts
-	order   []Addr
-	dead    []Envelope
-	crashed []Crash
-	watch   []monitor      // who is told when an actor ends
-	wake    chan struct{}  // signalled on every delivery, for the Runner
-	fp      *footprint     // when set, records what the running step does (see Explore)
-	traffic *Traffic       // when set, counts messages by the nodes they would cross (see Place)
-	net     *network       // when set, messages that cross nodes go through it (see Network)
-	pick    Picker         // decides a `choose`; nil takes the first option
-	budget  map[string]int // how many times each choice label may still be taken (see SetBudget)
+	mu       sync.Mutex
+	clock    Clock
+	actors   map[Addr]*entry
+	keyed    map[Addr]keyedEntry
+	inlined  []Delivery // deliveries made inline during the current step, kept only when tracing
+	tracing  bool
+	noInline bool
+	managed  map[Addr]bool // keyed actors whose instances only a supervisor starts
+	order    []Addr
+	dead     []Envelope
+	crashed  []Crash
+	watch    []monitor      // who is told when an actor ends
+	wake     chan struct{}  // signalled on every delivery, for the Runner
+	fp       *footprint     // when set, records what the running step does (see Explore)
+	traffic  *Traffic       // when set, counts messages by the nodes they would cross (see Place)
+	net      *network       // when set, messages that cross nodes go through it (see Network)
+	pick     Picker         // decides a `choose`; nil takes the first option
+	budget   map[string]int // how many times each choice label may still be taken (see SetBudget)
 }
 
 // monitor is a request to be sent notify when target ends.
@@ -378,12 +381,64 @@ func (s *System) deliver(env Envelope) {
 		s.deliver(env)
 		return
 	}
+	if env.inline && e.actor.Inline && !s.noInline && fresh == nil && !e.starting && env.depth < maxInlineDepth {
+		s.mu.Unlock()
+		s.runInline(addr, e, env)
+		return
+	}
 	e.mb.push(env)
 	s.signal()
 	s.mu.Unlock()
 	if fresh != nil {
 		s.start(addr, e, fresh)
 	}
+}
+
+// Inlining turns calls to Inline actors on or off (on by default). Off, every send is queued,
+// so a run can be compared with and without them: inlining must not change what happens.
+func (s *System) Inlining(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noInline = !on
+}
+
+// maxInlineDepth bounds calls from inline actors to inline actors. Past it a send is queued,
+// which a cycle of inline actors would otherwise never leave.
+const maxInlineDepth = 16
+
+// runInline handles env for e in the step of the sender. A panic goes on to the sender's step,
+// which crashes it, and is marked in the trace.
+func (s *System) runInline(addr Addr, e *entry, env Envelope) {
+	c := &Ctx{sys: s, self: addr, cur: env, depth: env.depth + 1}
+	at := -1
+	if s.tracing {
+		s.mu.Lock()
+		s.inlined = append(s.inlined, Delivery{Actor: addr, Env: env, Inline: true})
+		at = len(s.inlined) - 1
+		s.mu.Unlock()
+		defer func() {
+			if r := recover(); r != nil {
+				s.mu.Lock()
+				s.inlined[at].Crashed = true
+				s.mu.Unlock()
+				panic(r)
+			}
+		}()
+	}
+	for _, h := range e.actor.Handlers {
+		if h(c, env) {
+			break
+		}
+	}
+}
+
+// takeInlined returns the deliveries made inline since the last call, in the order they ran.
+func (s *System) takeInlined() []Delivery {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.inlined
+	s.inlined = nil
+	return d
 }
 
 // startInstance starts the instance of the keyed actor name for key with no message, as a

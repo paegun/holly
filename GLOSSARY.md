@@ -202,7 +202,13 @@ The ring is the default and is not written. **`placement with origin`** names th
 actor (a Supervisor, whose children follow, or a keyed actor) lives on the node in its key
 (`node.rest`), where its socket was accepted. **`placement where spawned`** is for an actor with one
 instance and something that cannot move (a Store's storage): every node has its own.
-Stateless actors have no placement of their own: they run where their work is. In this
+Stateless actors have no placement of their own: they run where their work is.
+**`inline`**, in a Stateless actor with no extern calls, makes a send to it from a handler a
+call: it runs at once, while the sender still holds its turn, so nothing runs in between and
+the order of what it sends is the order of the calls. The trace records it as a `Delivery` with
+`Inline` set, right after the sender's step, so properties see it as before. A crash in it ends
+the sender. It is declared and not inferred, because a slow actor cannot be told from a quick
+one by reading it. The explorer has no scheduling choice between the sender and an inline callee. In this
 repository placement is only simulated (`System.Place`, which counts messages that would cross
 nodes); nothing is sent between nodes.
 

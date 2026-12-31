@@ -44,6 +44,15 @@ type Actor struct {
 	// has one of its own, and a send reaches the one on the sender's node. It is
 	// `placement where spawned`.
 	Local bool
+
+	// Inline says a send to this actor from a handler is a call: the handler runs at once,
+	// in the sender's step, instead of being queued, so nothing runs between the send and
+	// the handling and the order of what the callee sends is the order of the calls. The
+	// trace still records the handling as a Delivery (Inline set). A crash in it ends the
+	// sender, as a crash in a function it called would. It is `inline`, and only a Stateless
+	// actor with no externs may say it. The one place Go sends to it other than from a
+	// handler (System.Send) queues as usual.
+	Inline bool
 }
 
 // Stateless is the archetype of an actor with nothing to lose to a crash: it changes nothing
@@ -101,6 +110,7 @@ type Ctx struct {
 	self Addr
 	cur  Envelope
 
+	depth     int // how many inline calls deep this handler is
 	stopped   bool
 	postponed bool // the current message was set aside
 }
@@ -117,7 +127,7 @@ func (c *Ctx) Now() time.Time {
 func (c *Ctx) SetAttempt(n uint64) { c.cur.Attempt = n }
 
 func (c *Ctx) envelope(to Addr, payload proto.Message, opts []SendOption) Envelope {
-	env := Envelope{Sender: c.self, Receiver: to, Attempt: c.cur.Attempt, Payload: payload}
+	env := Envelope{Sender: c.self, Receiver: to, Attempt: c.cur.Attempt, Payload: payload, inline: true, depth: c.depth}
 	for _, o := range opts {
 		o(&env)
 	}

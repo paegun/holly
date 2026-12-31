@@ -1001,3 +1001,22 @@ func TestCompilePlacementWithOriginIsTheOnlyPlacementToName(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileInlineIsForPureStatelessActors(t *testing.T) {
+	ok := header + "actor A : Stateless {\n    inline\n    (m : CmdNick) { m.next ! Reply{ id: m.id, code: \"1\" } }\n}"
+	out, err := Compile("a.holly", ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "Inline: true,") {
+		t.Errorf("output lacks Inline: true:\n%s", out)
+	}
+	for name, c := range map[string]struct{ src, want string }{
+		"stateful": {header + "actor A {\n    inline\n    (m : CmdNick) { m.next ! Reply{ id: m.id, code: \"1\" } }\n}", "inline is for a Stateless actor"},
+		"extern":   {header + "extern f(string) string\nactor A : Stateless {\n    inline\n    (m : CmdNick) { m.next ! Reply{ id: m.id, code: f(m.nick) } }\n}", "calls extern f"},
+	} {
+		if _, err := Compile("a.holly", c.src); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want one saying %q", name, err, c.want)
+		}
+	}
+}

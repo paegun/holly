@@ -523,6 +523,9 @@ func (e *emitter) actor(a *actor) {
 	if a.local {
 		e.p("Local: true,\n")
 	}
+	if a.inline {
+		e.p("Inline: true,\n")
+	}
 	owns := len(a.children) > 0 && !statem
 	if a.init != nil || owns {
 		e.p("Init: func(hctx *runtime.Ctx, henv runtime.Env) {\n")

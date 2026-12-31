@@ -224,6 +224,7 @@ func Channels_NoChannel() runtime.Actor {
 func Channels_Delivery() runtime.Actor {
 	return runtime.Stateless(func() runtime.Actor {
 		return runtime.Actor{
+			Inline: true,
 			Handlers: []runtime.Handler{
 				runtime.On(func(m *ircv1.Deliver, henv runtime.Envelope) bool { return (m.To == m.Except) }, func(hctx *runtime.Ctx, m *ircv1.Deliver, henv runtime.Envelope) {
 				}),

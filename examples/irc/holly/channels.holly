@@ -160,6 +160,7 @@ actor Channels : Statem {
 
     // Delivery turns a notice into a Raw for one connection.
     internal actor Delivery : Stateless {
+        inline // a pure rendering of one notice: a call, so nothing runs between the channel's send and it
         uses Connection
 
         (m : Deliver) when m.to = m.except {

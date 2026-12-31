@@ -353,6 +353,9 @@ func (c *checker) call(e *callExpr) *typ {
 	if !ok {
 		c.fail(e.p, "undefined function %s (declare it with extern)", e.name)
 	}
+	if c.self != nil && c.self.inline {
+		c.fail(e.p, "inline %s calls extern %s: the compiler cannot see whether Go code is quick or has effects, and a call holds up its sender", c.self.name, e.name)
+	}
 	if len(e.args) != len(d.params) {
 		c.fail(e.p, "%s takes %d arguments, found %d", e.name, len(d.params), len(e.args))
 	}
@@ -848,6 +851,9 @@ func statem(fname string, a *actor) {
 	}
 	if a.stateless() {
 		statelessShape(fail, a)
+	}
+	if a.inline && !a.stateless() {
+		fail(a.inlinePos, "inline is for a Stateless actor: a call changes no state, so it can run in its sender's step (declare it `actor %s : Stateless`)", a.name)
 	}
 	if a.parent.keyed() && !a.stateless() {
 		fail(a.pos, "%s is shared by every instance of %s, so a crash would end it for all of them: declare it `actor %s : Stateless`", a.path, a.parent.name, a.name)

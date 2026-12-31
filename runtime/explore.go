@@ -223,7 +223,7 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 			env, _, _ := sim.Sys.run(addr, true)
 			fp = sim.Sys.fp
 			sim.Sys.fp = nil
-			sim.Trace = append(sim.Trace, Delivery{Actor: addr, Env: env, Crashed: true})
+			sim.record(Delivery{Actor: addr, Env: env, Crashed: true})
 		} else if f.choice >= len(opts) {
 			before := map[Addr]bool{}
 			for _, a := range sim.Sys.runnable() {
@@ -244,7 +244,7 @@ func (e Explore) once(prefix []fork) (sim *Sim, forks []fork, out outcome, err e
 			fp = sim.Sys.fp
 			sim.Sys.fp = nil
 			forks[at].fps[f.choice] = fp
-			sim.Trace = append(sim.Trace, Delivery{Actor: addr, Env: env, Postponed: postponed})
+			sim.record(Delivery{Actor: addr, Env: env, Postponed: postponed})
 		}
 
 		// Steps that were asleep, and options already explored here, stay asleep only if

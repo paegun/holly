@@ -30,3 +30,4 @@ Evidence log for the [IRC foray](../../irc.md) and its [plan](../../irc-plan.md)
 | [properties.md](properties.md) | 8 | the `Property` archetype and a trace tap; P3, P4 (per channel), P7 and P8 in holly, held over the faithful, placed and lossy lanes (one and two channels), with a stream closing the gaps the lossy lane opens |
 | [awkward-cases.md](awkward-cases.md) | all | M7 review |
 | [retrospective.md](retrospective.md) | 9 | first draft for review |
+| [inline.md](inline.md) | 9 | hop cost measured; `inline` calls for stateless workers |

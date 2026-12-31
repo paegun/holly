@@ -296,6 +296,12 @@ func (p *parser) actor(parent *actor) *actor {
 			}
 			a.keyPos = p.cur().pos
 			a.keyMap = p.ident("casemap name").text
+		case p.isWord("inline"):
+			if a.inline {
+				p.fail(p.cur(), "actor %s says inline twice", a.name)
+			}
+			a.inline, a.inlinePos = true, p.cur().pos
+			p.next()
 		case p.isWord("placement"):
 			p.next()
 			pos := p.cur().pos
