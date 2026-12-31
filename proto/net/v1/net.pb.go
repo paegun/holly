@@ -30,6 +30,7 @@ type Wire struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"` // the token of the message in flight
 	Tag           string                 `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`  // unique to this message, the key of its Flight
+	Hop           int32                  `protobuf:"varint,3,opt,name=hop,proto3" json:"hop,omitempty"` // the stage of its path it is for, 0 on a link of one stage
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -78,10 +79,18 @@ func (x *Wire) GetTag() string {
 	return ""
 }
 
+func (x *Wire) GetHop() int32 {
+	if x != nil {
+		return x.Hop
+	}
+	return 0
+}
+
 // Matured is a message in flight whose delay is over.
 type Matured struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	Hop           int32                  `protobuf:"varint,2,opt,name=hop,proto3" json:"hop,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -123,11 +132,19 @@ func (x *Matured) GetSeq() uint64 {
 	return 0
 }
 
+func (x *Matured) GetHop() int32 {
+	if x != nil {
+		return x.Hop
+	}
+	return 0
+}
+
 // Release asks Egress to deliver a message in flight to its receiver.
 type Release struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
 	Lane          string                 `protobuf:"bytes,2,opt,name=lane,proto3" json:"lane,omitempty"` // the link that carried it, which a stream tells it was delivered
+	Hop           int32                  `protobuf:"varint,3,opt,name=hop,proto3" json:"hop,omitempty"`  // the stage it has come through, on a path
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -174,6 +191,13 @@ func (x *Release) GetLane() string {
 		return x.Lane
 	}
 	return ""
+}
+
+func (x *Release) GetHop() int32 {
+	if x != nil {
+		return x.Hop
+	}
+	return 0
 }
 
 // Delivered tells the stream of a lane that the receiver has the message, though it may have
@@ -408,6 +432,7 @@ type Pass struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
 	Tag           string                 `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
+	Hop           int32                  `protobuf:"varint,3,opt,name=hop,proto3" json:"hop,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -454,6 +479,13 @@ func (x *Pass) GetTag() string {
 		return x.Tag
 	}
 	return ""
+}
+
+func (x *Pass) GetHop() int32 {
+	if x != nil {
+		return x.Hop
+	}
+	return 0
 }
 
 // Cut makes a link a partition: every message handed to it, and every one that matures on it
@@ -574,15 +606,18 @@ var File_net_v1_net_proto protoreflect.FileDescriptor
 
 const file_net_v1_net_proto_rawDesc = "" +
 	"\n" +
-	"\x10net/v1/net.proto\x12\x06net.v1\"*\n" +
+	"\x10net/v1/net.proto\x12\x06net.v1\"<\n" +
 	"\x04Wire\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +
-	"\x03tag\x18\x02 \x01(\tR\x03tag\"\x1b\n" +
+	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x10\n" +
+	"\x03hop\x18\x03 \x01(\x05R\x03hop\"-\n" +
 	"\aMatured\x12\x10\n" +
-	"\x03seq\x18\x01 \x01(\x04R\x03seq\"/\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +
+	"\x03hop\x18\x02 \x01(\x05R\x03hop\"A\n" +
 	"\aRelease\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x12\n" +
-	"\x04lane\x18\x02 \x01(\tR\x04lane\"\x1d\n" +
+	"\x04lane\x18\x02 \x01(\tR\x04lane\x12\x10\n" +
+	"\x03hop\x18\x03 \x01(\x05R\x03hop\"\x1d\n" +
 	"\tDelivered\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x19\n" +
 	"\x05Retry\x12\x10\n" +
@@ -592,10 +627,11 @@ const file_net_v1_net_proto_rawDesc = "" +
 	"\x04Drop\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x17\n" +
 	"\x03Dup\x12\x10\n" +
-	"\x03seq\x18\x01 \x01(\x04R\x03seq\"*\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\"<\n" +
 	"\x04Pass\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +
-	"\x03tag\x18\x02 \x01(\tR\x03tag\"\x05\n" +
+	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x10\n" +
+	"\x03hop\x18\x03 \x01(\x05R\x03hop\"\x05\n" +
 	"\x03Cut\"\x06\n" +
 	"\x04Mend\"\a\n" +
 	"\x05ReadyB,Z*github.com/paegun/holly/proto/net/v1;netv1b\x06proto3"

@@ -40,6 +40,23 @@ type network struct {
 	// receiver in the order they were carried, which a loss on the link may have upset.
 	lanes map[string]*laneOrder
 	where map[uint64]place // where a message in flight is in the order of its lane
+	// On a path a message crosses stages, each an actor of the network (a Link, a Shaper) that
+	// Egress hands it to in turn, as the tell that a stage is done comes back to it.
+	path  func(from, to string) []Stage
+	flows map[uint64]*flow
+}
+
+// Stage is one actor of a path, and the key of the instance a message is handed to.
+type Stage struct {
+	Addr Addr
+	Key  string
+}
+
+// flow is the way a message goes. With a stream it is kept after the message is delivered, for
+// a copy that is late, or sent again, still has the way to go and is told delivered at the end.
+type flow struct {
+	stages []Stage
+	lane   string // end to end, which a stream is keyed by
 }
 
 // laneOrder is what Egress keeps of one lane so as to deliver in order.
@@ -63,6 +80,9 @@ func (n *network) carry(env Envelope, from, to string) (string, *netv1.Wire) {
 	n.seq++
 	n.flying[n.seq] = env
 	lane := from + ">" + to
+	if n.path != nil {
+		n.flows[n.seq] = &flow{stages: n.path(from, to), lane: lane}
+	}
 	if n.stream {
 		ls := n.lanes[lane]
 		if ls == nil {
@@ -86,6 +106,9 @@ func (n *network) take(seq uint64) (Envelope, bool) {
 	}
 	delete(n.flying, seq)
 	delete(n.extra, seq)
+	if !n.stream {
+		delete(n.flows, seq)
+	}
 	return env, ok
 }
 
@@ -174,6 +197,7 @@ func (n *network) drop(seq uint64) {
 	}
 	delete(n.flying, seq)
 	delete(n.extra, seq)
+	delete(n.flows, seq)
 }
 
 // dup carries a message twice. With a stream the second copy finds the message delivered,
@@ -237,7 +261,7 @@ func (s *System) InFlight() int {
 // handles the message as it would have, with its sender, and the message is lost as one for a
 // lost node is if it arrives after the loss. Notices that cross nodes go through it as well.
 func (s *System) Network() error {
-	return s.network(LinkAddr, false)
+	return s.network(LinkAddr, false, nil, nil)
 }
 
 // NetworkWithStream is Network with a reliable layer over the links: the keyed actor Stream,
@@ -245,10 +269,25 @@ func (s *System) Network() error {
 // the link one message at a time, and again until the receiver has said it was delivered,
 // so the receiver gets each message once, in order, whatever the link loses or duplicates.
 func (s *System) NetworkWithStream() error {
-	return s.network(StreamAddr, true)
+	return s.network(StreamAddr, true, nil, nil)
 }
 
-func (s *System) network(entry Addr, stream bool) error {
+// NetworkPath is Network, or NetworkWithStream if stream, with a path in place of a link: a
+// message that crosses nodes goes through the stages route gives for its two nodes, one after
+// the other (a nic, a lan, a wan, and back), each of which is an actor that the caller must
+// have spawned at the addresses of the stages, which are given as well so that the placement
+// leaves them out (netsim.Start does all this). What a stage is told is a Wire for its key,
+// and it says it is done, as a link does, with Release; a Shaper says so with a Wire to Line.
+// The stages may be shared: two lanes that pass the same nic wait for one another there.
+func (s *System) NetworkPath(route func(from, to string) []Stage, addrs []Addr, stream bool) error {
+	entry := StreamAddr
+	if !stream {
+		entry = LinkAddr
+	}
+	return s.network(entry, stream, route, addrs)
+}
+
+func (s *System) network(entry Addr, stream bool, path func(from, to string) []Stage, stages []Addr) error {
 	s.mu.Lock()
 	t := s.traffic
 	if t == nil || s.net != nil {
@@ -258,16 +297,38 @@ func (s *System) network(entry Addr, stream bool) error {
 		}
 		return fmt.Errorf("runtime: Network is already on")
 	}
-	s.net = &network{flying: map[uint64]Envelope{}, extra: map[uint64]int{}, lanes: map[string]*laneOrder{}, where: map[uint64]place{}, entry: entry, stream: stream}
+	s.net = &network{flying: map[uint64]Envelope{}, extra: map[uint64]int{}, lanes: map[string]*laneOrder{}, where: map[uint64]place{}, flows: map[uint64]*flow{}, path: path, entry: entry, stream: stream}
 	n := s.net
 	s.mu.Unlock()
 	t.mu.Lock()
-	for _, a := range []Addr{LinkAddr, LineAddr, FlightAddr, StreamAddr, EgressAddr} {
+	for _, a := range append([]Addr{LinkAddr, LineAddr, FlightAddr, StreamAddr, EgressAddr}, stages...) {
 		t.float[a] = true
 	}
 	t.mu.Unlock()
+	if path != nil {
+		// The first stage is entered from the address a stream, or the runtime, sends to for a
+		// link; a Shaper's message to Line, which is what it hands to the link behind it, is the
+		// stage it is in being done.
+		if err := s.Spawn(LinkAddr, Actor{Handlers: []Handler{
+			On(nil, func(c *Ctx, m *netv1.Wire, _ Envelope) { n.enter(c, m) }),
+		}}); err != nil {
+			return err
+		}
+		if err := s.Spawn(LineAddr, Actor{Handlers: []Handler{
+			On(nil, func(c *Ctx, m *netv1.Wire, _ Envelope) { n.onward(c, m.Seq, int(m.Hop)) }),
+		}}); err != nil {
+			return err
+		}
+	}
 	return s.Spawn(EgressAddr, Actor{Handlers: []Handler{
 		On(nil, func(c *Ctx, m *netv1.Release, _ Envelope) {
+			lane := m.Lane
+			if path != nil {
+				if n.onward(c, m.Seq, int(m.Hop)) {
+					return
+				}
+				lane = n.laneOf(m.Seq)
+			}
 			if n.stream {
 				for _, env := range n.arrive(m.Seq) {
 					env.wired = true
@@ -277,8 +338,8 @@ func (s *System) network(entry Addr, stream bool) error {
 				env.wired = true
 				s.deliver(env)
 			}
-			if n.stream && m.Lane != "" {
-				c.Send(StreamAddr, &netv1.Delivered{Seq: m.Seq}, WithIdentifiers(m.Lane))
+			if n.stream && lane != "" {
+				c.Send(StreamAddr, &netv1.Delivered{Seq: m.Seq}, WithIdentifiers(lane))
 			}
 		}),
 		// The notice is made at the sender's end of the link, so it does not cross the link it
@@ -296,4 +357,42 @@ func (s *System) network(entry Addr, stream bool) error {
 		On(nil, func(c *Ctx, m *netv1.Drop, _ Envelope) { n.drop(m.Seq) }),
 		On(nil, func(c *Ctx, m *netv1.Dup, _ Envelope) { n.dup(m.Seq) }),
 	}})
+}
+
+// enter hands a message that is sent through the path to its first stage.
+func (n *network) enter(c *Ctx, m *netv1.Wire) {
+	n.mu.Lock()
+	fl := n.flows[m.Seq]
+	n.mu.Unlock()
+	if fl != nil {
+		c.Send(fl.stages[0].Addr, &netv1.Wire{Seq: m.Seq, Tag: m.Tag, Hop: 0}, WithIdentifiers(fl.stages[0].Key))
+	}
+}
+
+// onward hands a message whose stage hop is done to the next, and says whether there was one.
+// A message that is no longer carried, because it was lost on the way, has none and nothing is
+// done for it either.
+func (n *network) onward(c *Ctx, seq uint64, hop int) bool {
+	n.mu.Lock()
+	fl := n.flows[seq]
+	n.mu.Unlock()
+	if fl == nil {
+		return true
+	}
+	if hop+1 >= len(fl.stages) {
+		return false
+	}
+	st := fl.stages[hop+1]
+	c.Send(st.Addr, &netv1.Wire{Seq: seq, Tag: fmt.Sprintf("%s#%d@%d", fl.lane, seq, hop+1), Hop: int32(hop + 1)}, WithIdentifiers(st.Key))
+	return true
+}
+
+// laneOf is the lane end to end of a message that is carried through a path.
+func (n *network) laneOf(seq uint64) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if fl := n.flows[seq]; fl != nil {
+		return fl.lane
+	}
+	return ""
 }

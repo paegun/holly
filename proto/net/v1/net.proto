@@ -11,17 +11,20 @@ option go_package = "github.com/paegun/holly/proto/net/v1;netv1";
 message Wire {
   uint64 seq = 1;  // the token of the message in flight
   string tag = 2;  // unique to this message, the key of its Flight
+  int32 hop = 3;   // the stage of its path it is for, 0 on a link of one stage
 }
 
 // Matured is a message in flight whose delay is over.
 message Matured {
   uint64 seq = 1;
+  int32 hop = 2;
 }
 
 // Release asks Egress to deliver a message in flight to its receiver.
 message Release {
   uint64 seq = 1;
   string lane = 2;  // the link that carried it, which a stream tells it was delivered
+  int32 hop = 3;    // the stage it has come through, on a path
 }
 
 // Delivered tells the stream of a lane that the receiver has the message, though it may have
@@ -55,6 +58,7 @@ message Dup {
 message Pass {
   uint64 seq = 1;
   string tag = 2;
+  int32 hop = 3;
 }
 
 // Cut makes a link a partition: every message handed to it, and every one that matures on it

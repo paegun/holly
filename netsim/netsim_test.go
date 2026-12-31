@@ -430,3 +430,153 @@ func TestAQueueWithoutARateIsRefused(t *testing.T) {
 		t.Fatal("a Queue with no Rate was accepted")
 	}
 }
+
+// fan has a sender "a" on n1 and receivers "b" on n2 and "c" on n3, which record what arrives.
+func fan(t *testing.T, choose runtime.Chooser, cfg netsim.Config) (*runtime.Sim, map[runtime.Addr]*[]uint64) {
+	t.Helper()
+	sim := runtime.NewSim(choose)
+	p, err := runtime.NewPlacement(runtime.PlacementConfig{Partitions: 16}, "n1", "n2", "n3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := sim.Sys.Place(p)
+	got := map[runtime.Addr]*[]uint64{}
+	for addr, node := range map[runtime.Addr]string{"a": "n1", "b": "n2", "c": "n3"} {
+		tr.Pin(addr, node)
+		rec := &[]uint64{}
+		got[addr] = rec
+		err := sim.Sys.Spawn(addr, runtime.Actor{Handlers: []runtime.Handler{
+			runtime.On(nil, func(c *runtime.Ctx, m *netv1.Matured, env runtime.Envelope) { *rec = append(*rec, m.Seq) }),
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := netsim.Start(sim.Sys, cfg); err != nil {
+		t.Fatal(err)
+	}
+	return sim, got
+}
+
+func sendTo(sim *runtime.Sim, to runtime.Addr, from, n int) {
+	for i := from; i < from+n; i++ {
+		sim.Sys.Send(runtime.Envelope{Sender: "a", Receiver: to, Payload: &netv1.Matured{Seq: uint64(i)}})
+	}
+}
+
+// A message crosses a stage after another, so what it takes is what the stages it passes add up
+// to: on the same lan a nic, the lan and a nic, across sites a wan and a lan more.
+func TestAMessageCrossesTheStagesOfItsPathAndTakesTheirTimeTogether(t *testing.T) {
+	path := &netsim.Path{
+		Sites: map[string]string{"n1": "east", "n2": "east", "n3": "west"},
+		Nic:   netsim.Hop{Latency: 5 * time.Millisecond},
+		Lan:   netsim.Hop{Latency: 10 * time.Millisecond},
+		Wan:   netsim.Hop{Latency: 50 * time.Millisecond},
+	}
+	sim, got := fan(t, nil, netsim.Config{Path: path})
+	sendTo(sim, "b", 1, 1)
+	sendTo(sim, "c", 1, 1)
+	sim.RunUntilIdle()
+	step(sim, 10*time.Millisecond)
+	if len(*got["b"])+len(*got["c"]) != 0 {
+		t.Fatalf("arrived after 10ms: b %v, c %v", *got["b"], *got["c"])
+	}
+	step(sim, 20*time.Millisecond) // 30ms: past the 5+10+5 of the same lan
+	if len(*got["b"]) != 1 || len(*got["c"]) != 0 {
+		t.Fatalf("after 30ms: b %v, c %v, want b only (5+10+5ms) and not c (5+10+50+10+5ms)", *got["b"], *got["c"])
+	}
+	step(sim, 60*time.Millisecond) // 90ms
+	if len(*got["c"]) != 1 || sim.Sys.InFlight() != 0 {
+		t.Fatalf("after 90ms: c %v, %d in flight, want c arrived", *got["c"], sim.Sys.InFlight())
+	}
+}
+
+// The nic of a node is one stage for all it sends, so its rate is shared: sending to two
+// receivers takes as long as sending the same number to one, which two links of their own would
+// not say.
+func TestTheNicOfANodeIsSharedByEverythingItSends(t *testing.T) {
+	path := &netsim.Path{Nic: netsim.Hop{Rate: 100 * time.Millisecond}}
+	sim, got := fan(t, nil, netsim.Config{Path: path})
+	sendTo(sim, "b", 1, 4)
+	sendTo(sim, "c", 1, 4)
+	sim.RunUntilIdle()
+	step(sim, 600*time.Millisecond)
+	if n := len(*got["b"]) + len(*got["c"]); n == 8 {
+		t.Fatalf("all eight arrived within 600ms, so the nic is not a shared bottleneck")
+	}
+	step(sim, 600*time.Millisecond)
+	if !reflect.DeepEqual(*got["b"], seq(4)) || !reflect.DeepEqual(*got["c"], seq(4)) {
+		t.Fatalf("b %v, c %v, want 1 to 4 each, in order", *got["b"], *got["c"])
+	}
+}
+
+// A partition of two sites cuts the wan: nodes on a site still reach one another, and not those
+// of the other, until it heals, when what a stream held is delivered.
+func TestAWanPartitionSeparatesSitesAndLeavesEachOneWhole(t *testing.T) {
+	path := &netsim.Path{Sites: map[string]string{"n1": "east", "n2": "east", "n3": "west"}}
+	sim, got := fan(t, nil, netsim.Config{Path: path, Reliable: true})
+	netsim.PartitionSites(sim.Sys, "east", "west")
+	sendTo(sim, "b", 1, 3)
+	sendTo(sim, "c", 1, 3)
+	sim.RunUntilIdle()
+	step(sim, time.Second)
+	if !reflect.DeepEqual(*got["b"], seq(3)) || len(*got["c"]) != 0 {
+		t.Fatalf("during the partition: b %v, c %v, want b 1 to 3 and c nothing", *got["b"], *got["c"])
+	}
+	netsim.HealSites(sim.Sys, "east", "west")
+	step(sim, time.Second)
+	if !reflect.DeepEqual(*got["c"], seq(3)) || sim.Sys.InFlight() != 0 {
+		t.Fatalf("after the heal: c %v, %d in flight, want 1 to 3", *got["c"], sim.Sys.InFlight())
+	}
+}
+
+// A node whose nic is down is out of reach of all, and the others reach one another still.
+func TestANodeWhoseNicIsDownIsReachedByNoneAndRejoins(t *testing.T) {
+	sim, got := fan(t, nil, netsim.Config{Path: &netsim.Path{}, Reliable: true})
+	netsim.Isolate(sim.Sys, "n3")
+	sendTo(sim, "b", 1, 2)
+	sendTo(sim, "c", 1, 2)
+	sim.RunUntilIdle()
+	step(sim, time.Second)
+	if !reflect.DeepEqual(*got["b"], seq(2)) || len(*got["c"]) != 0 {
+		t.Fatalf("with n3 isolated: b %v, c %v", *got["b"], *got["c"])
+	}
+	netsim.Rejoin(sim.Sys, "n3")
+	step(sim, time.Second)
+	if !reflect.DeepEqual(*got["c"], seq(2)) {
+		t.Fatalf("after it rejoined: c %v, want 1 2", *got["c"])
+	}
+}
+
+// Only the wan loses messages here, a stream over the path sends them again, and with a window
+// the receiver still has each once and in order.
+func TestAStreamOverAPathWithALossyWanDeliversEachOnceInOrder(t *testing.T) {
+	path := &netsim.Path{
+		Sites: map[string]string{"n1": "east", "n2": "east", "n3": "west"},
+		Wan:   netsim.Hop{Latency: 20 * time.Millisecond, Faults: true},
+		Nic:   netsim.Hop{Rate: 5 * time.Millisecond, Queue: 3},
+	}
+	for seed := uint64(1); seed <= 20; seed++ {
+		sim, got := fan(t, runtime.SeededChooser(seed), netsim.Config{Path: path, Loss: 0.3, Dup: 0.2, Seed: seed, Reliable: true, Window: 4})
+		sendTo(sim, "b", 1, 15)
+		sendTo(sim, "c", 1, 15)
+		sim.RunUntilIdle()
+		step(sim, 60*time.Second)
+		if !reflect.DeepEqual(*got["b"], seq(15)) || !reflect.DeepEqual(*got["c"], seq(15)) {
+			t.Fatalf("seed %d: b %v, c %v", seed, *got["b"], *got["c"])
+		}
+		if lost, _ := sim.Sys.Faults(); lost == 0 && seed == 1 {
+			t.Fatal("nothing was lost, so this shows nothing")
+		}
+	}
+}
+
+func TestAQueueOnAStageWithoutARateIsRefused(t *testing.T) {
+	sim := runtime.NewSim(nil)
+	p, _ := runtime.NewPlacement(runtime.PlacementConfig{Partitions: 16}, "n1", "n2")
+	sim.Sys.Place(p)
+	err := netsim.Start(sim.Sys, netsim.Config{Path: &netsim.Path{Wan: netsim.Hop{Queue: 2}}})
+	if err == nil {
+		t.Fatal("a Queue with no Rate was accepted")
+	}
+}

@@ -37,35 +37,35 @@ actor Link : Keyed {
     (m : Wire) creates when FAULTS {
         choose {
             deliver {
-                ! Pass{ id: m.id, seq: m.seq, tag: m.tag }
+                ! Pass{ id: m.id, seq: m.seq, tag: m.tag, hop: m.hop }
             }
             drop {
                 Egress ! Drop{ seq: m.seq }
             }
             dup {
                 Egress ! Dup{ seq: m.seq }
-                ! Pass{ id: m.id, seq: m.seq, tag: m.tag }
-                ! Pass{ id: m.id, seq: m.seq, tag: m.tag + "+" }
+                ! Pass{ id: m.id, seq: m.seq, tag: m.tag, hop: m.hop }
+                ! Pass{ id: m.id, seq: m.seq, tag: m.tag + "+", hop: m.hop }
             }
         }
     }
     (m : Pass) when REORDER {
-        Flight ! Wire{ id: m.tag, seq: m.seq, tag: m.tag }
+        Flight ! Wire{ id: m.tag, seq: m.seq, tag: m.tag, hop: m.hop }
     }
     (m : Pass) {
-        cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
+        cue LATENCY { ! Matured{ id: m.id, seq: m.seq, hop: m.hop } }
     }
     (m : Wire) creates when REORDER {
-        Flight ! Wire{ id: m.tag, seq: m.seq, tag: m.tag }
+        Flight ! Wire{ id: m.tag, seq: m.seq, tag: m.tag, hop: m.hop }
     }
     (m : Wire) creates {
-        cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
+        cue LATENCY { ! Matured{ id: m.id, seq: m.seq, hop: m.hop } }
     }
     (m : Matured) when cut {
         Egress ! Drop{ seq: m.seq }
     }
     (m : Matured) {
-        Egress ! Release{ seq: m.seq, lane: m.id }
+        Egress ! Release{ seq: m.seq, lane: m.id, hop: m.hop }
     }
 }
 
@@ -89,6 +89,7 @@ actor Shaper : Keyed {
         tail = 0      // the place of the next to wait
         seqs = #[]    // for each place, its message
         tags = #[]    // and its tag
+        hops = #[]    // and the stage of its path it is for
     }
 
     (m : Cut) creates {
@@ -103,21 +104,23 @@ actor Shaper : Keyed {
     (m : Wire) creates when busy {
         seqs[tail] = m.seq
         tags[tail] = m.tag
+        hops[tail] = m.hop
         tail += 1
     }
     (m : Wire) creates {
         busy = true
-        Line ! Wire{ id: m.id, seq: m.seq, tag: m.tag }
+        Line ! Wire{ id: m.id, seq: m.seq, tag: m.tag, hop: m.hop }
         cue RATE { ! Ready{ id: m.id } }
     }
     (m : Ready) when head = tail {
         busy = false
     }
-    (m : Ready) with seq = seqs[head] with tag = tags[head] {
+    (m : Ready) with seq = seqs[head] with tag = tags[head] with hop = hops[head] {
         seqs -= head
         tags -= head
+        hops -= head
         head += 1
-        Line ! Wire{ id: m.id, seq: seq, tag: tag }
+        Line ! Wire{ id: m.id, seq: seq, tag: tag, hop: hop }
         cue RATE { ! Ready{ id: m.id } }
     }
 }
@@ -224,10 +227,10 @@ actor Flight : Keyed {
     }
 
     (m : Wire) creates {
-        cue LATENCY { ! Matured{ id: m.id, seq: m.seq } }
+        cue LATENCY { ! Matured{ id: m.id, seq: m.seq, hop: m.hop } }
     }
     (m : Matured) {
-        Egress ! Release{ seq: m.seq, lane: m.id }
+        Egress ! Release{ seq: m.seq, lane: m.id, hop: m.hop }
         stop
     }
 }

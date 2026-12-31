@@ -215,7 +215,10 @@ With `Config.Reliable`, a `Stream` (holly) over each link sends a message again 
 receiver says it was delivered, up to a window at a time, so the receiver gets each once and in order: the
 protocols above it stay unaware of what the link loses. `Config.Rate` limits a link to a message
 per that time, the others waiting in order (a `Shaper` in front of the link), and `Config.Queue`
-bounds how many wait, the one that does not fit being lost silently at the tail.
+bounds how many wait, the one that does not fit being lost silently at the tail. `Config.Path`
+replaces the link of each pair with the stages a message crosses, `nic -> lan -> wan -> lan -> nic`,
+shared by every lane that passes them, so that a nic's rate is divided between all a node sends to
+and a wan can be cut between two sites.
 
 ## choose
 

@@ -43,29 +43,25 @@ type Config struct {
 	// router's is. Zero is no limit; a Queue needs a Rate, for nothing waits without one.
 	Rate  time.Duration
 	Queue int
+
+	// Path, if set, has the messages that cross nodes go through a nic, a lan and a wan rather
+	// than a link of their own for each pair (path.go). Latency, Reorder, Rate and Queue above
+	// are then not used: each stage has its own.
+	Path *Path
 }
 
 // Start sends the messages that cross nodes of the placement given to sys.Place through
 // links of this config.
 func Start(sys *runtime.System, cfg Config) error {
+	if cfg.Path != nil {
+		return startPath(sys, cfg)
+	}
 	env := runtime.Env{"LATENCY": cfg.Latency.String(), "REORDER": "false", "FAULTS": "false"}
 	if cfg.Reorder {
 		env["REORDER"] = "true"
 	}
-	drops, dups := cfg.MaxDrops, cfg.MaxDups
-	if cfg.Loss > 0 && drops == 0 {
-		drops = -1
-	}
-	if cfg.Dup > 0 && dups == 0 {
-		dups = -1
-	}
-	if drops != 0 || dups != 0 {
+	if faults(sys, cfg) {
 		env["FAULTS"] = "true"
-		sys.SetBudget("drop", drops)
-		sys.SetBudget("dup", dups)
-		if cfg.Loss > 0 || cfg.Dup > 0 {
-			sys.SetPicker(runtime.SeededPicker(cfg.Seed, map[string]float64{"drop": cfg.Loss, "dup": cfg.Dup}))
-		}
 	}
 	if cfg.Queue != 0 && cfg.Rate == 0 {
 		return fmt.Errorf("netsim: a Queue needs a Rate: nothing waits on a link that has none")
@@ -85,21 +81,23 @@ func Start(sys *runtime.System, cfg Config) error {
 		return err
 	}
 	if cfg.Reliable {
-		if cfg.RTO == 0 {
-			cfg.RTO = 100 * time.Millisecond
-		}
-		env["RTO"] = cfg.RTO.String()
-		env["TRIES"] = strconv.Itoa(cfg.Tries)
-		if cfg.Window == 0 {
-			cfg.Window = 1
-		}
-		env["WINDOW"] = strconv.Itoa(cfg.Window)
-		if err := sys.SpawnKeyed(runtime.StreamAddr, Stream(), runtime.WithEnv(env)); err != nil {
+		if err := spawnStream(sys, cfg); err != nil {
 			return err
 		}
 		return sys.NetworkWithStream()
 	}
 	return sys.Network()
+}
+
+func spawnStream(sys *runtime.System, cfg Config) error {
+	if cfg.RTO == 0 {
+		cfg.RTO = 100 * time.Millisecond
+	}
+	if cfg.Window == 0 {
+		cfg.Window = 1
+	}
+	env := runtime.Env{"RTO": cfg.RTO.String(), "TRIES": strconv.Itoa(cfg.Tries), "WINDOW": strconv.Itoa(cfg.Window)}
+	return sys.SpawnKeyed(runtime.StreamAddr, Stream(), runtime.WithEnv(env))
 }
 
 // Partition cuts the links between nodes a and b, in both directions: each loses every message
@@ -114,4 +112,24 @@ func each(sys *runtime.System, a, b string, m proto.Message) {
 	for _, lane := range []string{a + ">" + b, b + ">" + a} {
 		sys.Send(runtime.Envelope{Receiver: runtime.LinkAddr, Identifiers: []string{lane}, Payload: m})
 	}
+}
+
+// faults sets the budgets and the chances of the faults of cfg, and says if there are any.
+func faults(sys *runtime.System, cfg Config) bool {
+	drops, dups := cfg.MaxDrops, cfg.MaxDups
+	if cfg.Loss > 0 && drops == 0 {
+		drops = -1
+	}
+	if cfg.Dup > 0 && dups == 0 {
+		dups = -1
+	}
+	if drops == 0 && dups == 0 {
+		return false
+	}
+	sys.SetBudget("drop", drops)
+	sys.SetBudget("dup", dups)
+	if cfg.Loss > 0 || cfg.Dup > 0 {
+		sys.SetPicker(runtime.SeededPicker(cfg.Seed, map[string]float64{"drop": cfg.Loss, "dup": cfg.Dup}))
+	}
+	return true
 }

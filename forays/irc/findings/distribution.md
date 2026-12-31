@@ -99,7 +99,7 @@ Findings (**Observed** unless marked):
 
 ## Still to do in leg 8
 - **Ordering across senders.** First pass built: the network is simulated by actors; see
-  "The network as actors" below. Built since: drop, partition, a rate and a bounded queue. Still to do there: the nic/lan/wan path.
+  "The network as actors" below. Built since: drop, partition, a rate and a bounded queue, and the nic/lan/wan path (below).
 - **`failed`/`Failed` and `monitor` across nodes:** first pass built (`LoseNode`); see below.
 - **The holly syntax**: a keyed actor says it is placed by its key (it already has `key`); the
   environment names the hash and partitions. Not implemented; the simulation reads them from Go.
@@ -264,8 +264,8 @@ none lists a departed member. The lifecycle warning for `Departure` is gone.
 
 **Not yet covered.** Notices (a monitor's end notice, `Failed`) are sent with `deliver`, so they
 cross links like any message; no test has a notice in flight on a reordering link yet. Partition
-(silence, not `Failed`), a bounded queue or rate on a link, and the nic/lan/wan path are not
-built.
+(silence, not `Failed`), a bounded queue or rate on a link, and the nic/lan/wan path were not
+built at that point; they are, below.
 
 ## A UDP-like link: drop and duplicate
 
@@ -601,3 +601,61 @@ the queue alone loses 29 messages over the 40 seeds, so it is exercised.)
 Limits: one queue and one rate for a lane, fixed. There is no bound on bytes (a message is a message),
 no policy but tail drop (no random early drop or priorities) and no signal of congestion to the
 sender other than the loss, so a window does not shrink to what the link carries.
+
+## The path: nic, lan, wan (`Config.Path`)
+
+A link for each pair of nodes says nothing of what the pairs share. A real message leaves the nic of
+its sender, crosses the lan of that node's site and, if the receiver is elsewhere, the wan and the
+lan there, and enters the nic of the receiver; its time is the sum of those, and a stage is used by
+every pair that passes it. `Config.Path` replaces the link of each pair with these stages:
+
+    same site:    tx:n1 -> lan:east -> rx:n2
+    across sites: tx:n1 -> lan:east -> wan:east>west -> lan:west -> rx:n3
+
+`Path{Sites, Nic, Lan, Wan}` places nodes on lans by name (a node not listed is on "lan", so with no
+`Sites` the wan is never crossed) and says how each kind of stage behaves, as a `Hop`: `Latency`,
+`Rate` and `Queue` (a `Shaper` in front, as above), and `Faults` (the loss and duplication of
+`Config`, which apply to the stages that have it, usually the wan only). A nic is a stage for each
+node and direction, a lan for each site, a wan for each direction between two sites.
+
+**Built.** The stages are the same holly actors as before, `Link` and `Shaper`, one keyed actor
+for each kind (`Nic`, `Lan`, `Wan`, with `NicShaper` and so on when there is a rate), each with the
+environment of its kind and an instance for each key (`tx:n1`, `east`, `east>west`). What is new is
+who moves a message from one to the next, and it is the runtime's `Egress`: the token, `Wire`, has
+a `hop` (its place on the path), which the actors copy to the `Release` that says they are done (and
+a `Shaper` to the `Wire` it sends to `Line`, which on a path is a small actor of the runtime that
+does the same), and `Egress` hands the token to the next stage of its route, or delivers the message
+at the last. The route is worked out when the message is carried (`System.NetworkPath` takes a
+function from two nodes to stages). The holly of `Link` changed only to pass `hop` on: the routing
+is not in it, so a stage knows nothing of the stage after it.
+
+With a stream the end-to-end lane is the stream's, as before: it enters the path at the address of
+the link, which on a path is a runtime actor that sends the token to the first stage, and a
+`Delivered` goes back to it from the end of the path. The order at the receiver is kept as it was
+(a window over a lossy wan). A message that a stage loses is lost for the stream to send again; one
+that a stream has delivered keeps its route (a few words), because a copy that comes late must
+still get to the end, to be told delivered again.
+
+**Faults of the path.** `PartitionSites(a, b)` cuts the wan between two sites, both ways, and
+`Isolate(node)` takes the nic of a node down; `HealSites` and `Rejoin` end them. They are `Cut` and
+`Mend` to the stages, and what a stream holds waits for the heal, or is given up with `Tries`.
+
+**Tests.** `TestAMessageCrossesTheStagesOfItsPathAndTakesTheirTimeTogether` (5+10+5ms on one lan,
+5+10+50+10+5 across), `TestTheNicOfANodeIsSharedByEverythingItSends` (eight messages to two receivers
+through a nic of a message per 100ms: not all in 600ms, all in 1200ms; fails if the nic is one stage
+for each pair), `TestAWanPartitionSeparatesSitesAndLeavesEachOneWhole` (a node on the site still
+reached; fails if the route skips the wan), `TestANodeWhoseNicIsDownIsReachedByNoneAndRejoins`,
+`TestAStreamOverAPathWithALossyWanDeliversEachOnceInOrder` (20 seeds, 30% loss and 20% duplication on
+the wan, nic with a rate and a queue of 3, window 4, two receivers) and
+`TestAQueueOnAStageWithoutARateIsRefused`. At the IRC level, `TestAStreamClosesTheGapsALossyNetworkOpens`
+has a fourth lane that is a path (the wan of n2 is lossy, each nic has a rate and a queue of 2: 406
+messages lost over 40 sessions, no ghosts, joins and leaves complete), and
+`TestAJoinAcrossAPartitionIsGivenUpAndWhatTheHealDeliversIsUndone` runs for a partition of the wan as
+well as of the links of one pair, with the same results.
+
+**Limits.** A stage is ordered: `Reorder` is for the link of a pair only, as `Flight` has a latency
+of its own and the stages of a kind would need one each. Reordering on a path comes from the loss
+and the stream's retry. Loss and duplication are one chance for every stage that has `Faults`, as
+the labels of a `choose` are global. `Partition(a, b)` of two nodes is for pairs of links and does
+nothing on a path. A node is on one site, and the path of two sites is one wan with no routing
+through a third.

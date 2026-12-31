@@ -42,32 +42,32 @@ func Link() runtime.Keyed {
 					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return FAULTS }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
 						switch hctx.Choose("deliver", "drop", "dup") {
 						case 0:
-							hctx.SendSelf(&netv1.Pass{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(henv.ID()))
+							hctx.SendSelf(&netv1.Pass{Seq: uint64(int(m.Seq)), Tag: m.Tag, Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(henv.ID()))
 						case 1:
 							hctx.Send(runtime.Addr("Egress"), &netv1.Drop{Seq: uint64(int(m.Seq))})
 						case 2:
 							hctx.Send(runtime.Addr("Egress"), &netv1.Dup{Seq: uint64(int(m.Seq))})
-							hctx.SendSelf(&netv1.Pass{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(henv.ID()))
-							hctx.SendSelf(&netv1.Pass{Seq: uint64(int(m.Seq)), Tag: (m.Tag + "+")}, runtime.WithIdentifiers(henv.ID()))
+							hctx.SendSelf(&netv1.Pass{Seq: uint64(int(m.Seq)), Tag: m.Tag, Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(henv.ID()))
+							hctx.SendSelf(&netv1.Pass{Seq: uint64(int(m.Seq)), Tag: (m.Tag + "+"), Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(henv.ID()))
 						}
 					}),
 					runtime.On(func(m *netv1.Pass, henv runtime.Envelope) bool { return REORDER }, func(hctx *runtime.Ctx, m *netv1.Pass, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Flight"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(m.Tag))
+						hctx.Send(runtime.Addr("Flight"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag, Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(m.Tag))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Pass, henv runtime.Envelope) {
-						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq)), Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return REORDER }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Flight"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(m.Tag))
+						hctx.Send(runtime.Addr("Flight"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag, Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(m.Tag))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
-						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq)), Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(func(m *netv1.Matured, henv runtime.Envelope) bool { return cut }, func(hctx *runtime.Ctx, m *netv1.Matured, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Egress"), &netv1.Drop{Seq: uint64(int(m.Seq))})
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Matured, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq)), Lane: henv.ID()})
+						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq)), Lane: henv.ID(), Hop: int32(int(m.Hop))})
 					}),
 				},
 			}
@@ -90,6 +90,7 @@ func Shaper() runtime.Keyed {
 				tail  int
 				seqs  map[int]int
 				tags  map[int]string
+				hops  map[int]int
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
@@ -100,6 +101,7 @@ func Shaper() runtime.Keyed {
 					tail = 0
 					seqs = map[int]int{}
 					tags = map[int]string{}
+					hops = map[int]int{}
 				},
 				Handlers: []runtime.Handler{
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Cut, henv runtime.Envelope) {
@@ -116,11 +118,12 @@ func Shaper() runtime.Keyed {
 					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return busy }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
 						seqs[tail] = int(m.Seq)
 						tags[tail] = m.Tag
+						hops[tail] = int(m.Hop)
 						tail += 1
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
 						busy = true
-						hctx.Send(runtime.Addr("Line"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(runtime.Addr("Line"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag, Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(henv.ID()))
 						hctx.CueSelf(RATE, &netv1.Ready{}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(func(m *netv1.Ready, henv runtime.Envelope) bool { return (head == tail) }, func(hctx *runtime.Ctx, m *netv1.Ready, henv runtime.Envelope) {
@@ -131,10 +134,13 @@ func Shaper() runtime.Keyed {
 						_ = seq
 						tag := tags[head]
 						_ = tag
+						hop := hops[head]
+						_ = hop
 						delete(seqs, head)
 						delete(tags, head)
+						delete(hops, head)
 						head += 1
-						hctx.Send(runtime.Addr("Line"), &netv1.Wire{Seq: uint64(seq), Tag: tag}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(runtime.Addr("Line"), &netv1.Wire{Seq: uint64(seq), Tag: tag, Hop: int32(hop)}, runtime.WithIdentifiers(henv.ID()))
 						hctx.CueSelf(RATE, &netv1.Ready{}, runtime.WithIdentifiers(henv.ID()))
 					}),
 				},
@@ -288,10 +294,10 @@ func Flight() runtime.Keyed {
 				},
 				Handlers: []runtime.Handler{
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
-						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
+						hctx.CueSelf(LATENCY, &netv1.Matured{Seq: uint64(int(m.Seq)), Hop: int32(int(m.Hop))}, runtime.WithIdentifiers(henv.ID()))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *netv1.Matured, henv runtime.Envelope) {
-						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq)), Lane: henv.ID()})
+						hctx.Send(runtime.Addr("Egress"), &netv1.Release{Seq: uint64(int(m.Seq)), Lane: henv.ID(), Hop: int32(int(m.Hop))})
 						hctx.Stop()
 					}),
 				},

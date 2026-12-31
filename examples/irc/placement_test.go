@@ -364,7 +364,7 @@ func TestADepartureNeverOvertakesTheJoinItFollows(t *testing.T) {
 func lossyJoin(t *testing.T, seed uint64, loss float64, reliable bool, shape netsim.Config, lost *int) (joined, ghost bool, left, ghosts, missing, unreleased []string) {
 	t.Helper()
 	c := newCluster(t, runtime.SeededChooser(seed), "n0", "n1", "n2")
-	c.network(t, netsim.Config{Loss: loss, Dup: dupOf(loss, reliable), Seed: seed, Reliable: reliable, Window: shape.Window, Rate: shape.Rate, Queue: shape.Queue})
+	c.network(t, netsim.Config{Loss: loss, Dup: dupOf(loss, reliable), Seed: seed, Reliable: reliable, Window: shape.Window, Rate: shape.Rate, Queue: shape.Queue, Path: shape.Path})
 	c.sim.Sys.SetBudget("drop", 0)
 	channel := ""
 	for i := 0; channel == ""; i++ {
@@ -505,9 +505,16 @@ func TestProbeWhatADuplicatingNetworkDoesToASession(t *testing.T) {
 func TestAStreamClosesTheGapsALossyNetworkOpens(t *testing.T) {
 	const seeds = 40
 	losses := 0
+	// A path in place of a link for each pair: n2 is alone on a site of its own, which the loss
+	// is of, and the nic of each node has a rate with room for one message to wait.
+	wanOfFaults := &netsim.Path{
+		Sites: map[string]string{"n2": "far"},
+		Wan:   netsim.Hop{Latency: 30 * time.Millisecond, Faults: true},
+		Nic:   netsim.Hop{Rate: 10 * time.Millisecond, Queue: 2},
+	}
 	// A bound on the lane: a window of 1 or 4, or 4 with a link that is slow and has room for one
 	// message to wait, which loses what does not fit as well as what the network loses.
-	for _, shape := range []netsim.Config{{Window: 1}, {Window: 4}, {Window: 4, Rate: 20 * time.Millisecond, Queue: 1}} {
+	for _, shape := range []netsim.Config{{Window: 1}, {Window: 4}, {Window: 4, Rate: 20 * time.Millisecond, Queue: 1}, {Window: 4, Path: wanOfFaults}} {
 		window := fmt.Sprintf("window %d rate %v queue %d", shape.Window, shape.Rate, shape.Queue)
 		for seed := uint64(0); seed < seeds; seed++ {
 			var lost int
@@ -662,10 +669,19 @@ func TestAJoinThatTheNetworkLosesIsSentAgain(t *testing.T) {
 
 // partitioned is a cluster of three nodes with a stream over the links and a channel on n2, which
 // bob on n1 has joined. Then n0 and n2 are partitioned, and ann on n0 joins it for 12 seconds.
-func partitioned(t *testing.T, tries int) (c *cluster, ann, bob *client, channel string, answer []string) {
+//
+// With path the nodes are on two sites, n0 alone on east and n1 and n2 on west, so that what is cut
+// is the wan between them, in place of the links of the one pair, and heal is what mends it.
+func partitioned(t *testing.T, tries int, path bool) (c *cluster, ann, bob *client, channel string, answer []string, heal func()) {
 	t.Helper()
 	c = newCluster(t, nil, "n0", "n1", "n2")
-	c.network(t, netsim.Config{Reliable: true, Tries: tries})
+	cfg := netsim.Config{Reliable: true, Tries: tries}
+	cut, mend := func() { netsim.Partition(c.sim.Sys, "n0", "n2") }, func() { netsim.Heal(c.sim.Sys, "n0", "n2") }
+	if path {
+		cfg.Path = &netsim.Path{Sites: map[string]string{"n0": "east", "n1": "west", "n2": "west"}}
+		cut, mend = func() { netsim.PartitionSites(c.sim.Sys, "east", "west") }, func() { netsim.HealSites(c.sim.Sys, "east", "west") }
+	}
+	c.network(t, cfg)
 	for i := 0; channel == ""; i++ {
 		if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
 			channel = ch
@@ -680,10 +696,10 @@ func partitioned(t *testing.T, tries int) (c *cluster, ann, bob *client, channel
 	for _, n := range c.nodes {
 		n.rto = 0 // time passes by pass, as a partition holds messages in flight
 	}
-	netsim.Partition(c.sim.Sys, "n0", "n2")
+	cut()
 	ann.send("JOIN " + channel)
 	c.pass(t, 12*time.Second, 500*time.Millisecond)
-	return c, ann, bob, channel, ann.recv()
+	return c, ann, bob, channel, ann.recv(), mend
 }
 
 // The heal exposes what a give-up leaves behind: the stream held the joins, and delivers them
@@ -692,15 +708,19 @@ func partitioned(t *testing.T, tries int) (c *cluster, ann, bob *client, channel
 // the heal delivers is undone: no ghost, and the channel's other members, who heard her join,
 // hear her part. With Tries the stream gives the joins up itself and there is nothing to undo.
 func TestAJoinAcrossAPartitionIsGivenUpAndWhatTheHealDeliversIsUndone(t *testing.T) {
-	for _, tries := range []int{0, 3} {
-		c, ann, bob, _, answer := partitioned(t, tries)
+	for _, tc := range []struct {
+		tries int
+		path  bool
+	}{{0, false}, {3, false}, {0, true}, {3, true}} {
+		tries := tc.tries
+		c, ann, bob, _, answer, heal := partitioned(t, tries, tc.path)
 		if len(answer) == 0 || !strings.Contains(answer[0], " 437 ") {
-			t.Fatalf("tries %d: the client was told %q during the partition, want the join given up (437)", tries, answer)
+			t.Fatalf("tries %d path=%v: the client was told %q during the partition, want the join given up (437)", tries, tc.path, answer)
 		}
-		netsim.Heal(c.sim.Sys, "n0", "n2")
+		heal()
 		c.pass(t, 2*time.Second, 100*time.Millisecond)
 		if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
-			t.Errorf("tries %d: P2 after the heal: ghosts %v, missing %v", tries, ghosts, missing)
+			t.Errorf("tries %d path=%v: P2 after the heal: ghosts %v, missing %v", tries, tc.path, ghosts, missing)
 		}
 		joins, parts := 0, 0
 		for _, l := range bob.recv() {
@@ -712,10 +732,10 @@ func TestAJoinAcrossAPartitionIsGivenUpAndWhatTheHealDeliversIsUndone(t *testing
 			}
 		}
 		if joins != parts {
-			t.Errorf("tries %d: the other member heard %d joins and %d parts of ann", tries, joins, parts)
+			t.Errorf("tries %d path=%v: the other member heard %d joins and %d parts of ann", tries, tc.path, joins, parts)
 		}
 		if tries == 0 && joins == 0 {
-			t.Errorf("tries 0: the heal delivered no join, so the test did not exercise the withdraw")
+			t.Errorf("tries 0 path=%v: the heal delivered no join, so the test did not exercise the withdraw", tc.path)
 		}
 		ann.close()
 	}
