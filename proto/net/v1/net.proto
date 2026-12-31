@@ -35,6 +35,12 @@ message Retry {
   uint64 seq = 1;
 }
 
+// Abandon asks Egress to give up a message in flight that a stream could not deliver: it is
+// freed, and its sender is sent the `failed:` message it asked for, if any.
+message Abandon {
+  uint64 seq = 1;
+}
+
 // Drop asks Egress to discard a message in flight: it is lost, and nobody is told.
 message Drop {
   uint64 seq = 1;

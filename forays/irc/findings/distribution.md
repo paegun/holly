@@ -384,11 +384,31 @@ were not changed for it. The gaps 1 to 4 above are closed at the link, so the pr
 their lossy run on a link without a stream as the record of what is being protected against.
 The test harness lets virtual time pass while a message is in flight (`server.rto`).
 
-Limits, not yet handled: a stream retries for ever, so a partition (a link that loses everything) is
-a run that never ends, and needs a give-up that tells the sender (`Failed`) as a lost node does;
-stop-and-wait holds a lane to one message per round trip, which a window would relax; and the
-lifetime ties (the monitor, a `Left` that arrives after its member was removed, which is a `late`)
-are still to do, because a stream cannot say that a connection ended.
+Limits: stop-and-wait holds a lane to one message per round trip, which a window would relax. (The
+give-up, the lifetime ties and the late `Left` that were listed here are built: see below.)
+
+### Giving up (`Tries`)
+
+By default a stream retries for ever, so a partition (a link that loses everything) was a run that
+never ended. With `Tries` (`TRIES` in `Stream`'s env, `netsim.Config.Tries`; 0 is never) it sends a
+message that many times, then asks `Egress` to `Abandon` it and goes on to the next one, as TCP gives
+up on a connection that stays silent. The sender is told what it set in the `failed:` of the send,
+the notice the runtime already uses for a crash, so a protocol that handles a lost node handles a
+partition with the same message; a send with no `failed:` is lost silently, as before. The notice is
+made at the sender's end, so it does not cross the link that is down. `System.GivenUp()` counts them.
+
+A failed send says the stream does not know, not that nothing arrived: if every tell of a delivery
+was lost, the receiver has the message and the sender is told it failed. That is what the idempotent
+protocols (`Join` answered by `Joined`, the repeat guards) are for, and why the stream does not make
+the sender's protocol unnecessary. Patience is `Tries` times `RTO` for each message, in turn, so a
+partition delays a lane by that for each queued message, which a lane with a backlog should see.
+
+`TestAStreamGivesUpOnAPartitionAndTellsTheSender` (loss 1: nothing arrives, the sender is told of
+each message in order, nothing stays in flight, 3 sends of each) fails without the `Abandon`;
+`TestAStreamThatMayGiveUpStillDeliversWhatALossyLinkLetsThrough` holds that `Tries` bounds
+patience, not reliability. Not yet shown at the IRC level: which of the server's sends have a
+`failed:` for a partition to reach (only `ConnState`'s writes do), and what a partition between
+nodes does to a connection; that needs a partition that ends (a heal), the next fault to add.
 
 ## The monitor from a channel to its members
 

@@ -2,6 +2,7 @@ package netsim_test
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -222,5 +223,50 @@ func TestAStreamRetriesAfterTheFirstAttemptIsLost(t *testing.T) {
 	lost, _ := sim.Sys.Faults()
 	if len(*got) != 1 || lost == 0 {
 		t.Fatalf("arrived %v, %d lost; want the one message after a retry", *got, lost)
+	}
+}
+
+// A link that loses every message, as a partition does, is given up on after Tries sends of
+// each message: the senders are told by the failed: they set, in the order they sent, one
+// message at a time and so in Tries*RTO each, and nothing stays in flight.
+func TestAStreamGivesUpOnAPartitionAndTellsTheSender(t *testing.T) {
+	sim := runtime.NewSim(runtime.SeededChooser(1))
+	got, _ := wire(t, sim, netsim.Config{Loss: 1, Seed: 1, Reliable: true, RTO: 100 * time.Millisecond, Tries: 3})
+	var told []uint64
+	err := sim.Sys.Spawn("a", runtime.Actor{Handlers: []runtime.Handler{
+		runtime.On(nil, func(c *runtime.Ctx, m *netv1.Retry, _ runtime.Envelope) { told = append(told, m.Seq) }),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := uint64(1); i <= 3; i++ {
+		sim.Sys.Send(runtime.Envelope{Sender: "a", Receiver: "b", Payload: &netv1.Matured{Seq: i}, Failed: &netv1.Retry{Seq: i}})
+	}
+	sim.RunUntilIdle()
+	for sim.AdvanceToNextTimer() {
+		sim.RunUntilIdle()
+	}
+	lost, _ := sim.Sys.Faults()
+	if len(*got) != 0 || !reflect.DeepEqual(told, []uint64{1, 2, 3}) || sim.Sys.InFlight() != 0 || sim.Sys.GivenUp() != 3 {
+		t.Fatalf("arrived %v, told %v, %d in flight, %d given up, %d lost; want none arrived, the sender told 1 2 3", *got, told, sim.Sys.InFlight(), sim.Sys.GivenUp(), lost)
+	}
+	if lost != 9 {
+		t.Fatalf("%d attempts lost, want 3 sends of each of 3 messages", lost)
+	}
+}
+
+// What a stream does not give up on is delivered, and a stream that may give up delivers what
+// a lossy link lets through, so Tries is a bound on patience and not on reliability.
+func TestAStreamThatMayGiveUpStillDeliversWhatALossyLinkLetsThrough(t *testing.T) {
+	for seed := uint64(1); seed <= 20; seed++ {
+		sim, got, _ := twoNodes(t, runtime.SeededChooser(seed), netsim.Config{Loss: 0.2, Seed: seed, Reliable: true, Tries: 30})
+		sendN(sim, 10)
+		sim.RunUntilIdle()
+		for sim.AdvanceToNextTimer() {
+			sim.RunUntilIdle()
+		}
+		if len(*got) != 10 || !inOrder(*got) || sim.Sys.GivenUp() != 0 {
+			t.Fatalf("seed %d: arrived %v, %d given up", seed, *got, sim.Sys.GivenUp())
+		}
 	}
 }

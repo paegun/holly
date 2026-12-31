@@ -267,6 +267,52 @@ func (x *Retry) GetSeq() uint64 {
 	return 0
 }
 
+// Abandon asks Egress to give up a message in flight that a stream could not deliver: it is
+// freed, and its sender is sent the `failed:` message it asked for, if any.
+type Abandon struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Abandon) Reset() {
+	*x = Abandon{}
+	mi := &file_net_v1_net_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Abandon) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Abandon) ProtoMessage() {}
+
+func (x *Abandon) ProtoReflect() protoreflect.Message {
+	mi := &file_net_v1_net_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Abandon.ProtoReflect.Descriptor instead.
+func (*Abandon) Descriptor() ([]byte, []int) {
+	return file_net_v1_net_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Abandon) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
 // Drop asks Egress to discard a message in flight: it is lost, and nobody is told.
 type Drop struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -277,7 +323,7 @@ type Drop struct {
 
 func (x *Drop) Reset() {
 	*x = Drop{}
-	mi := &file_net_v1_net_proto_msgTypes[5]
+	mi := &file_net_v1_net_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -289,7 +335,7 @@ func (x *Drop) String() string {
 func (*Drop) ProtoMessage() {}
 
 func (x *Drop) ProtoReflect() protoreflect.Message {
-	mi := &file_net_v1_net_proto_msgTypes[5]
+	mi := &file_net_v1_net_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -302,7 +348,7 @@ func (x *Drop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Drop.ProtoReflect.Descriptor instead.
 func (*Drop) Descriptor() ([]byte, []int) {
-	return file_net_v1_net_proto_rawDescGZIP(), []int{5}
+	return file_net_v1_net_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Drop) GetSeq() uint64 {
@@ -322,7 +368,7 @@ type Dup struct {
 
 func (x *Dup) Reset() {
 	*x = Dup{}
-	mi := &file_net_v1_net_proto_msgTypes[6]
+	mi := &file_net_v1_net_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -334,7 +380,7 @@ func (x *Dup) String() string {
 func (*Dup) ProtoMessage() {}
 
 func (x *Dup) ProtoReflect() protoreflect.Message {
-	mi := &file_net_v1_net_proto_msgTypes[6]
+	mi := &file_net_v1_net_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -347,7 +393,7 @@ func (x *Dup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Dup.ProtoReflect.Descriptor instead.
 func (*Dup) Descriptor() ([]byte, []int) {
-	return file_net_v1_net_proto_rawDescGZIP(), []int{6}
+	return file_net_v1_net_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Dup) GetSeq() uint64 {
@@ -368,7 +414,7 @@ type Pass struct {
 
 func (x *Pass) Reset() {
 	*x = Pass{}
-	mi := &file_net_v1_net_proto_msgTypes[7]
+	mi := &file_net_v1_net_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -380,7 +426,7 @@ func (x *Pass) String() string {
 func (*Pass) ProtoMessage() {}
 
 func (x *Pass) ProtoReflect() protoreflect.Message {
-	mi := &file_net_v1_net_proto_msgTypes[7]
+	mi := &file_net_v1_net_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -393,7 +439,7 @@ func (x *Pass) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pass.ProtoReflect.Descriptor instead.
 func (*Pass) Descriptor() ([]byte, []int) {
-	return file_net_v1_net_proto_rawDescGZIP(), []int{7}
+	return file_net_v1_net_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Pass) GetSeq() uint64 {
@@ -426,6 +472,8 @@ const file_net_v1_net_proto_rawDesc = "" +
 	"\tDelivered\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x19\n" +
 	"\x05Retry\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x1b\n" +
+	"\aAbandon\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x18\n" +
 	"\x04Drop\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\x17\n" +
@@ -447,16 +495,17 @@ func file_net_v1_net_proto_rawDescGZIP() []byte {
 	return file_net_v1_net_proto_rawDescData
 }
 
-var file_net_v1_net_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_net_v1_net_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_net_v1_net_proto_goTypes = []any{
 	(*Wire)(nil),      // 0: net.v1.Wire
 	(*Matured)(nil),   // 1: net.v1.Matured
 	(*Release)(nil),   // 2: net.v1.Release
 	(*Delivered)(nil), // 3: net.v1.Delivered
 	(*Retry)(nil),     // 4: net.v1.Retry
-	(*Drop)(nil),      // 5: net.v1.Drop
-	(*Dup)(nil),       // 6: net.v1.Dup
-	(*Pass)(nil),      // 7: net.v1.Pass
+	(*Abandon)(nil),   // 5: net.v1.Abandon
+	(*Drop)(nil),      // 6: net.v1.Drop
+	(*Dup)(nil),       // 7: net.v1.Dup
+	(*Pass)(nil),      // 8: net.v1.Pass
 }
 var file_net_v1_net_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -477,7 +526,7 @@ func file_net_v1_net_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_net_v1_net_proto_rawDesc), len(file_net_v1_net_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

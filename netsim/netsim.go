@@ -1,6 +1,7 @@
 package netsim
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/paegun/holly/runtime"
@@ -25,6 +26,9 @@ type Config struct {
 	// would over a link that is not lossy, in order, though later.
 	Reliable bool
 	RTO      time.Duration // how long a stream waits for the tell of a delivery; 100ms if zero
+	// Tries is how many times a stream sends a message before it gives up on it, and the
+	// sender is told by the `failed:` of the send, if it set one; 0 is never.
+	Tries int
 }
 
 // Start sends the messages that cross nodes of the placement given to sys.Place through
@@ -60,6 +64,7 @@ func Start(sys *runtime.System, cfg Config) error {
 			cfg.RTO = 100 * time.Millisecond
 		}
 		env["RTO"] = cfg.RTO.String()
+		env["TRIES"] = strconv.Itoa(cfg.Tries)
 		if err := sys.SpawnKeyed(runtime.StreamAddr, Stream(), runtime.WithEnv(env)); err != nil {
 			return err
 		}

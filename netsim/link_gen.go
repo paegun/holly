@@ -69,13 +69,17 @@ func Stream() runtime.Keyed {
 			hstate := "Idle"
 			_ = hstate
 			var (
-				RTO time.Duration
-				cur int
-				tag string
+				RTO   time.Duration
+				TRIES int
+				left  int
+				cur   int
+				tag   string
 			)
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 					RTO = runtime.EnvDuration(henv, "RTO", (100)*time.Millisecond)
+					TRIES = runtime.EnvInt(henv, "TRIES", 0)
+					left = 0
 					cur = 0
 					tag = ""
 				},
@@ -83,6 +87,7 @@ func Stream() runtime.Keyed {
 					runtime.On(func(m *netv1.Wire, henv runtime.Envelope) bool { return hstate == "Idle" }, func(hctx *runtime.Ctx, m *netv1.Wire, henv runtime.Envelope) {
 						cur = int(m.Seq)
 						tag = m.Tag
+						left = TRIES
 						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: m.Tag}, runtime.WithIdentifiers(henv.ID()))
 						hctx.CueSelf(RTO, &netv1.Retry{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))
 						if hstate != "Sending" {
@@ -97,8 +102,21 @@ func Stream() runtime.Keyed {
 						if hstate != "Sending" {
 							return false
 						}
+						return ((int(m.Seq) == cur) && (left == 1))
+					}, func(hctx *runtime.Ctx, m *netv1.Retry, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Egress"), &netv1.Abandon{Seq: uint64(int(m.Seq))})
+						if hstate != "Idle" {
+							hstate = "Idle"
+							hctx.RetryPostponed()
+						}
+					}),
+					runtime.On(func(m *netv1.Retry, henv runtime.Envelope) bool {
+						if hstate != "Sending" {
+							return false
+						}
 						return (int(m.Seq) == cur)
 					}, func(hctx *runtime.Ctx, m *netv1.Retry, henv runtime.Envelope) {
+						left -= 1
 						tag = (tag + "r")
 						hctx.Send(runtime.Addr("Link"), &netv1.Wire{Seq: uint64(int(m.Seq)), Tag: tag}, runtime.WithIdentifiers(henv.ID()))
 						hctx.CueSelf(RTO, &netv1.Retry{Seq: uint64(int(m.Seq))}, runtime.WithIdentifiers(henv.ID()))

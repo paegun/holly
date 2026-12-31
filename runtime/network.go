@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sync"
 
+	"google.golang.org/protobuf/proto"
+
 	netv1 "github.com/paegun/holly/proto/net/v1"
 )
 
@@ -25,6 +27,7 @@ type network struct {
 	flying map[uint64]Envelope
 	extra  map[uint64]int // copies of a message in flight still to be delivered after the next
 	lost   int
+	gaveUp int
 	copied int
 	// entry is the actor a message that crosses nodes is first handed to. With a stream it is
 	// the reliable layer over the link, and then a message in flight stays until it is
@@ -52,6 +55,19 @@ func (n *network) take(seq uint64) (Envelope, bool) {
 	if n.extra[seq] > 0 {
 		n.extra[seq]--
 		return env, ok
+	}
+	delete(n.flying, seq)
+	delete(n.extra, seq)
+	return env, ok
+}
+
+// abandon frees a message a stream gave up on, and hands it back.
+func (n *network) abandon(seq uint64) (Envelope, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	env, ok := n.flying[seq]
+	if ok {
+		n.gaveUp++
 	}
 	delete(n.flying, seq)
 	delete(n.extra, seq)
@@ -98,6 +114,20 @@ func (s *System) Faults() (lost, duplicated int) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.lost, n.copied
+}
+
+// GivenUp reports how many messages a stream gave up on, which are neither delivered nor in
+// flight: their senders were sent their `failed:` message, if they set one.
+func (s *System) GivenUp() int {
+	s.mu.Lock()
+	n := s.net
+	s.mu.Unlock()
+	if n == nil {
+		return 0
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.gaveUp
 }
 
 // InFlight reports how many messages are in flight.
@@ -156,6 +186,13 @@ func (s *System) network(entry Addr, stream bool) error {
 			}
 			if n.stream && m.Lane != "" {
 				c.Send(StreamAddr, &netv1.Delivered{Seq: m.Seq}, WithIdentifiers(m.Lane))
+			}
+		}),
+		// The notice is made at the sender's end of the link, so it does not cross the link it
+		// reports on, which may be down.
+		On(nil, func(c *Ctx, m *netv1.Abandon, _ Envelope) {
+			if env, ok := n.abandon(m.Seq); ok && env.Failed != nil && env.Sender != "" {
+				s.deliver(Envelope{Sender: env.Receiver, Receiver: env.Sender, Identifiers: env.Identifiers, Payload: proto.Clone(env.Failed), wired: true})
 			}
 		}),
 		On(nil, func(c *Ctx, m *netv1.Drop, _ Envelope) { n.drop(m.Seq) }),

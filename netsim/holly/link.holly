@@ -60,13 +60,21 @@ actor Link : Keyed {
 // the receiver says it has it (Delivered, which Egress sends, however often the message was
 // delivered: the receiver drops a repeat). So the receiver gets each message once and in
 // order. The tell of a delivery can be lost as well, which is why the receiver tells again.
+// With TRIES it gives up, as TCP does on a connection that stays silent (a partition, a node
+// that is gone): after that many sends of a message it asks Egress to abandon it, which tells
+// the sender what it set in `failed:`, if anything, and goes on to the next message. The
+// message may have been delivered all the same, for what is lost may be the tell: a failed
+// send says the stream does not know, not that nothing arrived.
 actor Stream : Statem {
     uses Link
+    uses Egress
 
     initial Idle
 
     (env : Init) {
         env RTO duration = 100 milliseconds // how long to wait for the tell before sending again
+        env TRIES int = 0                   // sends of a message before it is given up, 0 for never
+        left = 0  // sends of the message on the link still allowed
         cur = 0   // the message on the link
         tag = ""  // its tag, which differs for each attempt
     }
@@ -75,6 +83,7 @@ actor Stream : Statem {
         (m : Wire) creates {
             cur = m.seq
             tag = m.tag
+            left = TRIES
             Link ! Wire{ id: m.id, seq: m.seq, tag: m.tag }
             cue RTO { ! Retry{ id: m.id, seq: m.seq } }
             goto Sending
@@ -84,7 +93,12 @@ actor Stream : Statem {
         (m : Wire) {
             postpone
         }
+        (m : Retry) when m.seq = cur and left = 1 {
+            Egress ! Abandon{ seq: m.seq }
+            goto Idle
+        }
         (m : Retry) when m.seq = cur {
+            left -= 1
             tag = tag + "r"
             Link ! Wire{ id: m.id, seq: m.seq, tag: tag }
             cue RTO { ! Retry{ id: m.id, seq: m.seq } }
