@@ -35,6 +35,8 @@ actor Connection : Statem {
     (env : Init) {
         env SERVER_HOST string = "holly.local"
         env DRAIN_SECONDS int = 5 // how long a closing connection waits for its joins to be answered
+        env JOIN_SECONDS int = 2  // how long a join waits for its answer before it is sent again
+        env JOIN_TRIES int = 3    // how many times it is sent again before it is given up
         nick = "*"       // until a nick is claimed, so it is always the reply target
         pending = ""     // nick being claimed
         claimed = false
@@ -135,8 +137,27 @@ actor Connection : Statem {
             joining += Channels.key(m.channel)
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
             Channels ! Join{ id: m.channel, conn_id: m.id, nick: nick, channel: m.channel, next: Connection }
+            Deadline ! Within{ id: m.id, tag: Channels.key(m.channel), seconds: JOIN_SECONDS, failed: JoinExpired{ channel: m.channel, left: JOIN_TRIES } }
+        }
+        // A join that is not answered in time is sent again, as many times as JOIN_TRIES says:
+        // the channel takes a repeat of a join it has as one, so a join that was taken and
+        // whose answer was lost is not made twice. Then it is given up as though the channel
+        // had said it could not take it. A member the channel made after all is removed when
+        // this connection ends, which the channel monitors.
+        (m : JoinExpired) when Channels.key(m.channel) \notin joining {
+        }
+        (m : JoinExpired) when m.left > 0 {
+            Channels ! Join{ id: m.channel, conn_id: m.id, nick: nick, channel: m.channel, next: Connection }
+            Deadline ! Within{ id: m.id, tag: Channels.key(m.channel), seconds: JOIN_SECONDS, failed: JoinExpired{ channel: m.channel, left: m.left - 1 } }
+        }
+        (m : JoinExpired) {
+            joined -= Channels.key(m.channel)
+            joining -= Channels.key(m.channel)
+            ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
+            Codec ! Reply{ id: m.id, next: Driver, code: "437", params: [nick, m.channel, "Channel is temporarily unavailable"] }
         }
         (m : JoinFailed) {
+            Deadline ! Settled{ id: m.id, tag: Channels.key(m.channel) }
             joined -= Channels.key(m.channel)
             joining -= Channels.key(m.channel)
             ConnState ! ConnRecord{ id: m.id, nick: nick, channels: joined, failed: ConnWriteFailed{} }
@@ -147,6 +168,7 @@ actor Connection : Statem {
         (m : Joined) when Channels.key(m.channel) \notin joining {
         }
         (m : Joined) {
+            Deadline ! Settled{ id: m.id, tag: Channels.key(m.channel) }
             joining -= Channels.key(m.channel)
             Codec ! Reply{ id: m.id, next: Driver, code: "353", params: [nick, "=", m.channel, joinNames(m.members)] }
             Codec ! Reply{ id: m.id, next: Driver, code: "366", params: [nick, m.channel, "End of NAMES list"] }
@@ -201,6 +223,9 @@ actor Connection : Statem {
     // join that is not answered in time is given up. The channel may yet take it, and the
     // member it makes is removed when this connection ends, which the channel monitors.
     state Draining {
+        // The deadline above is for this wait now, so a join is not sent again.
+        (m : JoinExpired) {
+        }
         (m : DrainExpired) {
             c \in joining {
                 joined -= c

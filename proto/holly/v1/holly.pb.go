@@ -27,10 +27,12 @@ const (
 
 // Within asks the Deadline to give the sender seconds to settle. If it has not by then, the
 // Deadline sends the sender the message in `failed:` of this send, with the identifiers of
-// this send. The wait is the sender's alone: a second Within from it replaces the first.
+// this send. A sender may wait on several things at once, each under its own tag; a second
+// Within with the same tag replaces the first.
 type Within struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seconds       int64                  `protobuf:"varint,1,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	Tag           string                 `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -72,10 +74,17 @@ func (x *Within) GetSeconds() int64 {
 	return 0
 }
 
-// Settled ends the sender's wait on the Deadline: what it waited for came. It is not needed
-// when the sender ends, which the Deadline sees for itself.
+func (x *Within) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+// Settled ends the sender's wait under tag: what it waited for came.
 type Settled struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tag           string                 `protobuf:"bytes,1,opt,name=tag,proto3" json:"tag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -110,18 +119,64 @@ func (*Settled) Descriptor() ([]byte, []int) {
 	return file_holly_v1_holly_proto_rawDescGZIP(), []int{1}
 }
 
+func (x *Settled) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+// Ended is what the Deadline is told when a waiter ends: its waits are let go, so none is
+// sent to an actor that is gone.
+type Ended struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Ended) Reset() {
+	*x = Ended{}
+	mi := &file_holly_v1_holly_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Ended) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Ended) ProtoMessage() {}
+
+func (x *Ended) ProtoReflect() protoreflect.Message {
+	mi := &file_holly_v1_holly_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Ended.ProtoReflect.Descriptor instead.
+func (*Ended) Descriptor() ([]byte, []int) {
+	return file_holly_v1_holly_proto_rawDescGZIP(), []int{2}
+}
+
 // Expired is the Deadline's own timer, for one wait.
 type Expired struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Waiter        string                 `protobuf:"bytes,1,opt,name=waiter,proto3" json:"waiter,omitempty"`
-	Gen           uint64                 `protobuf:"varint,2,opt,name=gen,proto3" json:"gen,omitempty"`
+	Tag           string                 `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
+	Gen           uint64                 `protobuf:"varint,3,opt,name=gen,proto3" json:"gen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Expired) Reset() {
 	*x = Expired{}
-	mi := &file_holly_v1_holly_proto_msgTypes[2]
+	mi := &file_holly_v1_holly_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -133,7 +188,7 @@ func (x *Expired) String() string {
 func (*Expired) ProtoMessage() {}
 
 func (x *Expired) ProtoReflect() protoreflect.Message {
-	mi := &file_holly_v1_holly_proto_msgTypes[2]
+	mi := &file_holly_v1_holly_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -146,12 +201,19 @@ func (x *Expired) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Expired.ProtoReflect.Descriptor instead.
 func (*Expired) Descriptor() ([]byte, []int) {
-	return file_holly_v1_holly_proto_rawDescGZIP(), []int{2}
+	return file_holly_v1_holly_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Expired) GetWaiter() string {
 	if x != nil {
 		return x.Waiter
+	}
+	return ""
+}
+
+func (x *Expired) GetTag() string {
+	if x != nil {
+		return x.Tag
 	}
 	return ""
 }
@@ -167,13 +229,17 @@ var File_holly_v1_holly_proto protoreflect.FileDescriptor
 
 const file_holly_v1_holly_proto_rawDesc = "" +
 	"\n" +
-	"\x14holly/v1/holly.proto\x12\bholly.v1\"\"\n" +
+	"\x14holly/v1/holly.proto\x12\bholly.v1\"4\n" +
 	"\x06Within\x12\x18\n" +
-	"\aseconds\x18\x01 \x01(\x03R\aseconds\"\t\n" +
-	"\aSettled\"3\n" +
+	"\aseconds\x18\x01 \x01(\x03R\aseconds\x12\x10\n" +
+	"\x03tag\x18\x02 \x01(\tR\x03tag\"\x1b\n" +
+	"\aSettled\x12\x10\n" +
+	"\x03tag\x18\x01 \x01(\tR\x03tag\"\a\n" +
+	"\x05Ended\"E\n" +
 	"\aExpired\x12\x16\n" +
 	"\x06waiter\x18\x01 \x01(\tR\x06waiter\x12\x10\n" +
-	"\x03gen\x18\x02 \x01(\x04R\x03genB0Z.github.com/paegun/holly/proto/holly/v1;hollyv1b\x06proto3"
+	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x10\n" +
+	"\x03gen\x18\x03 \x01(\x04R\x03genB0Z.github.com/paegun/holly/proto/holly/v1;hollyv1b\x06proto3"
 
 var (
 	file_holly_v1_holly_proto_rawDescOnce sync.Once
@@ -187,11 +253,12 @@ func file_holly_v1_holly_proto_rawDescGZIP() []byte {
 	return file_holly_v1_holly_proto_rawDescData
 }
 
-var file_holly_v1_holly_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_holly_v1_holly_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_holly_v1_holly_proto_goTypes = []any{
 	(*Within)(nil),  // 0: holly.v1.Within
 	(*Settled)(nil), // 1: holly.v1.Settled
-	(*Expired)(nil), // 2: holly.v1.Expired
+	(*Ended)(nil),   // 2: holly.v1.Ended
+	(*Expired)(nil), // 3: holly.v1.Expired
 }
 var file_holly_v1_holly_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -212,7 +279,7 @@ func file_holly_v1_holly_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_holly_v1_holly_proto_rawDesc), len(file_holly_v1_holly_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

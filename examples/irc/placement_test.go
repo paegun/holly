@@ -592,3 +592,55 @@ func TestAChannelDropsAMemberWhoseConnectionEndedAndWhoseLeaveWasLost(t *testing
 		t.Fatalf("%d of the messages left a departure waiting, want the Left alone", found)
 	}
 }
+
+// A join the network loses, or whose answer it loses, is sent again after JOIN_SECONDS, so the
+// client is told it is on the channel, once, and the channel and the connection agree.
+func TestAJoinThatTheNetworkLosesIsSentAgain(t *testing.T) {
+	delayed := 0
+	for nth := 1; nth <= 4; nth++ {
+		c := newCluster(t, nil, "n0", "n1", "n2")
+		c.network(t, netsim.Config{MaxDrops: 1})
+		c.sim.Sys.SetBudget("drop", 0)
+		channel := ""
+		for i := 0; channel == ""; i++ {
+			if ch := fmt.Sprint("#room", i); c.traffic.Placement().Node(ch) == "n2" {
+				channel = ch
+			}
+		}
+		b := c.dial(t, "n1")
+		b.register("obs")
+		asked := 0
+		c.sim.Sys.SetBudget("drop", -1)
+		c.sim.Sys.SetPicker(func(labels []string) int {
+			asked++
+			if asked == nth {
+				return 1
+			}
+			return 0
+		})
+		b.send("JOIN " + channel)
+		names := func(lines []string) (n int) {
+			for _, l := range lines {
+				if strings.Contains(l, " 353 ") {
+					n++
+				}
+			}
+			return n
+		}
+		told := names(b.recv())
+		if told == 0 {
+			delayed++
+		}
+		c.lapse(t, 6*time.Second)
+		told += names(b.recv())
+		if told != 1 {
+			t.Errorf("message %d: the client was told it joined %d times, want once", nth, told)
+		}
+		if ghosts, missing := membershipAgrees(c.sim); len(ghosts)+len(missing) != 0 {
+			t.Errorf("message %d: P2: ghosts %v, missing %v", nth, ghosts, missing)
+		}
+	}
+	if delayed == 0 {
+		t.Fatal("no message lost delayed the join, so the test did not exercise a resend")
+	}
+}

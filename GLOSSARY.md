@@ -105,7 +105,8 @@ no effect when its guard fails.
 `Deadline ! Within{ id: m.id, seconds: n, failed: Expired{} }` starts it; if the sender has not
 sent `Settled` (or ended) within n seconds, the `Deadline` sends it the `failed:` message, with
 the identifiers of the `Within`. The caller says what an expiry does, the `Deadline` keeps the
-clock (`extern actor Deadline`, spawned at `runtime.DeadlineAddr`).
+clock (`extern actor Deadline`, spawned at `runtime.DeadlineAddr`). A sender with several waits
+gives each a `tag`, which `Settled` names; its end lets all of them go.
 
 ## Mailbox
 

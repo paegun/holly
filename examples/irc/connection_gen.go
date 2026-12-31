@@ -18,6 +18,8 @@ func Connection() runtime.Keyed {
 			var (
 				SERVER_HOST   string
 				DRAIN_SECONDS int
+				JOIN_SECONDS  int
+				JOIN_TRIES    int
 				nick          string
 				pending       string
 				claimed       bool
@@ -30,6 +32,8 @@ func Connection() runtime.Keyed {
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 					SERVER_HOST = runtime.EnvString(henv, "SERVER_HOST", "holly.local")
 					DRAIN_SECONDS = runtime.EnvInt(henv, "DRAIN_SECONDS", 5)
+					JOIN_SECONDS = runtime.EnvInt(henv, "JOIN_SECONDS", 2)
+					JOIN_TRIES = runtime.EnvInt(henv, "JOIN_TRIES", 3)
 					nick = "*"
 					pending = ""
 					claimed = false
@@ -219,8 +223,32 @@ func Connection() runtime.Keyed {
 						joining = append(joining, casemap_rfc2812(m.Channel))
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
 						hctx.Send(runtime.Addr("Channels"), &ircv1.Join{ConnId: henv.ID(), Nick: nick, Channel: m.Channel}, runtime.WithIdentifiers(m.Channel), runtime.WithNext(runtime.Addr("Connection")))
+						hctx.Send(runtime.Addr("Deadline"), &hollyv1.Within{Tag: casemap_rfc2812(m.Channel), Seconds: int64(JOIN_SECONDS)}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.JoinExpired{Channel: m.Channel, Left: int32(JOIN_TRIES)}))
+					}),
+					runtime.On(func(m *ircv1.JoinExpired, henv runtime.Envelope) bool {
+						if hstate != "Registered" {
+							return false
+						}
+						return !runtime.Contains(joining, casemap_rfc2812(m.Channel))
+					}, func(hctx *runtime.Ctx, m *ircv1.JoinExpired, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.JoinExpired, henv runtime.Envelope) bool {
+						if hstate != "Registered" {
+							return false
+						}
+						return (int(m.Left) > 0)
+					}, func(hctx *runtime.Ctx, m *ircv1.JoinExpired, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Channels"), &ircv1.Join{ConnId: henv.ID(), Nick: nick, Channel: m.Channel}, runtime.WithIdentifiers(m.Channel), runtime.WithNext(runtime.Addr("Connection")))
+						hctx.Send(runtime.Addr("Deadline"), &hollyv1.Within{Tag: casemap_rfc2812(m.Channel), Seconds: int64(JOIN_SECONDS)}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.JoinExpired{Channel: m.Channel, Left: int32((int(m.Left) - 1))}))
+					}),
+					runtime.On(func(m *ircv1.JoinExpired, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.JoinExpired, henv runtime.Envelope) {
+						joined = runtime.Remove(joined, casemap_rfc2812(m.Channel))
+						joining = runtime.Remove(joining, casemap_rfc2812(m.Channel))
+						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
+						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "437", Params: []string{nick, m.Channel, "Channel is temporarily unavailable"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 					}),
 					runtime.On(func(m *ircv1.JoinFailed, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.JoinFailed, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Deadline"), &hollyv1.Settled{Tag: casemap_rfc2812(m.Channel)}, runtime.WithIdentifiers(henv.ID()))
 						joined = runtime.Remove(joined, casemap_rfc2812(m.Channel))
 						joining = runtime.Remove(joining, casemap_rfc2812(m.Channel))
 						hctx.Send(runtime.Addr("ConnState"), &ircv1.ConnRecord{Nick: nick, Channels: joined}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.ConnWriteFailed{}))
@@ -234,6 +262,7 @@ func Connection() runtime.Keyed {
 					}, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
 					}),
 					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool { return hstate == "Registered" }, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Deadline"), &hollyv1.Settled{Tag: casemap_rfc2812(m.Channel)}, runtime.WithIdentifiers(henv.ID()))
 						joining = runtime.Remove(joining, casemap_rfc2812(m.Channel))
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "353", Params: []string{nick, "=", m.Channel, joinNames(m.Members)}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
 						hctx.Send(runtime.Addr("Codec"), &ircv1.Reply{Code: "366", Params: []string{nick, m.Channel, "End of NAMES list"}}, runtime.WithIdentifiers(henv.ID()), runtime.WithNext(runtime.Addr("Driver")))
@@ -333,6 +362,8 @@ func Connection() runtime.Keyed {
 					runtime.On(func(m *ircv1.Joined, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
 					}),
 					runtime.On(func(m *ircv1.JoinFailed, henv runtime.Envelope) bool { return hstate == "Closing" }, func(hctx *runtime.Ctx, m *ircv1.JoinFailed, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *ircv1.JoinExpired, henv runtime.Envelope) bool { return hstate == "Draining" }, func(hctx *runtime.Ctx, m *ircv1.JoinExpired, henv runtime.Envelope) {
 					}),
 					runtime.On(func(m *ircv1.DrainExpired, henv runtime.Envelope) bool { return hstate == "Draining" }, func(hctx *runtime.Ctx, m *ircv1.DrainExpired, henv runtime.Envelope) {
 						for _, c := range joining {

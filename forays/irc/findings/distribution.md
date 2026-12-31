@@ -443,7 +443,9 @@ Deadline ! Settled{ id: m.id }                                                  
   which the `Deadline` monitors, so a waiter has no `late DevNull` for an expiry that arrives after
   it was answered, and no env, cue and expiry message of its own: one send says the wait, and its
   `failed:` says what the expiry does, in one place.
-- One wait per waiter instance (a second `Within` replaces the first).
+- A waiter may wait on several things at once, each under a `tag` (`Within{tag: k}`, `Settled{tag: k}`);
+  a second `Within` with the same tag replaces the first. The end of the waiter lets all of its
+  waits go.
 - The messages are in `proto/holly/v1`. holly files may use them without naming the package: the
   compiler merges the runtime's messages into the file's own, the file's own winning a clash.
 - `seconds` is an int, as a message field is not a `duration`, so the settings are
@@ -467,3 +469,23 @@ ghost is left and that the departure ends after its deadline; it fails without e
 What a deadline gives up is knowledge, not safety: the peers of a channel that did not answer are
 not told of the `QUIT`. Over a stream the `Left` is retried until delivered, so the deadline is for
 what a stream cannot help, a channel that is not there to answer (a lost node, a partition).
+
+## The observer's lost `Join` (gap 3)
+
+A `Join` the network lost, or whose `Joined` it lost, left the connection with the join open for
+ever (the client never heard it was on the channel, and P2 read "missing"), or, when only the answer
+was lost, a member the connection did not know of. The connection now waits for the answer with a
+`Deadline` per channel (`tag` is the folded channel name) and, on `JoinExpired`, sends the `Join`
+again, `JOIN_TRIES` (3) times, `JOIN_SECONDS` (2) apart, then gives up as it does for `JoinFailed`
+(437). The resend is safe because a `Join` is idempotent (the channel takes a repeat of a join it
+has as one, with no 409/201 split), and the `Joined` repeat guard tells the client once. This is the
+protocol handling of a fault the link has not covered: over a stream the resend is never needed.
+
+Measured, on the lossy probe (no stream, 20% loss, 100 seeds): P2 fails in 3 seeds, down from 30,
+and none is "missing" any more. What is left is a ghost whose `Left` and whose `MemberDown` notice
+were both lost, which a stream closes. `TestAJoinThatTheNetworkLosesIsSentAgain` loses each of the
+first four messages after the `JOIN` in turn and requires the client is told once and P2 holds; with
+`JOIN_TRIES` 0 it fails for the lost `Join` (nothing told) and the lost `Joined` (a ghost).
+
+A give-up can still leave a member the channel made (the `Join` arrived, and every answer was
+lost); the channel's monitor removes it when the connection ends, but until then P2 reads "ghost".

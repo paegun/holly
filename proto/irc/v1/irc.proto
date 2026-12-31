@@ -232,6 +232,12 @@ message DrainExpired {}
 // Deadline to Departure (identifiers: [connId]): the channels did not all answer a Left in time.
 message LeaveExpired {}
 
+// Deadline to Connection (identifiers: [connId]): a join was not answered in time.
+message JoinExpired {
+  string channel = 1;
+  int32 left = 2; // sends of the join still allowed
+}
+
 // Departure to itself, after the notices of one departure (identifiers: [connId]).
 message Finished {}
 
