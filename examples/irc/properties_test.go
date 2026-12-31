@@ -188,3 +188,91 @@ func TestExploreAFailedMemberDoesNotBlockTheOthers(t *testing.T) {
 		t.Fatalf("%v", res.Failure)
 	}
 }
+
+func commandTo(conn string, payload runtime.Message) runtime.Delivery {
+	return delivered("Connection#"+conn, conn, payload)
+}
+
+func answered451(conn string) runtime.Delivery {
+	return delivered("Codec", conn, &ircv1.Reply{Code: "451"})
+}
+
+func TestRegistrationGateSeesWhatBreaksIt(t *testing.T) {
+	nick, user := commandTo("c1", &ircv1.CmdNick{Nick: "a"}), commandTo("c1", &ircv1.CmdUser{User: "u"})
+	claimed := commandTo("c1", &ircv1.NickClaimed{})
+	join := commandTo("c1", &ircv1.CmdJoin{Channel: "#ch"})
+	registered := []runtime.Delivery{nick, claimed, user}
+	cases := []struct {
+		name  string
+		trace []runtime.Delivery
+		want  string
+	}{
+		{"a join before anything is answered 451", []runtime.Delivery{join, answered451("c1")}, ""},
+		{"a join that is not answered", []runtime.Delivery{join}, "not answered 451"},
+		{"a 451 with no command", []runtime.Delivery{answered451("c1")}, "no command that needed"},
+		{"two commands, one answered", []runtime.Delivery{join, commandTo("c1", &ircv1.CmdPrivmsg{Target: "#ch", Text: "x"}), answered451("c1")}, "not answered 451"},
+		{"nick only", []runtime.Delivery{nick, claimed, join, answered451("c1")}, ""},
+		{"registered, user last", cat(registered, join, delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c1", Nick: "a"})), ""},
+		{"registered, user first", []runtime.Delivery{user, nick, claimed, join, delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c1", Nick: "a"})}, ""},
+		{"joined without a user", []runtime.Delivery{nick, claimed, join, answered451("c1"), delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c1", Nick: "a"})}, "joined a channel before it registered"},
+		{"spoke without a nick", []runtime.Delivery{user, delivered("Channels##ch", "#ch", &ircv1.Say{ConnId: "c1", Nick: "a"})}, "spoke to a channel before it registered"},
+		{"left before registering", []runtime.Delivery{delivered("Channels##ch", "#ch", &ircv1.Part{ConnId: "c1"})}, "left a channel before it registered"},
+		{"set aside while the claim is in flight", []runtime.Delivery{nick, join, claimed, user, join, delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c1", Nick: "a"})}, ""},
+		{"set aside, then the nick is taken", []runtime.Delivery{nick, join, commandTo("c1", &ircv1.NickTaken{}), join, answered451("c1")}, ""},
+		{"set aside, then the nick is taken, never answered", []runtime.Delivery{nick, join, commandTo("c1", &ircv1.NickTaken{}), join}, "not answered 451"},
+		{"told to close, so dropped", []runtime.Delivery{commandTo("c1", &ircv1.Close{}), join}, ""},
+		{"another connection is not affected", cat(registered, delivered("Channels##ch", "#ch", &ircv1.Join{ConnId: "c2", Nick: "b"})), "c2 joined"},
+	}
+	for _, c := range cases {
+		err := runtime.Check(c.trace, irc.RegistrationGate)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: got %v, want a violation with %q", c.name, err, c.want)
+		}
+	}
+}
+
+// Commands sent ahead of a registration that races a nick that is taken, and one that is
+// pipelined: whichever way they are scheduled, each is answered 451 or runs after the claim.
+func TestExploreCommandsBeforeRegistrationAreAnswered451AndChangeNothing(t *testing.T) {
+	conns := map[string][]string{
+		"c1": {"NICK a", "JOIN #ch", "PRIVMSG #ch :x", "USER u 0 * :r", "JOIN #ch"},
+		"c2": {"NICK A", "JOIN #ch", "USER u 0 * :r", "PART #ch"},
+		"c3": {"PRIVMSG #ch :y", "JOIN #ch", "NICK c"},
+	}
+	res := runtime.Explore{
+		Setup: ircScenario(conns),
+		Check: func(s *runtime.Sim) error {
+			return runtime.Check(s.Trace, irc.RegistrationGate)
+		},
+		MaxRuns:  5000,
+		MaxSteps: 500,
+	}.Run()
+	t.Logf("%d runs, %d pruned, exhausted %v", res.Runs, res.Pruned, res.Exhausted)
+	if res.Failure != nil {
+		t.Fatalf("%v", res.Failure)
+	}
+}
+
+func TestRegistrationGateOnTheServer(t *testing.T) {
+	s := newServer(t, nil)
+	a := s.dial(t)
+	a.send("JOIN #ch", "PRIVMSG #ch :x", "PART #ch", "NICK a", "JOIN #ch")
+	a.send("USER u 0 * :r")
+	a.send("JOIN #ch")
+	s.settle(t)
+	if err := runtime.Check(s.sim.Trace, irc.RegistrationGate); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, d := range s.sim.Trace {
+		if r, ok := d.Env.Payload.(*ircv1.Reply); ok && r.Code == "451" {
+			n++
+		}
+	}
+	if n < 3 {
+		t.Fatalf("the server answered %d commands 451, so the gate was hardly tested", n)
+	}
+}

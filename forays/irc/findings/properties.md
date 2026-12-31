@@ -31,6 +31,20 @@ Go. Option A (a harness runtime that connects to the server under test) is not b
   repeated across four handlers where a group over differently named ids would do. The
   property is stated as counts and set removal, because a loop cannot filter.
 
+## P8 `RegistrationGate`
+- **Established.** It follows each connection's registration from what its `Connection` is
+  handed (a claimed nick and a user, in either order, and `Close`), then holds three rules: each
+  JOIN, PART or PRIVMSG handled before registration owes one 451 at the `Codec`; a 451 with no such
+  command is wrong; and no `Join`, `Part` or `Say` of an unregistered connection reaches `Channels`.
+- **Awkward case, harvest.** The trace shows a postponed message each time it is handed over, so
+  the property must model `Claiming` (what is set aside) to judge a command once, which restates
+  a part of the connection's own state machine. A property over the effects alone (the 451s) cannot
+  tell a postponed command from a handled one. Either the tap marks a postponed delivery, or a
+  property keeps a model; the first is the more general fix.
+- Held to hand-made traces, a server session (asserting at least three 451s), and an `Explore` of
+  three connections with a nick taken. Dropping the 451 of PART from `Connection` fails the
+  session and the `Explore` at once.
+
 ## Choices to review
 - **Language change.** Reading `m.params[0]` needed list indexing, so `l[i]` is read-only and
   fails when out of range (`runtime.At`). Assigning to an element is rejected.
@@ -42,4 +56,4 @@ Go. Option A (a harness runtime that connects to the server under test) is not b
   sender's messages to two channels could be reordered; this is not yet explored.
 
 ## Not done
-P8, a live observer of a running server, and option A.
+a live observer of a running server, and option A.

@@ -171,3 +171,105 @@ actor Isolation : Property {
         }
     }
 }
+
+group Gated = CmdJoin | CmdPart | CmdPrivmsg
+
+// P8: until a connection has registered, a command that needs it (JOIN, PART, PRIVMSG) is answered
+// 451 and changes nothing. The property follows the registration of each connection from what
+// its Connection is handed: a nick that is claimed and a user, in either order, with what comes
+// while the claim is in flight set aside, as the connection sets it aside, and judged when it
+// comes again. Each such command owes one 451 to the Codec, and a 451 with no command to
+// answer is wrong too. A connection that has not registered must not be seen on a channel: no
+// Join, Part or Say of it reaches Channels. What a connection is handed once it is told to close
+// is dropped, so it owes nothing.
+actor RegistrationGate : Property {
+    uses Channels
+    uses Connection
+    uses Codec
+
+    (_ : Init) {
+        claiming = {}   // connections with a nick claim in flight
+        claimed = {}    // connections that hold a nick
+        has_user = {}   // connections that have sent USER
+        registered = {} // connections that hold a nick and have sent USER
+        over = {}       // connections told to close
+        due = #[]       // connection id to the 451s it is still owed
+    }
+
+    (m : Close) at Connection {
+        over \/= m.id
+        due -= m.id
+    }
+
+    (m : CmdNick) at Connection when m.nick = "" {
+    }
+    (m : CmdNick) at Connection when m.id \in claiming {
+    }
+    (m : CmdNick) at Connection when m.id \in claimed {
+    }
+    (m : CmdNick) at Connection {
+        claiming \/= m.id
+    }
+    (m : NickClaimed) at Connection when m.id \in has_user {
+        claiming -= m.id
+        claimed \/= m.id
+        registered \/= m.id
+    }
+    (m : NickClaimed) at Connection {
+        claiming -= m.id
+        claimed \/= m.id
+    }
+    (m : NickTaken) at Connection {
+        claiming -= m.id
+    }
+    (m : ClaimFailed) at Connection {
+        claiming -= m.id
+    }
+    (m : CmdUser) at Connection when m.id \in claiming {
+    }
+    (m : CmdUser) at Connection when m.id \in claimed {
+        has_user \/= m.id
+        registered \/= m.id
+    }
+    (m : CmdUser) at Connection {
+        has_user \/= m.id
+    }
+
+    (m : Gated) at Connection when m.id \in over {
+    }
+    (m : Gated) at Connection when m.id \in claiming {
+    }
+    (m : Gated) at Connection when m.id \in registered {
+    }
+    (m : Gated) at Connection {
+        due[m.id] += 1
+    }
+
+    (m : Reply) at Codec when m.code != "451" {
+    }
+    (m : Reply) at Codec when m.id \notin due {
+        violated m.id + " was answered 451 with no command that needed it to register"
+    }
+    (m : Reply) at Codec when due[m.id] = 1 {
+        due -= m.id
+    }
+    (m : Reply) at Codec {
+        due[m.id] -= 1
+    }
+
+    (m : Join) at Channels when m.conn_id \notin registered {
+        violated m.conn_id + " joined a channel before it registered"
+    }
+    (m : Part) at Channels when m.conn_id \notin registered {
+        violated m.conn_id + " left a channel before it registered"
+    }
+    (m : Say) at Channels when m.conn_id \notin registered {
+        violated m.conn_id + " spoke to a channel before it registered"
+    }
+
+    (_ : End) {
+        c \in domain(due) {
+            violated c + " was not answered 451 for a command sent before it registered"
+        }
+    }
+}
