@@ -101,6 +101,12 @@ delivers an ordinary message (e.g. `Timeout`) to the actor, but through a separa
 queue: see Mailbox. There is no timer cancellation: a stale `Timeout` is consumed with
 no effect when its guard fails.
 
+`Deadline` is the runtime's actor for a bounded wait, which needs no guard for a stale expiry.
+`Deadline ! Within{ id: m.id, seconds: n, failed: Expired{} }` starts it; if the sender has not
+sent `Settled` (or ended) within n seconds, the `Deadline` sends it the `failed:` message, with
+the identifiers of the `Within`. The caller says what an expiry does, the `Deadline` keeps the
+clock (`extern actor Deadline`, spawned at `runtime.DeadlineAddr`).
+
 ## Mailbox
 
 An actor's mailbox is two queues:

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	hollyv1 "github.com/paegun/holly/proto/holly/v1"
 	ircv1 "github.com/paegun/holly/proto/irc/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -795,7 +796,9 @@ func TestAMessageQueuedBehindAStopIsLateAsOneAfterItIs(t *testing.T) {
 	sim := NewSim(nil)
 	var late []string
 	if err := sim.Sys.Spawn("sink", Actor{Handlers: []Handler{
-		On(nil, func(_ *Ctx, m *ircv1.Say, env Envelope) { late = append(late, m.Text+"@"+strings.Join(env.Identifiers, ",")) }),
+		On(nil, func(_ *Ctx, m *ircv1.Say, env Envelope) {
+			late = append(late, m.Text+"@"+strings.Join(env.Identifiers, ","))
+		}),
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -819,5 +822,60 @@ func TestAMessageQueuedBehindAStopIsLateAsOneAfterItIs(t *testing.T) {
 	sim.RunUntilIdle()
 	if len(late) != 1 || late[0] != "queued@a" || len(sim.Sys.DeadLetters()) != 0 {
 		t.Fatalf("late %v, dead %v: a message queued behind the stop should be handled as late", late, sim.Sys.DeadLetters())
+	}
+}
+
+func TestADeadlineGivesAnUnsettledWaiterItsFailedMessageAndASettledOneNothing(t *testing.T) {
+	sim := NewSim(nil)
+	if err := sim.Sys.Spawn(DeadlineAddr, Deadline()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[Addr][]time.Time{}
+	waiter := func(addr Addr, then func(c *Ctx)) {
+		err := sim.Sys.Spawn(addr, Actor{
+			Init: func(c *Ctx, _ Env) {
+				c.Send(DeadlineAddr, &hollyv1.Within{Seconds: 5}, WithFailed(&ircv1.Decide{}))
+				then(c)
+			},
+			Handlers: []Handler{
+				On(nil, func(c *Ctx, _ *ircv1.Decide, _ Envelope) { got[addr] = append(got[addr], c.Now()) }),
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	waiter("slow", func(*Ctx) {})
+	waiter("settled", func(c *Ctx) { c.Send(DeadlineAddr, &hollyv1.Settled{}) })
+	sim.RunUntilIdle()
+	for sim.AdvanceToNextTimer() {
+		sim.RunUntilIdle()
+	}
+	if want := t0.Add(5 * time.Second); len(got) != 1 || len(got["slow"]) != 1 || !got["slow"][0].Equal(want) {
+		t.Fatalf("expiries = %v, want only slow, once at %v", got, want)
+	}
+}
+
+func TestADeadlineLetsGoOfAWaiterThatEndedSoItsExpiryIsNotADeadLetter(t *testing.T) {
+	sim := NewSim(nil)
+	if err := sim.Sys.Spawn(DeadlineAddr, Deadline()); err != nil {
+		t.Fatal(err)
+	}
+	err := sim.Sys.Spawn("ended", Actor{
+		Init: func(c *Ctx, _ Env) {
+			c.Send(DeadlineAddr, &hollyv1.Within{Seconds: 5}, WithFailed(&ircv1.Decide{}))
+			c.SendSelf(&ircv1.Say{})
+		},
+		Handlers: []Handler{On(nil, func(c *Ctx, _ *ircv1.Say, _ Envelope) { c.Stop() })},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sim.RunUntilIdle()
+	for sim.AdvanceToNextTimer() {
+		sim.RunUntilIdle()
+	}
+	if d := sim.Sys.DeadLetters(); len(d) != 0 {
+		t.Fatalf("dead letters %v: the Deadline sent an expiry to a waiter that had ended", d)
 	}
 }

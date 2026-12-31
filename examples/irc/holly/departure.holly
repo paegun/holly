@@ -1,6 +1,8 @@
 package irc
 messages irc.v1
 
+extern actor Deadline
+
 // Departure is one connection leaving, one instance per connection id (identifiers is
 // [connId]). It leaves every channel the connection was in, collects who remains in each,
 // and tells each of those peers once, however many channels they shared. It ends when the
@@ -12,9 +14,10 @@ actor Departure : Keyed {
     uses Channels
     uses Connection
     uses ConnState
+    uses Deadline
 
     (_ : Init) {
-        env LEAVE_TIMEOUT duration = 5 seconds // how long it waits for the channels to answer
+        env LEAVE_SECONDS int = 5 // how long it waits for the channels to answer
         pending = 0 // what it still waits for: the end of the notices, and for a crashed connection the delete
         waiting = 0 // channels yet to answer
         gone_nick = ""
@@ -30,7 +33,7 @@ actor Departure : Keyed {
         waiting = #m.channels
         gone_nick = m.nick
         gone_reason = m.reason
-        cue LEAVE_TIMEOUT { ! LeaveExpired{ id: m.id } }
+        Deadline ! Within{ id: m.id, seconds: LEAVE_SECONDS, failed: LeaveExpired{} }
         c \in m.channels {
             Channels ! Left{ id: c, conn_id: m.id, next: Departure }
         }
@@ -38,13 +41,12 @@ actor Departure : Keyed {
     // A channel that does not answer in time is given up, and the peers of the others are told
     // as for the last answer. The channel that did not answer drops the member when its
     // connection ended, which it monitors, so nothing is lost by going on.
-    (m : LeaveExpired) when waiting > 0 {
+    (m : LeaveExpired) {
         waiting = 0
         ! Finished{ id: m.id }
     }
     // The answer of a channel that was given up arrives for a Departure that may have ended.
     (m : Peers) late DevNull
-    (m : LeaveExpired) late DevNull
     // The connection ended in a crash, so it could not say who it was. ConnState holds
     // what it last knew, and Departure leaves for it from that.
     (m : ConnAborted) creates {
@@ -95,13 +97,14 @@ actor Departure : Keyed {
         waiting = #m.channels
         gone_nick = m.nick
         gone_reason = "Internal error"
-        cue LEAVE_TIMEOUT { ! LeaveExpired{ id: m.id } }
+        Deadline ! Within{ id: m.id, seconds: LEAVE_SECONDS, failed: LeaveExpired{} }
         c \in m.channels {
             Channels ! Left{ id: c, conn_id: m.id, next: Departure }
         }
     }
     // The last answer is followed by Finished, which queues behind the notices it makes.
     (m : Peers) when waiting = 1 {
+        Deadline ! Settled{ id: m.id }
         p \in m.peers {
             ! QuitNotice{ id: m.id, to: p, gone: m.id, nick: gone_nick, reason: gone_reason }
         }

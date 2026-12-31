@@ -1,0 +1,25 @@
+// Messages of the actors the runtime provides, which every holly file may use without
+// naming this package (messages irc.v1 is all a file says). A name in the file's own
+// package wins over one here.
+syntax = "proto3";
+
+package holly.v1;
+
+option go_package = "github.com/paegun/holly/proto/holly/v1;hollyv1";
+
+// Within asks the Deadline to give the sender seconds to settle. If it has not by then, the
+// Deadline sends the sender the message in `failed:` of this send, with the identifiers of
+// this send. The wait is the sender's alone: a second Within from it replaces the first.
+message Within {
+  int64 seconds = 1;
+}
+
+// Settled ends the sender's wait on the Deadline: what it waited for came. It is not needed
+// when the sender ends, which the Deadline sees for itself.
+message Settled {}
+
+// Expired is the Deadline's own timer, for one wait.
+message Expired {
+  string waiter = 1;
+  uint64 gen = 2;
+}

@@ -10,6 +10,7 @@ import (
 
 	// Bootstrap shortcut: the compiler links the proto packages it can compile against and
 	// reads their descriptors from the registry, instead of parsing .proto files.
+	_ "github.com/paegun/holly/proto/holly/v1"
 	_ "github.com/paegun/holly/proto/irc/v1"
 	_ "github.com/paegun/holly/proto/net/v1"
 )
@@ -19,9 +20,46 @@ type protoPkg struct {
 	msgs   map[string]protoreflect.MessageDescriptor
 	goPath string
 	goName string
+
+	// provided holds the messages of the actors the runtime provides (holly.v1), which a file
+	// may use without naming their package. The Go package of each is kept apart, as a
+	// message of the file's own package shadows one of them.
+	provided map[string]protoreflect.MessageDescriptor
+	provPath string
+	provName string
 }
 
+// providedPkg is the proto package of the messages every holly file may use.
+const providedPkg = "holly.v1"
+
 func loadProtoPkg(name string) (*protoPkg, error) {
+	pp, err := loadOne(name)
+	if err != nil || name == providedPkg {
+		return pp, err
+	}
+	prov, err := loadOne(providedPkg)
+	if err != nil {
+		return nil, err
+	}
+	pp.provided, pp.provPath, pp.provName = map[string]protoreflect.MessageDescriptor{}, prov.goPath, prov.goName
+	for n, d := range prov.msgs {
+		if _, own := pp.msgs[n]; !own {
+			pp.msgs[n] = d
+			pp.provided[n] = d
+		}
+	}
+	return pp, nil
+}
+
+// goQual is the Go package qualifier of message name.
+func (pp *protoPkg) goQual(name string) string {
+	if _, ok := pp.provided[name]; ok {
+		return pp.provName
+	}
+	return pp.goName
+}
+
+func loadOne(name string) (*protoPkg, error) {
 	pp := &protoPkg{msgs: map[string]protoreflect.MessageDescriptor{}}
 	protoregistry.GlobalFiles.RangeFilesByPackage(protoreflect.FullName(name), func(fd protoreflect.FileDescriptor) bool {
 		for i := 0; i < fd.Messages().Len(); i++ {

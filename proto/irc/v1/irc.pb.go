@@ -2248,7 +2248,7 @@ func (*ConnAborted) Descriptor() ([]byte, []int) {
 	return file_irc_v1_irc_proto_rawDescGZIP(), []int{46}
 }
 
-// Connection to itself (identifiers: [connId]): the joins a closing connection waited for were
+// Deadline to Connection (identifiers: [connId]): the joins a closing connection waited for were
 // not all answered in time.
 type DrainExpired struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2286,7 +2286,7 @@ func (*DrainExpired) Descriptor() ([]byte, []int) {
 	return file_irc_v1_irc_proto_rawDescGZIP(), []int{47}
 }
 
-// Departure to itself (identifiers: [connId]): the channels did not all answer a Left in time.
+// Deadline to Departure (identifiers: [connId]): the channels did not all answer a Left in time.
 type LeaveExpired struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields

@@ -63,6 +63,7 @@ func StartWith(sys *runtime.System, opts Options) error {
 	}{
 		{CodecAddr, Codec(), opts.env()},
 		{StateAddr, ConnState(), nil},
+		{runtime.DeadlineAddr, runtime.Deadline(), nil},
 	} {
 		if err := sys.Spawn(sp.addr, sp.a, runtime.WithEnv(sp.env)); err != nil {
 			return err

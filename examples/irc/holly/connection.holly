@@ -4,6 +4,7 @@ messages irc.v1
 // Go-provided actors: the wire codec and the TCP driver.
 extern actor Codec
 extern actor Driver
+extern actor Deadline
 extern isChannel(string) bool
 extern firstWord(string) string
 extern joinNames(strings) string
@@ -22,6 +23,7 @@ group Dropped = CmdNick | CmdUser | CmdJoin | CmdPart | CmdPrivmsg | CmdQuit | C
 actor Connection : Statem {
     uses Codec
     uses Driver
+    uses Deadline
     uses CloseArbiter
     uses NickRegistry
     uses Channels
@@ -32,7 +34,7 @@ actor Connection : Statem {
 
     (env : Init) {
         env SERVER_HOST string = "holly.local"
-        env DRAIN_TIMEOUT duration = 5 seconds // how long a closing connection waits for its joins to be answered
+        env DRAIN_SECONDS int = 5 // how long a closing connection waits for its joins to be answered
         nick = "*"       // until a nick is claimed, so it is always the reply target
         pending = ""     // nick being claimed
         claimed = false
@@ -207,6 +209,7 @@ actor Connection : Statem {
             ! Close{ id: m.id, reason: close_reason }
         }
         (m : Joined) when #joining = 1 {
+            Deadline ! Settled{ id: m.id }
             joining -= Channels.key(m.channel)
             ! Close{ id: m.id, reason: close_reason }
         }
@@ -214,6 +217,7 @@ actor Connection : Statem {
             joining -= Channels.key(m.channel)
         }
         (m : JoinFailed) when #joining = 1 {
+            Deadline ! Settled{ id: m.id }
             joined -= Channels.key(m.channel)
             joining -= Channels.key(m.channel)
             ! Close{ id: m.id, reason: close_reason }
@@ -270,7 +274,7 @@ actor Connection : Statem {
     // A close with joins still unanswered waits for them in Draining.
     (m : Close) when #joining > 0 {
         close_reason = m.reason
-        cue DRAIN_TIMEOUT { ! DrainExpired{ id: m.id } }
+        Deadline ! Within{ id: m.id, seconds: DRAIN_SECONDS, failed: DrainExpired{} }
         goto Draining
     }
     // Close runs once: it hands the departure on and deletes the connection's record, then

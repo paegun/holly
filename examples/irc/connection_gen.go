@@ -3,8 +3,7 @@
 package irc
 
 import (
-	"time"
-
+	hollyv1 "github.com/paegun/holly/proto/holly/v1"
 	ircv1 "github.com/paegun/holly/proto/irc/v1"
 	"github.com/paegun/holly/runtime"
 )
@@ -18,7 +17,7 @@ func Connection() runtime.Keyed {
 			_ = hstate
 			var (
 				SERVER_HOST   string
-				DRAIN_TIMEOUT time.Duration
+				DRAIN_SECONDS int
 				nick          string
 				pending       string
 				claimed       bool
@@ -30,7 +29,7 @@ func Connection() runtime.Keyed {
 			return runtime.Actor{
 				Init: func(hctx *runtime.Ctx, henv runtime.Env) {
 					SERVER_HOST = runtime.EnvString(henv, "SERVER_HOST", "holly.local")
-					DRAIN_TIMEOUT = runtime.EnvDuration(henv, "DRAIN_TIMEOUT", (5)*time.Second)
+					DRAIN_SECONDS = runtime.EnvInt(henv, "DRAIN_SECONDS", 5)
 					nick = "*"
 					pending = ""
 					claimed = false
@@ -349,6 +348,7 @@ func Connection() runtime.Keyed {
 						}
 						return (len(joining) == 1)
 					}, func(hctx *runtime.Ctx, m *ircv1.Joined, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Deadline"), &hollyv1.Settled{}, runtime.WithIdentifiers(henv.ID()))
 						joining = runtime.Remove(joining, casemap_rfc2812(m.Channel))
 						hctx.SendSelf(&ircv1.Close{Reason: close_reason}, runtime.WithIdentifiers(henv.ID()))
 					}),
@@ -361,6 +361,7 @@ func Connection() runtime.Keyed {
 						}
 						return (len(joining) == 1)
 					}, func(hctx *runtime.Ctx, m *ircv1.JoinFailed, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Deadline"), &hollyv1.Settled{}, runtime.WithIdentifiers(henv.ID()))
 						joined = runtime.Remove(joined, casemap_rfc2812(m.Channel))
 						joining = runtime.Remove(joining, casemap_rfc2812(m.Channel))
 						hctx.SendSelf(&ircv1.Close{Reason: close_reason}, runtime.WithIdentifiers(henv.ID()))
@@ -422,7 +423,7 @@ func Connection() runtime.Keyed {
 					}),
 					runtime.On(func(m *ircv1.Close, henv runtime.Envelope) bool { return (len(joining) > 0) }, func(hctx *runtime.Ctx, m *ircv1.Close, henv runtime.Envelope) {
 						close_reason = m.Reason
-						hctx.CueSelf(DRAIN_TIMEOUT, &ircv1.DrainExpired{}, runtime.WithIdentifiers(henv.ID()))
+						hctx.Send(runtime.Addr("Deadline"), &hollyv1.Within{Seconds: int64(DRAIN_SECONDS)}, runtime.WithIdentifiers(henv.ID()), runtime.WithFailed(&ircv1.DrainExpired{}))
 						if hstate != "Draining" {
 							hstate = "Draining"
 							hctx.RetryPostponed()

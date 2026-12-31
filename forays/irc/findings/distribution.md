@@ -426,15 +426,34 @@ channel says `(m : MemberDown) late DevNull`. A runtime test
 
 ## Deadlines: `Draining` and the departure's wait
 
-A wait for another actor that can be lost now has a deadline, written with `cue` (the one
-delayed-send form, so it is already the reusable piece: a shared "deadline" actor would need a
-typed message for each expiry, which holly does not have, so each waiter names its own).
+A wait for another actor that can be lost now has a deadline, and the deadline is one actor, the
+`Deadline` the runtime provides (`runtime/deadline.go`, `extern actor Deadline`), as a timeout
+block is in C# or Java. The waiter keeps the say over the program flow and the `Deadline` keeps
+the clock:
+
+```
+Deadline ! Within{ id: m.id, seconds: LEAVE_SECONDS, failed: LeaveExpired{} }   // start waiting
+Deadline ! Settled{ id: m.id }                                                  // it came
+```
+
+- The answer is the waiter's own `next` and goes to the waiter as ever. The expiry is the
+  `failed:` message of the `Within`: the existing way a send says what to be told if it does not
+  get through, with the identifiers of the send (the compiler rejects an `id` in it).
+- A settled or ended wait never expires. `Settled` ends it, and so does the end of the waiter,
+  which the `Deadline` monitors, so a waiter has no `late DevNull` for an expiry that arrives after
+  it was answered, and no env, cue and expiry message of its own: one send says the wait, and its
+  `failed:` says what the expiry does, in one place.
+- One wait per waiter instance (a second `Within` replaces the first).
+- The messages are in `proto/holly/v1`. holly files may use them without naming the package: the
+  compiler merges the runtime's messages into the file's own, the file's own winning a clash.
+- `seconds` is an int, as a message field is not a `duration`, so the settings are
+  `DRAIN_SECONDS` and `LEAVE_SECONDS`.
 
 - **`Draining`** (`connection.holly`): a closing connection waits for its unanswered joins, and
-  `DRAIN_TIMEOUT` (5 seconds) gives them up. It drops them from `joined` and closes, so the
+  `DRAIN_SECONDS` (5) gives them up. It drops them from `joined` and closes, so the
   departure leaves only the channels it is in. A join the channel takes after that makes a
   member, which the channel's monitor removes when the connection ends.
-- **`Departure`** (`departure.holly`): `LEAVE_TIMEOUT` (5 seconds) gives up on the channels that
+- **`Departure`** (`departure.holly`): `LEAVE_SECONDS` (5) gives up on the channels that
   have not answered a `Left`, and finishes. An answer that comes after is told to the peers if the
   departure is still there, and dropped (`late DevNull`) if not.
 
