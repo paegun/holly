@@ -256,11 +256,15 @@ func (c *checker) expr(e expr) *typ {
 	case *indexExpr:
 		xt := c.expr(e.x).find()
 		kt := c.expr(e.key)
-		if xt.k != kMap {
-			c.fail(e.p, "cannot index %s", xt)
+		switch xt.k {
+		case kMap:
+			c.unify(e.key.position(), xt.a, kt, "map key")
+			return c.record(e, xt.b)
+		case kList:
+			c.unify(e.key.position(), kt, tInt, "list index")
+			return c.record(e, xt.a)
 		}
-		c.unify(e.key.position(), xt.a, kt, "map key")
-		return c.record(e, xt.b)
+		c.fail(e.p, "cannot index %s", xt)
 	case *unitExpr:
 		c.unify(e.x.position(), c.expr(e.x), tInt, "a count of "+e.unit)
 		return c.record(e, tDur)
@@ -475,7 +479,18 @@ func (c *checker) msgLit(m *msgLit) {
 }
 
 func (c *checker) stmt(s stmt) {
+	if c.self.property() {
+		switch s := s.(type) {
+		case *sendStmt, *cueStmt, *monitorStmt, *gotoStmt, *postponeStmt, *stopStmt, *chooseStmt:
+			c.fail(s.position(), "a Property only watches the run: it sends nothing, sets no timer and has no states, so it cannot change what it checks")
+		}
+	}
 	switch s := s.(type) {
+	case *violatedStmt:
+		if !c.self.property() {
+			c.fail(s.p, "violated is for a Property actor (declare it `actor %s : Property`)", c.self.name)
+		}
+		c.unify(s.reason.position(), c.expr(s.reason), tString, "violated")
 	case *sendStmt:
 		if s.target != nil {
 			c.unify(s.target.position(), c.expr(s.target), tAddr, "send target")
@@ -643,6 +658,9 @@ func (c *checker) assign(s *assignStmt) {
 	}
 	lt := c.expr(s.lhs)
 	rt := c.expr(s.rhs)
+	if ix, ok := s.lhs.(*indexExpr); ok && c.types[ix.x].find().k == kList {
+		c.fail(s.p, "a list element cannot be assigned: build the list again")
+	}
 	switch s.op {
 	case "=":
 		if _, ok := s.lhs.(*indexExpr); !ok {
@@ -683,7 +701,7 @@ func (c *checker) handler(h *handler, init bool) {
 	if _, ok := c.state[h.varName]; ok {
 		c.fail(h.pos, "message variable %s shadows state", h.varName)
 	}
-	if !init {
+	if !init && !c.ends(h) {
 		c.msgDesc(h.pos, h.msg)
 	}
 	c.locals = map[string]*typ{}
@@ -715,6 +733,42 @@ func (c *checker) handler(h *handler, init bool) {
 		}
 	}
 }
+
+// ends reports whether h is a Property's `(_ : End)`, which handles the end of the run, not a message.
+// watching checks a Property's shape. What it uses is what it watches, so it needs something to
+// watch, and `at` names one of those. The other actors' forms (keys, states, a store) are for the
+// actors it watches.
+func (c *checker) watching(a *actor) {
+	for _, h := range a.handlers {
+		if h.at != "" && !a.property() {
+			c.fail(h.pos, "at is for a Property's handler: it names the watched actor the handler applies to")
+		}
+	}
+	if !a.property() {
+		return
+	}
+	switch {
+	case len(a.uses) == 0:
+		c.fail(a.pos, "Property %s watches nothing: name the actors it watches with `uses`", a.name)
+	case a.keyMap != "" || len(a.children) > 0 || a.parent != nil:
+		c.fail(a.pos, "Property %s is a top-level actor with no key and no nested actors", a.name)
+	}
+	for _, h := range a.handlers {
+		if c.ends(h) && (h.at != "") {
+			c.fail(h.pos, "End is the end of the run, not a delivery to an actor: it has no `at`")
+		}
+		if h.at == "" {
+			continue
+		}
+		path, ok := c.resolve(h.at)
+		if !ok || !c.uses[path] {
+			c.fail(h.pos, "at %s: a Property sees only the actors in its uses", h.at)
+		}
+		h.atPath = path
+	}
+}
+
+func (c *checker) ends(h *handler) bool { return c.self.property() && h.msg == "End" }
 
 // resolved reports an unresolved variable inside t.
 func resolved(t *typ) bool {
@@ -966,6 +1020,9 @@ func store(fname string, a *actor, pp *protoPkg) {
 
 // handles reports whether a has a handler for the message type.
 func handles(a *actor, msg string) bool {
+	if a.property() {
+		return false
+	}
 	if s := a.store; s != nil {
 		for _, m := range []string{s.value, s.get, s.del, s.scan} {
 			if m != "" && m == msg {
@@ -1010,15 +1067,19 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 		c := &checker{file: fname, pp: pp, state: map[string]*typ{}, envKeys: map[string]bool{}, types: map[expr]*typ{}, externs: externs,
 			self: a, uses: map[string]bool{}, peers: peers, extActs: extActs, refs: map[*identExpr]string{},
 			seenSends: map[*msgLit]bool{}, seenReads: map[*fieldExpr]bool{}}
-		for _, u := range a.uses {
+		for i, u := range a.uses {
 			path, ok := c.resolve(u.name)
 			if !ok {
 				c.fail(u.pos, "uses %s: no such actor (declare it, or `extern actor %s` for Go-provided ones)", u.name, u.name)
+			}
+			if peers[path].property() {
+				c.fail(u.pos, "uses %s: a Property watches the run and receives nothing, so nothing can use it", u.name)
 			}
 			if !c.visible(path) {
 				c.fail(u.pos, "uses %s: %s is private to actor %s", u.name, path, peers[path].parent.path)
 			}
 			c.uses[path] = true
+			a.uses[i].path = path
 		}
 		for _, h := range a.lates {
 			if h.late == "DevNull" {
@@ -1046,6 +1107,7 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 			h.latePath = path
 		}
 
+		c.watching(a)
 		var order []string
 		if a.init != nil {
 			c.handler(a.init, true)

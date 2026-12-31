@@ -121,6 +121,9 @@ func handlersOf(peers map[string]*actor) map[string][]*actor {
 	handlers := map[string][]*actor{}
 	for _, p := range paths {
 		seen := map[string]bool{}
+		if peers[p].property() {
+			continue
+		}
 		for _, h := range peers[p].handlers {
 			if !seen[h.msg] {
 				seen[h.msg] = true

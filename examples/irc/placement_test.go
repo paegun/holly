@@ -479,6 +479,11 @@ func dupSession(t *testing.T, seed uint64, reliable bool) (a, b []string, ghosts
 	a = append(a, ca.recv()...)
 	ca.close()
 	b = append(b, cb.recv()...)
+	if reliable {
+		if err := runtime.Check(c.sim.Trace, irc.DeliveredExactlyOnce, irc.SenderOrder); err != nil {
+			t.Errorf("seed %d, duplicating and reliable: %v", seed, err)
+		}
+	}
 	unreleased = connectionEnds(c.sim, "n0.c1")
 	ghosts, missing = membershipAgrees(c.sim)
 	return a, b, ghosts, missing, unreleased

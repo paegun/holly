@@ -26,7 +26,7 @@ func (e *emitter) p(format string, args ...any) { fmt.Fprintf(&e.b, format, args
 // ident makes a Go identifier from a holly name, avoiding Go keywords and names the
 // generated code uses itself.
 func ident(name string) string {
-	if gotoken.IsKeyword(name) || name == "hstate" || name == "hctx" || name == "henv" || name == "m" || name == "runtime" || name == "len" || name == "delete" {
+	if gotoken.IsKeyword(name) || name == "hstate" || name == "hctx" || name == "henv" || name == "hreport" || name == "m" || name == "runtime" || name == "len" || name == "delete" {
 		return name + "_"
 	}
 	return name
@@ -102,6 +102,9 @@ func (e *emitter) expr(x expr) string {
 	case *fieldExpr:
 		return e.field(x)
 	case *indexExpr:
+		if e.ck.types[x.x].find().k == kList {
+			return "runtime.At(" + e.expr(x.x) + ", " + e.expr(x.key) + ")"
+		}
 		return e.expr(x.x) + "[" + e.expr(x.key) + "]"
 	case *listExpr:
 		elems := make([]string, len(x.elems))
@@ -255,6 +258,8 @@ func (e *emitter) stmt(s stmt) {
 		e.p("hctx.Postpone()\n")
 	case *stopStmt:
 		e.p("hctx.Stop()\n")
+	case *violatedStmt:
+		e.p("hreport.Violated(%s)\n", e.expr(s.reason))
 	case *assignStmt:
 		e.assign(s)
 	case *chooseStmt:
@@ -371,7 +376,70 @@ func (e *emitter) store(a *actor) {
 	e.p("}, opts...)\n}\n")
 }
 
+// property emits a Property: a function that makes one run's worth of a runtime.Property, whose
+// handlers see the deliveries to the actors it uses.
+func (e *emitter) property(a *actor) {
+	fn := goName(a.path)
+	e.p("// %s is compiled from %s. It is a property: make one for each run it checks, and give it the\n// deliveries of the run (runtime.Check).\nfunc %s() runtime.Property {\n", fn, e.src, fn)
+	if len(e.ck.order) > 0 {
+		e.p("var (\n")
+		for _, name := range e.ck.order {
+			e.p("%s %s\n", ident(name), e.goType(e.ck.state[name]))
+		}
+		e.p(")\n")
+	}
+	e.p("{\nhenv := runtime.Env{}\n_ = henv\n")
+	if a.init != nil {
+		e.h = a.init
+		for _, s := range a.init.body {
+			e.stmt(s)
+		}
+	}
+	e.p("}\n")
+	watches := make([]string, len(a.uses))
+	for i, u := range a.uses {
+		watches[i] = strconv.Quote(u.path)
+	}
+	e.p("return runtime.Property{\nName: %q,\nWatches: []runtime.Addr{%s},\nHandlers: []runtime.Saw{\n", a.name, strings.Join(watches, ", "))
+	var ends []*handler
+	for _, h := range a.handlers {
+		if h.msg == "End" {
+			ends = append(ends, h)
+			continue
+		}
+		e.h = h
+		mt := e.msgType(h.msg)
+		guard := "nil"
+		if h.guard != nil {
+			guard = fmt.Sprintf("func(m *%s, henv runtime.Envelope) bool { %sreturn %s }", mt, e.withs(h), e.expr(h.guard))
+		}
+		e.p("runtime.Seen(%q, %s, func(hreport *runtime.Report, m *%s, henv runtime.Envelope) {\n%s", h.atPath, guard, mt, e.withs(h))
+		for _, s := range h.body {
+			e.stmt(s)
+		}
+		e.p("}),\n")
+	}
+	e.p("},\nEnd: []runtime.Ended{\n")
+	for _, h := range ends {
+		e.h = h
+		guard := "nil"
+		if h.guard != nil {
+			guard = fmt.Sprintf("func() bool { %sreturn %s }", e.withs(h), e.expr(h.guard))
+		}
+		e.p("runtime.Ending(%s, func(hreport *runtime.Report) {\n%s", guard, e.withs(h))
+		for _, s := range h.body {
+			e.stmt(s)
+		}
+		e.p("}),\n")
+	}
+	e.p("},\n}\n}\n\n")
+}
+
 func (e *emitter) actor(a *actor) {
+	if a.property() {
+		e.property(a)
+		return
+	}
 	if a.archetype == "Store" {
 		e.store(a)
 		return
@@ -549,7 +617,30 @@ func CompileAllWarn(srcs []Source) (map[string][]byte, []Warning, error) {
 	return out, lifecycle(checkedFiles, peers), nil
 }
 
+// IsPropertyFile reports whether holly source holds Property actors, which compile to a test
+// file (OutputName) and so are not part of the program they check. A file holds either
+// Properties or the actors of the program, and one that cannot be read is not a property file.
+func IsPropertyFile(text string) bool {
+	f, err := parse("", text)
+	return err == nil && len(f.all) > 0 && f.all[0].property()
+}
+
+// OutputName is the name of the Go file compiled from the holly file name: x.holly is x_gen.go,
+// and, for a file of Properties, x_gen_test.go, which only a test build compiles.
+func OutputName(name string, isPropertyFile bool) string {
+	base := strings.TrimSuffix(name, ".holly")
+	if isPropertyFile {
+		return base + "_gen_test.go"
+	}
+	return base + "_gen.go"
+}
+
 func compileFile(name string, f *file, peers map[string]*actor) ([]byte, *checkedFile, error) {
+	for _, a := range f.all {
+		if a.property() != f.all[0].property() {
+			return nil, nil, &Error{File: name, Pos: a.pos, Msg: "a file holds Property actors or the actors of the program, not both: properties compile to a test file"}
+		}
+	}
 	pp, err := loadProtoPkg(f.msgPkg)
 	if err != nil {
 		return nil, nil, &Error{File: name, Pos: pos{1, 1}, Msg: err.Error()}

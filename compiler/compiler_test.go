@@ -938,3 +938,39 @@ func TestChooseRejections(t *testing.T) {
 		}
 	}
 }
+
+func TestCompilePropertyIsATestFileOfWatchingHandlers(t *testing.T) {
+	peer := Source{"b.holly", header + "actor B {\n(m : CmdQuit) {}\n}"}
+	prop := func(body string) (map[string][]byte, error) {
+		return CompileAll([]Source{{"p.holly", header + body}, peer})
+	}
+	out, err := prop("actor P : Property {\nuses B\n(_ : Init) { n = 0 }\n(m : CmdQuit) at B { n += 1\nviolated \"quit \" + m.id }\n(_ : End) when n > 0 { violated \"left\" }\n}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"func P() runtime.Property", `runtime.Seen("B"`, "hreport.Violated(", "runtime.Ending("} {
+		if !strings.Contains(string(out["p.holly"]), want) {
+			t.Errorf("output lacks %q:\n%s", want, out["p.holly"])
+		}
+	}
+	if !IsPropertyFile(header+"actor P : Property {\nuses B\n}") || OutputName("p.holly", true) != "p_gen_test.go" || OutputName("p.holly", false) != "p_gen.go" {
+		t.Errorf("a property file should be a test file: %q %q", OutputName("p.holly", true), OutputName("p.holly", false))
+	}
+
+	cases := []struct{ name, body, want string }{
+		{"no uses", "actor P : Property {\n(m : CmdQuit) {}\n}", "uses"},
+		{"a send", "actor P : Property {\nuses B\n(m : CmdQuit) at B { B ! CmdQuit{} }\n}", "Property"},
+		{"at outside uses", "actor P : Property {\nuses B\n(m : CmdQuit) at C {}\n}", "C"},
+		{"violated in an actor", "actor A {\n(m : CmdQuit) { violated \"x\" }\n}", "Property"},
+		{"element assignment", "actor A {\n(m : CmdNick) with l = [\"a\"] { l[0] = \"b\" }\n}", "list"},
+	}
+	for _, c := range cases {
+		_, err := prop(c.body)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+	if _, err := CompileAll([]Source{{"m.holly", header + "actor A {\n(m : CmdQuit) {}\n}\nactor P : Property {\nuses A\n}"}}); err == nil {
+		t.Error("a file mixing a property and an actor should be rejected")
+	}
+}

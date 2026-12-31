@@ -90,8 +90,8 @@ established. "By construction" means the mechanism makes it true and nothing che
 | --- | --- | --- | --- |
 | P1 nick uniqueness | by construction: one keyed `NickRegistry` instance per folded nick | **S2 tests** | **simultaneous claims, 25 seeds** |
 | P2 membership agreement | none (no property language) | S3, crash-after-join; `membershipAgrees` compares what each live channel lists with what ConnState records, both ways, after every departure race seed | reordering links, 100 seeds: holds. Lossy links (20%): fails in 49 of 100 seeds (the gap to close) |
-| P3 delivery exactly once | none | **S4, e2e many clients** | none |
-| P4 per-sender order | rests on the runtime's per-pair FIFO | S4 | none (see below) |
+| P3 delivery exactly once | `DeliveredExactlyOnce`, a holly `Property` actor (properties.md) | S4, e2e many clients; the property over the S4 trace | every interleaving of two talking members (20000 runs); duplicating reliable links |
+| P4 per-sender order | `SenderOrder`, a holly `Property` actor (properties.md) | S4 | as P3 |
 | P5 release on disconnect | partial: `Keyed` plus `stop`, the lifecycle warning, `fails`, `Stateless` shape | S1 tests | **no instance outlives a connection, under every schedule and one or two crashes; sockets closed; `ConnState` empty**. `connectionEnds` (a client that closed): faithful and reordering links, 0 violations; lossy links (20%), fails in 32 of 100 seeds |
 | P6 bounded buffering | none (a driver property) | driver tests, S7 | none |
 | P7 isolation | none | **S7** | none |

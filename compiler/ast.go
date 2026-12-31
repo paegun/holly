@@ -44,6 +44,9 @@ type externActor struct {
 // Keyed with states.
 func (a *actor) keyed() bool { return a != nil && (a.archetype == "Keyed" || a.archetype == "Statem") }
 
+// property reports whether the actor is a Property: it watches a run and sends nothing.
+func (a *actor) property() bool { return a != nil && a.archetype == "Property" }
+
 // stateless reports whether the actor changes nothing after Init, so a crash can start it
 // again in place.
 func (a *actor) stateless() bool { return a != nil && a.archetype == "Stateless" }
@@ -114,6 +117,7 @@ type supPolicy struct {
 // usesDecl is `uses Name`: this actor may send to Name.
 type usesDecl struct {
 	name string
+	path string // the path of the actor it names, set by the checker
 	pos  pos
 }
 
@@ -125,6 +129,8 @@ type handler struct {
 	body     []stmt
 	pos      pos
 	state    string // the state block holding the handler, or "" for one that applies in every state
+	at       string // `at Actor`: a Property's handler applies to deliveries to that watched actor only
+	atPath   string // the path of the actor at names, set by the checker
 	creates  bool   // a message of this type starts a new instance of a keyed actor
 	fails    bool   // the body tells the sender of a message of this type that a crash lost it
 	late     string // `late Actor`: the actor a message of this type goes to when no instance exists, or DevNull
@@ -277,6 +283,11 @@ type (
 		opts []chooseOpt
 		p    pos
 	}
+	// violatedStmt is `violated "reason"`: a Property found the run breaking its rule.
+	violatedStmt struct {
+		reason expr
+		p      pos
+	}
 	// stopStmt is `stop`: the instance ends.
 	stopStmt struct{ p pos }
 )
@@ -295,6 +306,7 @@ func (s *forStmt) position() pos      { return s.p }
 func (s *gotoStmt) position() pos     { return s.p }
 func (s *postponeStmt) position() pos { return s.p }
 func (s *stopStmt) position() pos     { return s.p }
+func (s *violatedStmt) position() pos { return s.p }
 func (s *cueStmt) position() pos      { return s.p }
 func (s *envStmt) position() pos      { return s.p }
 func (s *monitorStmt) position() pos  { return s.p }

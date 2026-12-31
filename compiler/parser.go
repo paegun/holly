@@ -450,6 +450,10 @@ func (p *parser) handler() *handler {
 	p.expectSym(":")
 	h.msg = p.ident("message type").text
 	p.expectSym(")")
+	if p.isWord("at") {
+		p.next()
+		h.at = p.actorRef()
+	}
 	switch {
 	case p.isWord("creates"):
 		p.next()
@@ -585,6 +589,10 @@ func (p *parser) stmt() stmt {
 	if p.isWord("stop") && p.endsStmt(p.i+1) {
 		p.next()
 		return &stopStmt{p: start.pos}
+	}
+	if t := p.toks[p.i+1]; p.isWord("violated") && (t.kind == tkString || t.kind == tkIdent || t.kind == tkInt) {
+		p.next()
+		return &violatedStmt{reason: p.expr(), p: start.pos}
 	}
 	if p.isWord("goto") {
 		p.next()

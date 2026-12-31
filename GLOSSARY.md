@@ -305,3 +305,7 @@ the Go caller supplies only overrides.
   directly do. Not strictly a use, but the address plus `identifiers` may be enough
   locator information for either `uses` or a separate keyword that hints the
   locator to resolve the target before the downstream `!` send happens.
+
+## Properties
+- **Property**: an actor archetype that watches a run and keeps its own state. It `uses` the actors it watches, handles their messages with `at Actor`, and says `violated "why"`; its `End` handler runs when the run is over. It cannot send, cue, monitor or change state outside itself. It compiles to a `x_gen_test.go` file and runs with `runtime.Check(trace, props...)`, for instance as the `Check` of `Explore`.
+- **Trace tap**: the deliveries of a `Sim` (`Sim.Trace`), in handler order, which a Property observes.

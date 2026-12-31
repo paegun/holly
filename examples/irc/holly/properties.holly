@@ -1,0 +1,104 @@
+package irc
+messages irc.v1
+
+extern actor Codec
+
+// The properties of the IRC server that watch a run (forays/irc/findings/properties.md). They
+// are compiled to a test file. Each is made fresh for a run, sees the deliveries to the actors
+// it uses, keeps its own state, and says what it saw break its rule. Nothing in the server is
+// aware of them.
+//
+// A channel message is "handed to the recipient's socket layer" when its Raw reaches the Codec,
+// the last step before the bytes, so that is where both properties look.
+
+// P3: a message to a channel reaches each member present when it was said exactly once, and
+// no one else (not the sender, not a non-member). The members are what the channel itself was
+// told: a join adds one, and a part, a leave, a withdrawal and the end of the connection remove
+// one. What each Say is owed is kept until the Raw that pays it arrives. Messages are told
+// apart by channel, sender, text and recipient, so a scenario says each text once.
+//
+// It claims delivery only for runs where no member's connection ends and no channel is lost
+// between the Say and the Raw, which is how its End reads: whatever is still owed was lost.
+actor DeliveredExactlyOnce : Property {
+    uses Channels
+    uses Codec
+
+    (_ : Init) {
+        members = #[] // folded channel to the connection ids in it, in join order
+        owed = #[]    // "channel|sender|text|recipient" to the deliveries still due
+    }
+
+    (m : Join) at Channels when m.conn_id \in members[m.id] {
+    }
+    (m : Join) at Channels {
+        members[m.id] += m.conn_id
+    }
+    (m : Part) at Channels {
+        members[m.id] -= m.conn_id
+    }
+    (m : Left) at Channels {
+        members[m.id] -= m.conn_id
+    }
+    (m : MemberDown) at Channels {
+        members[m.id] -= m.conn_id
+    }
+    (m : Withdraw) at Channels {
+        members[m.id] -= m.conn_id
+    }
+
+    // A Say from one who is not a member is answered with 404 and owes no one anything.
+    (m : Say) at Channels with others = members[m.id] when m.conn_id \in others {
+        others -= m.conn_id
+        c \in others {
+            owed[m.id + "|" + m.nick + "|" + m.text + "|" + c] += 1
+        }
+    }
+
+    // Every Raw that is not a channel message (JOIN, PART, replies) is not this property's.
+    (m : Raw) at Codec when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at Codec with key = Channels.key(m.params[0]) + "|" + m.prefix + "|" + m.params[1] + "|" + m.id when key \notin owed {
+        violated "a channel message reached " + m.id + " that it was not owed (a non-member, the sender, or a second copy): " + key
+    }
+    (m : Raw) at Codec with key = Channels.key(m.params[0]) + "|" + m.prefix + "|" + m.params[1] + "|" + m.id when owed[key] = 1 {
+        owed -= key
+    }
+    (m : Raw) at Codec with key = Channels.key(m.params[0]) + "|" + m.prefix + "|" + m.params[1] + "|" + m.id {
+        owed[key] -= 1
+    }
+
+    (_ : End) {
+        k \in domain(owed) {
+            violated "a channel message was never delivered: " + k
+        }
+    }
+}
+
+// P4: the messages of one sender reach one recipient's socket layer in the order they were said.
+// A Say gives the sender's next place, and a message reaching a recipient must not have an
+// earlier place than the last that recipient was handed from that sender. It is across channels
+// as well, as the property is worded. A sender says each text once.
+actor SenderOrder : Property {
+    uses Channels
+    uses Codec
+
+    (_ : Init) {
+        said = #[] // sender to how many messages it has said
+        place = #[] // "sender|text" to its place among that sender's messages
+        last = #[] // "sender|recipient" to the place of the last message handed to the recipient
+    }
+
+    (m : Say) at Channels {
+        said[m.nick] += 1
+        place[m.nick + "|" + m.text] = said[m.nick]
+    }
+
+    (m : Raw) at Codec when m.verb != "PRIVMSG" {
+    }
+    (m : Raw) at Codec with pair = m.prefix + "|" + m.id with here = place[m.prefix + "|" + m.params[1]] when here > 0 and here < last[pair] {
+        violated m.id + " was handed a message of " + m.prefix + " out of order: " + m.params[1]
+    }
+    (m : Raw) at Codec with pair = m.prefix + "|" + m.id with here = place[m.prefix + "|" + m.params[1]] when here > last[pair] {
+        last[pair] = here
+    }
+}

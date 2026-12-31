@@ -4,7 +4,8 @@
 //	hollyc -d dir a.holly b.holly ...
 //
 // Files given together form one compile set, so `uses` and sends between their actors are
-// checked. With -d each input x.holly becomes dir/x_gen.go.
+// checked. With -d each input x.holly becomes dir/x_gen.go, or dir/x_gen_test.go for a file of
+// Property actors, which only a test build compiles.
 package main
 
 import (
@@ -12,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/paegun/holly/compiler"
 )
@@ -45,7 +45,7 @@ func main() {
 	for _, s := range srcs {
 		dest := *out
 		if *dir != "" {
-			dest = filepath.Join(*dir, strings.TrimSuffix(s.Name, ".holly")+"_gen.go")
+			dest = filepath.Join(*dir, compiler.OutputName(s.Name, compiler.IsPropertyFile(s.Text)))
 		}
 		if dest == "" {
 			os.Stdout.Write(gen[s.Name])
