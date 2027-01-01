@@ -145,6 +145,9 @@ for that the set does not have are listed, the first being "become a state and h
 2. Set it beside the IRC retrospective: what generalized, what was IRC-shaped, what is still open.
 3. List open items before the foray closes.
 
+Built; see [retrospective.md](raft/findings/retrospective.md). All three steps are done, as a reading of
+legs 1 to 7. Draft for review; the foray closes when the open items are taken up or deferred.
+
 ## Decisions
 1. Survey set: as in leg 1, without Hollywood.
 2. Scope: no membership change and no compaction.

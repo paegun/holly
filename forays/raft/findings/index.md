@@ -26,6 +26,7 @@ Evidence log for the [Raft foray](../../raft.md) and its [plan](../../raft-plan.
 | [persistence.md](persistence.md) | 5 | built: durable term, vote and log, `Recovering`, crash and restart, P5, restart mutants M3 to M5; a real restart bug found by a crash scenario (R13) |
 | [faults.md](faults.md) | 6 | built: every property over loss, duplication, reordering, partition and crash; P6 and P1b; mutants M7 to M16 and what caught them; a livelock and a stale-leader bug found by the faults; liveness reported apart |
 | [boundaries.md](boundaries.md) | 7 | built: where each capability landed, the decomposition set beside etcd/raft and ra, which archetypes carried Raft (Supervisor and Stateless were not called for), what Raft called for that is not in the set, extensions and workarounds |
+| [retrospective.md](retrospective.md) | 8 | draft for review: each raft.md question answered with its evidence, the mutant table, set beside the IRC retrospective, open items |
 | [scenarios.md](scenarios.md) | 2 | draft for review: protocol subset, scenarios R1 to R9, the five safety properties and what the trace must carry, mutants |
 
 Not surveyed: anthdm/hollywood. It is actors for the domain of games and is not expected to say
