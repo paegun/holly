@@ -1,0 +1,137 @@
+package raft
+messages raft.v1
+
+extern actor Prng
+extern peers(string, int) strings
+
+// Node is one member of a Raft cluster, one instance per node id. This is the election half:
+// the role, the term, the vote and the heartbeat. A message from a later term makes the node a
+// follower of it, and one from an earlier term is answered with the current term and changes
+// nothing, so a stale message is inert.
+actor Node : Statem {
+    uses Node
+    uses Prng
+
+    initial Follower
+
+    (env : Init) {
+        env CLUSTER_SIZE int      = 3
+        env ELECTION_LOW  int     = 150   // milliseconds
+        env ELECTION_HIGH int     = 300
+        env HEARTBEAT duration    = 50 milliseconds
+        term = 0
+        voted = ""   // the candidate this node voted for in term, or ""
+        epoch = 0    // which election wait is the current one
+        votes = {}   // nodes that granted this node's vote in term
+        me = ""
+    }
+
+    (m : Boot) creates {
+        me = m.id
+        epoch += 1
+        Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+    }
+
+    // A later term: this node is a follower in it, with no vote cast, and handles the message again.
+    (m : RequestVote) when m.term > term {
+        term = m.term
+        voted = ""
+        goto Follower
+        ! RequestVote{ id: me, term: m.term, candidate: m.candidate, last_log_index: m.last_log_index, last_log_term: m.last_log_term }
+    }
+    (m : VoteReply) when m.term > term {
+        term = m.term
+        voted = ""
+        goto Follower
+    }
+    (m : AppendEntries) when m.term > term {
+        term = m.term
+        voted = ""
+        goto Follower
+        ! AppendEntries{ id: me, term: m.term, leader: m.leader, prev_log_index: m.prev_log_index, prev_log_term: m.prev_log_term }
+    }
+    (m : AppendReply) when m.term > term {
+        term = m.term
+        voted = ""
+        goto Follower
+    }
+
+    // A stale request is refused with the term that makes it so.
+    (m : RequestVote) when m.term < term {
+        Node ! VoteReply{ id: m.candidate, term: term, from: me, granted: false }
+    }
+    (m : AppendEntries) when m.term < term {
+        Node ! AppendReply{ id: m.leader, term: term, from: me, success: false, match_index: 0 }
+    }
+
+    // An election wait that is not the current one, or a heartbeat of a past term.
+    (m : ElectionTimeout) when m.epoch != epoch {
+    }
+    (m : HeartbeatDue) when m.term != term {
+    }
+
+    // Votes: one per term, for the first candidate asking (the log check comes with the log).
+    (m : RequestVote) when voted = "" or voted = m.candidate {
+        voted = m.candidate
+        epoch += 1
+        Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+        Node ! VoteReply{ id: m.candidate, term: term, from: me, granted: true }
+    }
+    (m : RequestVote) {
+        Node ! VoteReply{ id: m.candidate, term: term, from: me, granted: false }
+    }
+
+    // The leader of the term is heard: the election wait starts again.
+    (m : AppendEntries) {
+        epoch += 1
+        Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+        Node ! AppendReply{ id: m.leader, term: term, from: me, success: true, match_index: 0 }
+    }
+
+    // An election wait starts when a random timeout is drawn.
+    (m : Drawn) when m.epoch != epoch {
+    }
+    (m : Drawn) {
+        cue m.ms milliseconds { ! ElectionTimeout{ id: me, epoch: m.epoch } }
+    }
+
+    state Follower {
+        (m : ElectionTimeout) when m.epoch = epoch {
+            goto Candidate
+            ! ElectionTimeout{ id: me, epoch: m.epoch }
+        }
+    }
+
+    state Candidate {
+        (m : ElectionTimeout) when m.epoch = epoch {
+            term += 1
+            voted = me
+            votes = {}
+            epoch += 1
+            Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+            p \in peers(me, CLUSTER_SIZE) {
+                Node ! RequestVote{ id: p, term: term, candidate: me, last_log_index: 0, last_log_term: 0 }
+            }
+        }
+        (m : VoteReply) with have = #votes + 2 when m.granted and m.term = term and m.from \notin votes and have + have > CLUSTER_SIZE {
+            goto Leader
+            ! HeartbeatDue{ id: me, term: term }
+        }
+        (m : VoteReply) when m.granted and m.term = term {
+            votes \/= m.from
+        }
+        (m : AppendEntries) when m.term = term {
+            goto Follower
+            ! AppendEntries{ id: me, term: m.term, leader: m.leader, prev_log_index: m.prev_log_index, prev_log_term: m.prev_log_term }
+        }
+    }
+
+    state Leader {
+        (m : HeartbeatDue) {
+            p \in peers(me, CLUSTER_SIZE) {
+                Node ! AppendEntries{ id: p, term: term, leader: me, prev_log_index: 0, prev_log_term: 0 }
+            }
+            cue HEARTBEAT { ! HeartbeatDue{ id: me, term: term } }
+        }
+    }
+}

@@ -1,0 +1,62 @@
+// Payloads for the Raft foray. See forays/raft/findings/scenarios.md.
+syntax = "proto3";
+
+package raft.v1;
+
+option go_package = "github.com/paegun/holly/proto/raft/v1;raftv1";
+
+// Every message between nodes has the identifier [destination node id] and carries the term of
+// its sender. The sender names itself in a field, since the identifier names the receiver.
+
+// Starts a node. The node learns its own id from the identifier.
+message Boot {}
+
+message RequestVote {
+  uint64 term = 1;
+  string candidate = 2;
+  uint64 last_log_index = 3;
+  uint64 last_log_term = 4;
+}
+
+message VoteReply {
+  uint64 term = 1;
+  string from = 2;
+  bool granted = 3;
+}
+
+// Without entries it is the heartbeat. Leg 4 adds entries and the commit index.
+message AppendEntries {
+  uint64 term = 1;
+  string leader = 2;
+  uint64 prev_log_index = 3;
+  uint64 prev_log_term = 4;
+}
+
+message AppendReply {
+  uint64 term = 1;
+  string from = 2;
+  bool success = 3;
+  uint64 match_index = 4;
+}
+
+// Timers, cued by a node to itself. The epoch (election) or term (heartbeat) says which wait it
+// was, for there is no timer cancellation.
+message ElectionTimeout {
+  uint64 epoch = 1;
+}
+
+message HeartbeatDue {
+  uint64 term = 1;
+}
+
+// Node <-> Prng. The node asks for a random election timeout, and the Prng answers to next.
+message Draw {
+  uint64 epoch = 1;
+  uint64 low_ms = 2;
+  uint64 high_ms = 3;
+}
+
+message Drawn {
+  uint64 epoch = 1;
+  uint64 ms = 2;
+}

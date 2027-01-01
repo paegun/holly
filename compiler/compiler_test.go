@@ -1087,3 +1087,28 @@ func TestCompileSetDifference(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileCueCountThatIsNotAConstant(t *testing.T) {
+	ok := "actor A {\n(_ : Init) { wait = 5 }\n(m : CmdQuit) { cue wait milliseconds { ! PingDue{} } }\n}"
+	out, err := Compile("a.holly", header+ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "time.Duration(wait) * time.Millisecond") && !strings.Contains(string(out), "time.Duration(wait)*time.Millisecond") {
+		t.Errorf("a count held in an int must be converted to a duration:\n%s", out)
+	}
+}
+
+func TestCompilePropertyThatReadsEnvIsMadeWithIt(t *testing.T) {
+	src := "actor P : Property {\nuses Channels\n(env : Init) { env LIMIT int = 3 }\n(m : Say) at Channels when m.id = \"x\" { }\n}"
+	gen, err := CompileAll([]Source{{"a.holly", header + "actor Channels : Keyed {\n(m : Say) creates { }\n}"}, {"p.holly", header + src}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := gen["p.holly"]
+	for _, want := range []string{"func PWith(henv runtime.Env) runtime.Property", "func P() runtime.Property { return PWith(nil) }"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}

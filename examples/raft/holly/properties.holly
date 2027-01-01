@@ -1,0 +1,38 @@
+package raft
+messages raft.v1
+
+extern show(int) string
+
+// The properties of the Raft cluster that watch a run (forays/raft/findings/scenarios.md).
+// Nothing in a node is aware of them: they see the deliveries to Node, and from them what the
+// cluster has said.
+
+// P1, Election Safety: at most one leader is elected in a term. A candidate is elected in a
+// term when a majority of the cluster has granted it the vote, itself included; the grants are
+// the VoteReplys it was handed, one per voter. The cluster size is the scenario's, CLUSTER_SIZE.
+actor ElectionSafety : Property {
+    uses Node
+
+    (env : Init) {
+        env CLUSTER_SIZE int = 3
+        granted = #[] // "term|candidate" to the voters who granted that candidate the vote
+        elected = #[] // term to the candidate elected in it
+    }
+
+    (m : VoteReply) at Node when m.granted = false {
+    }
+    // A grant already counted changes nothing.
+    (m : VoteReply) at Node with key = show(m.term) + "|" + m.id when m.from \in granted[key] {
+    }
+    // The grant that makes a majority elects the candidate, unless another was elected in that term.
+    (m : VoteReply) at Node with key = show(m.term) + "|" + m.id with have = #granted[key] + 2 when have + have > CLUSTER_SIZE and elected[m.term] != "" and elected[m.term] != m.id {
+        violated m.id + " and " + elected[m.term] + " were both elected in term " + show(m.term)
+    }
+    (m : VoteReply) at Node with key = show(m.term) + "|" + m.id with have = #granted[key] + 2 when have + have > CLUSTER_SIZE {
+        granted[key] += m.from
+        elected[m.term] = m.id
+    }
+    (m : VoteReply) at Node with key = show(m.term) + "|" + m.id {
+        granted[key] += m.from
+    }
+}

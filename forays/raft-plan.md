@@ -70,6 +70,9 @@ enough not to delay it. There is no distribution leg: a node is the unit of plac
 5. Do not edit the paper's rules to suit Holly. Where Holly cannot say one, record the gap.
 
 ### Leg 3: Election
+Built; see [election.md](raft/findings/election.md). Done: steps 1, 2, 4, 5 and 6. Step 3 (a transport over
+`netsim`) is not: nodes send to each other directly until leg 6, where faults need it.
+
 1. Messages (`proto`): `RequestVote`, `VoteReply`, `AppendEntries` (empty, as a heartbeat) and its
    reply. Each carries `term` and the sender, and the compiler's identifier rules apply.
 2. A node: a `Statem` with Follower, Candidate and Leader **[hypothesis]**, whose election timeout

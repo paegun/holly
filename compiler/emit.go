@@ -123,7 +123,11 @@ func (e *emitter) expr(x expr) string {
 		return x.name + "(" + strings.Join(args, ", ") + ")"
 	case *unitExpr:
 		e.usesTime = true
-		return "(" + e.expr(x.x) + ") * time." + x.unit
+		if _, ok := x.x.(*litExpr); ok {
+			return "(" + e.expr(x.x) + ") * time." + x.unit
+		}
+		// A count that is not a constant is an int, which Go will not multiply by a duration.
+		return "time.Duration(" + e.expr(x.x) + ") * time." + x.unit
 	case *keyExpr:
 		return casemapFunc(x.casemap) + "(" + e.expr(x.arg) + ")"
 	case *cardExpr:
@@ -393,7 +397,20 @@ func (e *emitter) store(a *actor) {
 // handlers see the deliveries to the actors it uses.
 func (e *emitter) property(a *actor) {
 	fn := goName(a.path)
-	e.p("// %s is compiled from %s. It is a property: make one for each run it checks, and give it the\n// deliveries of the run (runtime.Check).\nfunc %s() runtime.Property {\n", fn, e.src, fn)
+	reads := false
+	if a.init != nil {
+		for _, s := range a.init.body {
+			if _, ok := s.(*envStmt); ok {
+				reads = true
+			}
+		}
+	}
+	if reads {
+		// A property whose Init reads settings is made with them: the scenario's configuration.
+		e.p("// %sWith is %s made with the settings it reads (`env` in its Init); the ones not given take\n// the defaults in the holly source.\nfunc %sWith(henv runtime.Env) runtime.Property {\n", fn, fn, fn)
+	} else {
+		e.p("// %s is compiled from %s. It is a property: make one for each run it checks, and give it the\n// deliveries of the run (runtime.Check).\nfunc %s() runtime.Property {\n", fn, e.src, fn)
+	}
 	if len(e.ck.order) > 0 {
 		e.p("var (\n")
 		for _, name := range e.ck.order {
@@ -401,7 +418,11 @@ func (e *emitter) property(a *actor) {
 		}
 		e.p(")\n")
 	}
-	e.p("{\nhenv := runtime.Env{}\n_ = henv\n")
+	if reads {
+		e.p("{\n")
+	} else {
+		e.p("{\nhenv := runtime.Env{}\n_ = henv\n")
+	}
 	if a.init != nil {
 		e.h = a.init
 		for _, s := range a.init.body {
@@ -444,6 +465,9 @@ func (e *emitter) property(a *actor) {
 		e.seen(h)
 	}
 	e.p("},\n}\n}\n\n")
+	if reads {
+		e.p("// %s is compiled from %s. It is a property: make one for each run it checks, and give it the\n// deliveries of the run (runtime.Check).\nfunc %s() runtime.Property { return %sWith(nil) }\n\n", fn, e.src, fn, fn)
+	}
 }
 
 // seen emits a Property's handler of a message.

@@ -13,6 +13,7 @@ import (
 	_ "github.com/paegun/holly/proto/holly/v1"
 	_ "github.com/paegun/holly/proto/irc/v1"
 	_ "github.com/paegun/holly/proto/net/v1"
+	_ "github.com/paegun/holly/proto/raft/v1"
 )
 
 // protoPkg is a proto package's messages and the Go package that holds their types.
