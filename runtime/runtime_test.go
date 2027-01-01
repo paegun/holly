@@ -330,6 +330,41 @@ func TestRetryPostponedRestoresPostponedMessagesInOrderAheadOfLaterArrivals(t *t
 	}
 }
 
+func TestRedeliverHandlesTheMessageAgainAheadOfLaterArrivalsAndShowsItOnce(t *testing.T) {
+	sim := NewSim(nil)
+	var seen []string
+	changed := false
+	err := sim.Sys.Spawn("a", Actor{Handlers: []Handler{
+		On(nil, func(c *Ctx, m *ircv1.Say, _ Envelope) {
+			if m.Text == "1" && !changed {
+				changed = true
+				c.Redeliver()
+				return
+			}
+			seen = append(seen, m.Text)
+		}),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []Envelope{sayText("1"), sayText("2")} {
+		e.Receiver = "a"
+		sim.Sys.Send(e)
+	}
+	sim.RunUntilIdle()
+	if want := []string{"1", "2"}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("handled %q, want %q: the message is handled again before the one that arrived after it", seen, want)
+	}
+	var marks []string
+	for _, d := range sim.Trace {
+		marks = append(marks, fmt.Sprintf("%s postponed=%v again=%v", d.Env.Payload.(*ircv1.Say).Text, d.Postponed, d.Again))
+	}
+	want := []string{"1 postponed=true again=false", "1 postponed=false again=true", "2 postponed=false again=false"}
+	if !reflect.DeepEqual(marks, want) {
+		t.Fatalf("trace %q, want %q: the first step only set the message aside, so a property sees it once", marks, want)
+	}
+}
+
 func TestInitReadsTheSpawnEnvironment(t *testing.T) {
 	sim := NewSim(nil)
 	var got, none Env

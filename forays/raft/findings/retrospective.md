@@ -112,6 +112,8 @@ it should catch and does not.
   (R24), and that a rule a model-checker would find (oldreply) is not found here.
 
 ## 6. Open items before the foray closes
+*Update: item 1 was taken in part in [enter.md](enter.md): `enter` and `exit` on a state. `goto S ! m` (become and handle) followed. What remains is "a state takes only the listed messages".*
+
 1. **A language question: a state takes only the listed messages (R13),** and its cousins, entry action and
    "become and handle" (E3, E4, R19). Three uses in Raft and the IRC lifetime handlers make four. A next
    foray, or the language work before it, should settle it. Not decided here.

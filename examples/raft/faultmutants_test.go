@@ -8,6 +8,8 @@ import (
 	"github.com/paegun/holly/examples/raft/mutants/countearly"
 	"github.com/paegun/holly/examples/raft/mutants/dupvote"
 	"github.com/paegun/holly/examples/raft/mutants/electearly"
+	"github.com/paegun/holly/examples/raft/mutants/keepacked"
+	"github.com/paegun/holly/examples/raft/mutants/keepself"
 	"github.com/paegun/holly/examples/raft/mutants/nocheck"
 	"github.com/paegun/holly/examples/raft/mutants/oldreply"
 	"github.com/paegun/holly/examples/raft/mutants/oldterm"
@@ -113,6 +115,26 @@ func TestM7ToM14FaultMutants(t *testing.T) {
 		case m.want != "" && by[m.want] == 0:
 			t.Errorf("%s: %s did not catch it", m.name, m.want)
 		case m.want == "" && len(by) > 0:
+			t.Errorf("%s was thought not to be caught and is, by %v: say so in the findings", m.name, by)
+		}
+	}
+}
+
+// The Leader's enter resets what a leader knows. A mutant that leaves one of the resets out is run over
+// every scenario of the faults, with commands. Neither is caught (findings, N3 of enter.md), and the test
+// says so: a property that catches one should be noted, and the assertion changed.
+func TestEnterResetMutants(t *testing.T) {
+	for _, m := range []struct {
+		name string
+		node func() runtime.Keyed
+	}{
+		{"keepacked", keepacked.Node},
+		{"keepself", keepself.Node},
+	} {
+		over := append(append(both(faultScenarios), both(churnScenarios)...), both(diskScenarios)...)
+		by, runsN := catches(t, 30, m.node, over)
+		t.Logf("%s: %d runs, caught by %v", m.name, runsN, by)
+		if len(by) > 0 {
 			t.Errorf("%s was thought not to be caught and is, by %v: say so in the findings", m.name, by)
 		}
 	}

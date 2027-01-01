@@ -75,14 +75,14 @@ actor Node : Statem {
                 keys[e.index] = e.key
                 vals[e.index] = e.value
             }
-            goto Follower
             epoch += 1
             Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+            goto Follower
         }
         (m : LogMissing) {
-            goto Follower
             epoch += 1
             Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+            goto Follower
         }
         // What the store acknowledges now is of the writes of an earlier instance.
         (m : LogStored) {
@@ -105,48 +105,29 @@ actor Node : Statem {
     }
 
     // A later term: this node is a follower in it, with no vote cast, and handles the message again.
-    // A leader that is deposed has entries that the new leader may overwrite, so what it holds for
-    // a client is not answered by whatever is later committed at the index: the client is sent off to ask again.
+    // A leader that is deposed is sent to Follower, whose enter sends its clients off to ask again.
     (m : RequestVote) when m.term > term {
         term = m.term
         voted = ""
         leader = ""
-        i \in domain(waiting) {
-            waiting[i] ! Redirect{ id: me, leader: "" }
-        }
-        waiting = #[]
-        goto Follower
-        ! RequestVote{ id: me, term: m.term, candidate: m.candidate, last_log_index: m.last_log_index, last_log_term: m.last_log_term }
+        goto Follower ! m
     }
     (m : VoteReply) when m.term > term {
         term = m.term
         voted = ""
         leader = ""
-        i \in domain(waiting) {
-            waiting[i] ! Redirect{ id: me, leader: "" }
-        }
-        waiting = #[]
         goto Follower
     }
     (m : AppendEntries) when m.term > term {
         term = m.term
         voted = ""
         leader = ""
-        i \in domain(waiting) {
-            waiting[i] ! Redirect{ id: me, leader: "" }
-        }
-        waiting = #[]
-        goto Follower
-        ! AppendEntries{ id: me, term: m.term, leader: m.leader, prev_log_index: m.prev_log_index, prev_log_term: m.prev_log_term, entries: m.entries, leader_commit: m.leader_commit }
+        goto Follower ! m
     }
     (m : AppendReply) when m.term > term {
         term = m.term
         voted = ""
         leader = ""
-        i \in domain(waiting) {
-            waiting[i] ! Redirect{ id: me, leader: "" }
-        }
-        waiting = #[]
         goto Follower
     }
 
@@ -293,12 +274,27 @@ actor Node : Statem {
     }
 
     state Follower {
-        // The wait ended with no leader heard: this node campaigns, as a candidate does when its
-        // own wait ends. The body is the same, and is not left to the Candidate to handle by
-        // sending the timeout again: a leader's heartbeat that arrives meanwhile sends this node
-        // back to Follower with the timeout still valid, and the two send each other round for ever.
+        // A leader that is deposed has entries that the new leader may overwrite, so what it holds for
+        // a client is not answered by whatever is later committed at the index: the client is sent off
+        // to ask again. It is the node's own doing, whichever message deposed it.
+        enter {
+            leader = ""
+            i \in domain(waiting) {
+                waiting[i] ! Redirect{ id: me, leader: "" }
+            }
+            waiting = #[]
+        }
+        // The wait ended with no leader heard: this node campaigns, and the Candidate's enter is how.
         (m : ElectionTimeout) when m.epoch = epoch {
             goto Candidate
+        }
+    }
+
+    state Candidate {
+        // A campaign: a new term, a vote for itself, a new wait, and the term and vote kept before
+        // votes are asked for. A Candidate whose own wait ends campaigns again, which is not a change
+        // of state, so it is the same body in the handler below.
+        enter {
             term += 1
             voted = me
             votes = {}
@@ -307,9 +303,6 @@ actor Node : Statem {
             Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
             Node ! Persist{ id: me, kind: "campaign", aux: term }
         }
-    }
-
-    state Candidate {
         (m : ElectionTimeout) when m.epoch = epoch {
             term += 1
             voted = me
@@ -327,6 +320,19 @@ actor Node : Statem {
         }
         (m : VoteReply) with have = #votes + 2 when m.granted and m.term = term and m.from \notin votes and have + have > CLUSTER_SIZE {
             goto Leader
+        }
+        (m : VoteReply) when m.granted and m.term = term {
+            votes \/= m.from
+        }
+        (m : AppendEntries) when m.term = term {
+            goto Follower ! m
+        }
+    }
+
+    state Leader {
+        // A new leader starts what it knows of each peer afresh, appends a no-op of its term so
+        // that entries of earlier terms can be committed with it, and begins the heartbeat.
+        enter {
             leader = me
             nextIndex = #[]
             acked = #[]
@@ -340,16 +346,6 @@ actor Node : Statem {
             Node ! Persist{ id: me }
             ! HeartbeatDue{ id: me, term: term }
         }
-        (m : VoteReply) when m.granted and m.term = term {
-            votes \/= m.from
-        }
-        (m : AppendEntries) when m.term = term {
-            goto Follower
-            ! AppendEntries{ id: me, term: m.term, leader: m.leader, prev_log_index: m.prev_log_index, prev_log_term: m.prev_log_term, entries: m.entries, leader_commit: m.leader_commit }
-        }
-    }
-
-    state Leader {
         // Each peer is sent what it lacks, from its next index, which is the heartbeat when that is nothing.
         (m : HeartbeatDue) {
             p \in peers(me, CLUSTER_SIZE) {

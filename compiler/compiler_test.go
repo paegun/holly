@@ -244,6 +244,106 @@ actor Connection { (m : ClaimFailed) { } }`)
 	}
 }
 
+func TestCompileEnterAndExitRunAsTheStateChanges(t *testing.T) {
+	src := header + `actor S : Statem {
+    initial Idle
+    state Idle {
+        enter { ! Close{ id: "entered Idle" } }
+        exit { ! Close{ id: "left Idle" } }
+        (m : CmdNick) creates { goto Busy }
+    }
+    state Busy {
+        enter { ! Close{ id: "entered Busy" } }
+        (m : Close) { goto Idle }
+    }
+}`
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, want := range []string{
+		"hleave := func(hctx *runtime.Ctx, hs string)",
+		"henter := func(hctx *runtime.Ctx, hs string)",
+		"hleave(hctx, hstate)",
+		"henter(hctx, to)",
+		`hmove(hctx, "Busy")`,
+		"henter(hctx, hstate)", // the initial state is entered after Init
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+	// A state with no hooks and an actor with none keep the plain change of state.
+	out, err = Compile("a.holly", header+`actor P : Statem {
+    initial X
+    state X { (m : CmdNick) creates { goto X } }
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "hmove") {
+		t.Errorf("an actor with no enter or exit needs no hmove:\n%s", out)
+	}
+}
+
+func TestCompileGotoBangHandlesTheMessageAgain(t *testing.T) {
+	out, err := Compile("a.holly", header+`actor S : Statem {
+    initial Idle
+    state Idle { (m : CmdNick) creates { goto Busy ! m } }
+    state Busy { (m : CmdNick) { } }
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	// The message goes back before the state changes, so what was postponed follows it.
+	if i, j := strings.Index(got, "hctx.Redeliver()"), strings.Index(got, "hctx.RetryPostponed()"); i < 0 || j < 0 || i > j {
+		t.Errorf("want Redeliver, then the change of state:\n%s", got)
+	}
+	for _, c := range []struct{ name, actor, want string }{
+		{"another name", "actor A : Statem { initial X\n state X { (m : Close) creates { goto X ! n } } }", "only the message the handler is handling"},
+		{"a message literal", "actor A : Statem { initial X\n state X { (m : Close) creates { goto X ! Close{} } } }", "expected end of statement"},
+	} {
+		_, err := Compile("a.holly", header+c.actor)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestCompileGotoEndsItsHandler(t *testing.T) {
+	ok := "actor A : Statem { initial X\n state X { (m : Close) creates { choose { a { goto Y }\n b { goto X } } } }\n state Y { } }"
+	if _, err := Compile("a.holly", header+ok); err != nil {
+		t.Errorf("a goto that ends each choice of a choice that ends the handler: %v", err)
+	}
+	for _, c := range []struct{ name, actor string }{
+		{"a statement after", "actor A : Statem { initial X\n state X { (m : Close) creates { goto Y\n ! Close{} }\n }\n state Y { } }"},
+		{"in a loop", "actor A : Statem { initial X\n state X { (m : Close) creates { x = #[]\n i \\in domain(x) { goto Y } }\n }\n state Y { } }"},
+		{"in a choice that is not last", "actor A : Statem { initial X\n state X { (m : Close) creates { choose { a { goto Y }\n b { } }\n ! Close{} }\n }\n state Y { } }"},
+	} {
+		_, err := Compile("a.holly", header+c.actor)
+		if err == nil || !strings.Contains(err.Error(), "must be the last statement of its handler") {
+			t.Errorf("%s: got %v", c.name, err)
+		}
+	}
+}
+
+func TestCompileRejectsBadEnterAndExit(t *testing.T) {
+	cases := []struct{ name, actor, want string }{
+		{"two enters", "actor A : Statem { initial X\n state X { enter { }\n enter { }\n (m : Close) creates {} } }", "two enter blocks"},
+		{"goto in enter", "actor A : Statem { initial X\n state X { enter { goto Y }\n (m : Close) creates {} }\n state Y { } }", "goto in an enter block"},
+		{"postpone in exit", "actor A : Statem { initial X\n state X { exit { postpone }\n (m : Close) creates {} } }", "postpone in an exit block"},
+		{"the message is not there", "actor A : Statem { initial X\n state X { enter { ! Close{ id: m.id } }\n (m : Close) creates {} } }", "undefined name m"},
+	}
+	for _, c := range cases {
+		_, err := Compile("a.holly", header+c.actor)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want error containing %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestCompileRejectsBadStatems(t *testing.T) {
 	cases := []struct{ name, actor, want string }{
 		{"state outside a Statem", "actor A { state X { (m : Close) {} } }", "states are for a Statem"},

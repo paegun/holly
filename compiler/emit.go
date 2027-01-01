@@ -15,6 +15,7 @@ type emitter struct {
 	pp           *protoPkg
 	ck           *checked
 	h            *handler
+	act          *actor // the actor being written
 	b            strings.Builder
 	usesTime     bool
 	usesProvided bool
@@ -26,7 +27,7 @@ func (e *emitter) p(format string, args ...any) { fmt.Fprintf(&e.b, format, args
 // ident makes a Go identifier from a holly name, avoiding Go keywords and names the
 // generated code uses itself.
 func ident(name string) string {
-	if gotoken.IsKeyword(name) || name == "hstate" || name == "hctx" || name == "henv" || name == "hreport" || name == "m" || name == "runtime" || name == "len" || name == "delete" {
+	if gotoken.IsKeyword(name) || name == "hstate" || name == "hmove" || name == "henter" || name == "hleave" || name == "hctx" || name == "henv" || name == "hreport" || name == "m" || name == "runtime" || name == "len" || name == "delete" {
 		return name + "_"
 	}
 	return name
@@ -262,7 +263,14 @@ func (e *emitter) stmt(s stmt) {
 			e.p("hctx.Monitor(%s, %s)\n", target, strings.Join(append([]string{lit}, opts...), ", "))
 		}
 	case *gotoStmt:
-		e.p("if hstate != %q {\nhstate = %q\nhctx.RetryPostponed()\n}\n", s.state, s.state)
+		if s.redo != "" {
+			e.p("hctx.Redeliver()\n")
+		}
+		if len(e.act.hooks) > 0 {
+			e.p("if hstate != %q {\nhmove(hctx, %q)\n}\n", s.state, s.state)
+		} else {
+			e.p("if hstate != %q {\nhstate = %q\nhctx.RetryPostponed()\n}\n", s.state, s.state)
+		}
 	case *postponeStmt:
 		e.p("hctx.Postpone()\n")
 	case *stopStmt:
@@ -493,6 +501,7 @@ func (e *emitter) seen(h *handler) {
 }
 
 func (e *emitter) actor(a *actor) {
+	e.act = a
 	if a.property() {
 		e.property(a)
 		return
@@ -568,6 +577,9 @@ func (e *emitter) actor(a *actor) {
 		}
 		e.p(")\n")
 	}
+	if statem {
+		e.hooks(a)
+	}
 	e.p("return runtime.Actor{\n")
 	if a.local {
 		e.p("Local: true,\n")
@@ -576,7 +588,8 @@ func (e *emitter) actor(a *actor) {
 		e.p("Inline: true,\n")
 	}
 	owns := len(a.children) > 0 && !statem
-	if a.init != nil || owns {
+	entering := statem && hasHook(a, "enter", a.initial)
+	if a.init != nil || owns || entering {
 		e.p("Init: func(hctx *runtime.Ctx, henv runtime.Env) {\n")
 		// Nested actors live and die with their owner: it spawns them.
 		for _, c := range a.children {
@@ -589,6 +602,9 @@ func (e *emitter) actor(a *actor) {
 			for _, s := range a.init.body {
 				e.stmt(s)
 			}
+		}
+		if entering {
+			e.p("henter(hctx, hstate)\n")
 		}
 		e.p("},\n")
 	}
@@ -743,4 +759,37 @@ func compileFile(name string, f *file, peers map[string]*actor) ([]byte, *checke
 		return nil, nil, fmt.Errorf("compiler: generated invalid Go: %w\n%s", err, goSrc)
 	}
 	return out, cf, nil
+}
+
+func hasHook(a *actor, kind, state string) bool {
+	for _, h := range a.hooks {
+		if h.hook == kind && h.state == state {
+			return true
+		}
+	}
+	return false
+}
+
+// hooks writes the functions that run a state's `exit` and `enter` blocks, and the move between
+// two states that runs them: exit the old state, change, enter the new one, then retry what was
+// postponed. They are written in the actor, where its variables are.
+func (e *emitter) hooks(a *actor) {
+	if len(a.hooks) == 0 {
+		return
+	}
+	for _, kind := range []string{"exit", "enter"} {
+		e.p("h%s := func(hctx *runtime.Ctx, hs string) {\nswitch hs {\n", map[string]string{"exit": "leave", "enter": "enter"}[kind])
+		for _, h := range a.hooks {
+			if h.hook != kind {
+				continue
+			}
+			e.h = h
+			e.p("case %q:\n", h.state)
+			for _, s := range h.body {
+				e.stmt(s)
+			}
+		}
+		e.p("}\n}\n")
+	}
+	e.p("hmove := func(hctx *runtime.Ctx, to string) {\nhleave(hctx, hstate)\nhstate = to\nhenter(hctx, to)\nhctx.RetryPostponed()\n}\n_ = hmove\n")
 }

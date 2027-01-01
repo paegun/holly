@@ -20,23 +20,23 @@ actor CloseArbiter : Statem {
     state Open {
         (c : SendQCause) creates {
             sendQ = true
-            goto Deciding
             ! Decide{ id: c.id, next: c.next }
+            goto Deciding
         }
         (c : PingCause) creates {
             ping = true
-            goto Deciding
             ! Decide{ id: c.id, next: c.next }
+            goto Deciding
         }
         (c : SocketCause) creates {
             socket = c.reason
-            goto Deciding
             ! Decide{ id: c.id, next: c.next }
+            goto Deciding
         }
         (c : QuitCause) creates {
             quit = c.reason
-            goto Deciding
             ! Decide{ id: c.id, next: c.next }
+            goto Deciding
         }
     }
 
@@ -47,20 +47,20 @@ actor CloseArbiter : Statem {
         (c : QuitCause) { quit = c.reason }
 
         (d : Decide) when sendQ {
-            goto Closed
             d.next ! Close{ id: d.id, reason: "Max SendQ exceeded" }
+            goto Closed
         }
         (d : Decide) when ping {
-            goto Closed
             d.next ! Close{ id: d.id, reason: "Ping timeout" }
+            goto Closed
         }
         (d : Decide) when socket != "" {
-            goto Closed
             d.next ! Close{ id: d.id, reason: socket }
+            goto Closed
         }
         (d : Decide) {
-            goto Closed
             d.next ! Close{ id: d.id, reason: quit }
+            goto Closed
         }
     }
 

@@ -196,6 +196,20 @@ func (c *Ctx) Postpone() {
 	c.postponed = true
 }
 
+// Redeliver is `goto S ! m`: the message being handled is put back at the head of the mailbox, ahead
+// of anything that arrived since, to be handled again, and this step is shown as one that set it aside
+// (Delivery.Postponed), so a property sees the message once, when it is handled for the last time.
+func (c *Ctx) Redeliver() {
+	c.sys.mu.Lock()
+	defer c.sys.mu.Unlock()
+	env := c.cur
+	env.again = true
+	e := c.sys.actors[c.self]
+	e.mb.normal = append([]Envelope{env}, e.mb.normal...)
+	c.postponed = true
+	c.sys.signal()
+}
+
 // RetryPostponed returns postponed messages to the head of the mailbox in their original
 // order, ahead of messages that arrived meanwhile. Compiled holly calls it when a goto
 // changes the state, and only then.

@@ -343,8 +343,19 @@ func (p *parser) actor(parent *actor) *actor {
 			p.expectSym("{")
 			p.skipNLs()
 			for !p.isSym("}") {
+				if p.isWord("enter") || p.isWord("exit") {
+					w := p.next()
+					for _, g := range a.hooks {
+						if g.state == name.text && g.hook == w.text {
+							p.fail(w, "state %s has two %s blocks", name.text, w.text)
+						}
+					}
+					a.hooks = append(a.hooks, &handler{pos: w.pos, state: name.text, hook: w.text, body: p.block()})
+					p.skipNLs()
+					continue
+				}
 				if !p.isSym("(") {
-					p.fail(p.cur(), "expected a handler in state %s, found %s", name.text, describe(p.cur()))
+					p.fail(p.cur(), "expected a handler, enter or exit in state %s, found %s", name.text, describe(p.cur()))
 				}
 				h := p.handler()
 				if h.msg == "Init" {
@@ -629,7 +640,11 @@ func (p *parser) stmt() stmt {
 	}
 	if p.isWord("goto") {
 		p.next()
-		return &gotoStmt{state: p.ident("state name").text, p: start.pos}
+		g := &gotoStmt{state: p.ident("state name").text, p: start.pos}
+		if p.acceptSym("!") {
+			g.redo = p.ident("the message variable of the handler").text
+		}
+		return g
 	}
 	lhs := p.postfix()
 	t := p.cur()

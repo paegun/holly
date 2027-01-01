@@ -27,6 +27,7 @@ Evidence log for the [Raft foray](../../raft.md) and its [plan](../../raft-plan.
 | [faults.md](faults.md) | 6 | built: every property over loss, duplication, reordering, partition and crash; P6 and P1b; mutants M7 to M16 and what caught them; a livelock and a stale-leader bug found by the faults; liveness reported apart |
 | [boundaries.md](boundaries.md) | 7 | built: where each capability landed, the decomposition set beside etcd/raft and ra, which archetypes carried Raft (Supervisor and Stateless were not called for), what Raft called for that is not in the set, extensions and workarounds |
 | [retrospective.md](retrospective.md) | 8 | draft for review: each raft.md question answered with its evidence, the mutant table, set beside the IRC retrospective, open items |
+| [enter.md](enter.md) | 7, 8 | built after the retrospective: `enter` and `exit` on a state; the candidacy, the leadership and the redirect of clients moved into them; `goto S ! m` for a message handled again; two reset mutants that nothing catches; `goto` must end its handler |
 | [scenarios.md](scenarios.md) | 2 | draft for review: protocol subset, scenarios R1 to R9, the five safety properties and what the trace must carry, mutants |
 
 Not surveyed: anthdm/hollywood. It is actors for the domain of games and is not expected to say

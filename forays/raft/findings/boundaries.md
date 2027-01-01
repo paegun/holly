@@ -127,6 +127,8 @@ raft.md asked which of Coordinator, Projector, Saga and Fulfiller Raft calls for
   are not IRC-shaped.
 
 ### What Raft called for that the set does not have
+*Update: items 1 and 4 were taken up in [enter.md](enter.md): `enter` and `exit` were added, and the message handled again is `goto S ! m` (N5).*
+
 1. **Become a state and handle a message as that state (or an entry action).** E3, E4, R19. The most
    costly gap: one livelock, in a state change followed by a self-send.
 2. **A way to say a state takes only the listed messages** (R13). A state with a precondition had to name

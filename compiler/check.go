@@ -539,11 +539,20 @@ func (c *checker) stmt(s stmt) {
 		c.monitor(s)
 	case *gotoStmt:
 		c.statemOnly(s.p, "goto")
+		if c.h.hook != "" {
+			c.fail(s.p, "goto in an %s block: a state's %s runs as the state changes, and it cannot change it again", c.h.hook, c.h.hook)
+		}
+		if s.redo != "" && (s.redo != c.h.varName || c.inInit) {
+			c.fail(s.p, "goto %s ! %s: only the message the handler is handling can be handled again, by its name (%q)", s.state, s.redo, c.h.varName)
+		}
 		if !slices.Contains(c.self.states, s.state) {
 			c.fail(s.p, "goto %s: actor %s has no such state", s.state, c.self.name)
 		}
 	case *postponeStmt:
 		c.statemOnly(s.p, "postpone")
+		if c.h.hook != "" {
+			c.fail(s.p, "postpone in an %s block: it handles no message", c.h.hook)
+		}
 	case *stopStmt:
 		if !c.self.keyed() {
 			c.fail(s.p, "stop is for a Keyed or Statem actor (declare it `actor %s : Keyed`)", c.self.name)
@@ -723,12 +732,32 @@ func (c *checker) assign(s *assignStmt) {
 	}
 }
 
+// gotoLast fails a `goto` that is not the last statement of its handler: a handler ends in the change
+// of state, so nothing is after it, and it is not in a loop. tail is whether body ends the handler.
+func (c *checker) gotoLast(body []stmt, tail bool) {
+	for i, s := range body {
+		last := tail && i == len(body)-1
+		switch s := s.(type) {
+		case *gotoStmt:
+			if !last {
+				c.fail(s.p, "goto %s must be the last statement of its handler: nothing follows it, and it is not in a loop", s.state)
+			}
+		case *forStmt:
+			c.gotoLast(s.body, false)
+		case *chooseStmt:
+			for _, o := range s.opts {
+				c.gotoLast(o.body, last)
+			}
+		}
+	}
+}
+
 func (c *checker) handler(h *handler, init bool) {
 	c.h, c.inInit = h, init
 	if _, ok := c.state[h.varName]; ok {
 		c.fail(h.pos, "message variable %s shadows state", h.varName)
 	}
-	if !init && !c.ends(h) {
+	if !init && h.hook == "" && !c.ends(h) {
 		c.msgDesc(h.pos, h.msg)
 	}
 	c.locals = map[string]*typ{}
@@ -742,6 +771,7 @@ func (c *checker) handler(h *handler, init bool) {
 	if h.guard != nil {
 		c.unify(h.guard.position(), c.expr(h.guard), tBool, "guard")
 	}
+	c.gotoLast(h.body, true)
 	body := h.body
 	for init && len(body) > 0 {
 		e, ok := body[0].(*envStmt)
@@ -1168,13 +1198,13 @@ func check(fname string, f *file, pp *protoPkg, peers map[string]*actor) (res ma
 		}
 		// A guard can use a state variable whose element type a later handler fixes, so a
 		// first pass infers what it can and ignores errors; the second pass reports them.
-		for _, h := range a.handlers {
+		for _, h := range append(slices.Clone(a.handlers), a.hooks...) {
 			func() {
 				defer func() { _ = recover() }()
 				c.handler(h, false)
 			}()
 		}
-		for _, h := range a.handlers {
+		for _, h := range append(slices.Clone(a.handlers), a.hooks...) {
 			c.handler(h, false)
 		}
 		c.unreachable(a.handlers)

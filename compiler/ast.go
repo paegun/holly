@@ -57,8 +57,9 @@ type actor struct {
 	parent    *actor
 	children  []*actor // nested `internal actor`s, private to this actor and its descendants
 	archetype string
-	states    []string // a Statem's states, in declaration order
-	initial   string   // a Statem's starting state
+	states    []string   // a Statem's states, in declaration order
+	hooks     []*handler // the `enter` and `exit` blocks of its states
+	initial   string     // a Statem's starting state
 	uses      []usesDecl
 	sup       *supDecl   // a Supervisor's declarations
 	store     *storeDecl // a Store's declarations
@@ -134,6 +135,7 @@ type handler struct {
 	body     []stmt
 	pos      pos
 	state    string // the state block holding the handler, or "" for one that applies in every state
+	hook     string // "enter" or "exit" for a state's block of that name, which handles no message
 	at       string // `at Actor`: a Property's handler applies to deliveries to that watched actor only
 	left     bool   // `left`: a Property's handler is for a message still set aside when the run ends
 	atPath   string // the path of the actor at names, set by the checker
@@ -278,9 +280,13 @@ type (
 		body   []*sendStmt
 		p      pos
 	}
-	// gotoStmt is `goto State`: the state changes once the handler ends.
+	// gotoStmt is `goto State`: the state changes once the handler ends, and the `exit` block of the
+	// old state and the `enter` block of the new one run. Going to the state it is in does nothing.
+	// `goto S ! m` also has the state handle the message again: m is the handler's message, which is
+	// put back at the head of the mailbox, before anything that arrived since.
 	gotoStmt struct {
 		state string
+		redo  string // the handler's message variable for `goto S ! m`, or ""
 		p     pos
 	}
 	// postponeStmt is `postpone`: the message is set aside until the state changes.

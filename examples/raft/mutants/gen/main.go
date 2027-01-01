@@ -110,6 +110,20 @@ var mutants = []mutant{
 		},
 	},
 	{
+		name: "keepacked",
+		doc:  "a new leader keeps the acknowledgements counted in an earlier leadership",
+		patches: [][2]string{
+			{"            acked = #[]\n            waiting = #[]\n            self_match = 0\n", "            waiting = #[]\n            self_match = 0\n"},
+		},
+	},
+	{
+		name: "keepself",
+		doc:  "a new leader keeps the highest index of its own log it counted in an earlier leadership",
+		patches: [][2]string{
+			{"            self_match = 0\n            p \\in", "            p \\in"},
+		},
+	},
+	{
 		name: "voteearly",
 		doc:  "says it has granted a vote before the vote is written",
 		patches: [][2]string{
