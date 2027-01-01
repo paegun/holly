@@ -135,6 +135,11 @@ is caught once (R27); P7 and P8 are not written.
    set. Do not assign an archetype to make a name fit.
 3. Compare the decomposition with etcd/raft's and ra's.
 
+Built; see [boundaries.md](raft/findings/boundaries.md). All three steps are done, as a reading of the
+example after leg 6 with no code changed. `Statem`, `Store` and `Property` carried Raft; `Supervisor` and
+`Stateless` were not called for, and none of the speculative archetypes was. Eight things Raft called
+for that the set does not have are listed, the first being "become a state and handle a message as it".
+
 ### Leg 8: Retrospective
 1. Answer each question in raft.md with its evidence, the negative ones included.
 2. Set it beside the IRC retrospective: what generalized, what was IRC-shaped, what is still open.
