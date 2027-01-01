@@ -46,6 +46,8 @@ actor Node : Statem {
         waiting = #[]   // leader: index to the client awaiting the result of the entry
         reply_to = ""   // follower: who is owed an AppendReply once the log is written
         reply_match = 0
+        inflight = []   // the last index of each write sent to the LogStore and not yet acknowledged, oldest first
+        self_match = 0  // leader: the highest index of its own log known to be written
         es = []         // the entries to send or to store, as they are built
     }
 
@@ -119,6 +121,17 @@ actor Node : Statem {
         Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
         Node ! AppendReply{ id: m.leader, term: term, from: me, success: false, match_index: 0 }
     }
+    // A heartbeat, or entries this log already has, changes nothing to write. It is answered at once if
+    // no write is in flight, and otherwise like any other, after the log is written. If the last entry
+    // is here with its term, so are the ones before it.
+    (m : AppendEntries) with n = #m.entries when #inflight = 0 and (n = 0 or terms[m.prev_log_index + n] = m.entries[n - 1].term) {
+        leader = m.leader
+        epoch += 1
+        Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+        commitIndex = max(commitIndex, min(m.leader_commit, m.prev_log_index + n))
+        Node ! Advance{ id: me }
+        Node ! AppendReply{ id: m.leader, term: term, from: me, success: true, match_index: m.prev_log_index + n }
+    }
     // Otherwise the entries replace any that conflict with them (same index, other term) and
     // everything after, and are appended if not there. What the leader has committed, as far as
     // this log goes, is committed. The reply waits for the log to be written.
@@ -153,13 +166,17 @@ actor Node : Statem {
         i \in domain(terms) {
             es += LogEntry{ index: i, term: terms[i], op: ops[i], key: keys[i], value: vals[i] }
         }
+        inflight += #terms
         LogStore ! LogRecord{ id: me, next: Node, term: term, entries: es }
     }
+    // An acknowledgement is of the oldest write, as a store answers a sender's writes in order.
     (m : LogStored) when reply_to != "" {
+        inflight -= inflight[0]
         Node ! AppendReply{ id: reply_to, term: term, from: me, success: true, match_index: reply_match }
         reply_to = ""
     }
     (m : LogStored) {
+        inflight -= inflight[0]
     }
 
     // What is committed is applied to the state machine, in order.
@@ -214,6 +231,7 @@ actor Node : Statem {
             nextIndex = #[]
             acked = #[]
             waiting = #[]
+            self_match = 0
             p \in peers(me, CLUSTER_SIZE) {
                 nextIndex[p] = #terms + 1
             }
@@ -255,14 +273,27 @@ actor Node : Statem {
         }
 
         // A peer holds what it says: the entries it did not have are counted, and its next is after them.
-        // An entry of the leader's term held by a majority (the leader and the peers) is committed,
-        // and with it everything before it.
         (m : AppendReply) when m.success and m.term = term {
             i \in domain(terms) when i >= nextIndex[m.from] and i <= m.match_index {
-                acked[i] += m.from
+                acked[i] \/= m.from
             }
             nextIndex[m.from] = max(nextIndex[m.from], m.match_index + 1)
-            i \in domain(terms) when i > commitIndex and terms[i] = term and #acked[i] + #acked[i] + 2 > CLUSTER_SIZE {
+            Node ! Tally{ id: me }
+        }
+
+        // The leader's own write is acknowledged: it holds the entries up to it, as a peer does.
+        (m : LogStored) with w = inflight[0] {
+            inflight -= w
+            i \in domain(terms) when i > self_match and i <= w {
+                acked[i] \/= me
+            }
+            self_match = max(self_match, w)
+            Node ! Tally{ id: me }
+        }
+
+        // An entry of the leader's term held by a majority is committed, and with it everything before it.
+        (m : Tally) {
+            i \in domain(terms) when i > commitIndex and terms[i] = term and #acked[i] + #acked[i] > CLUSTER_SIZE {
                 commitIndex = i
             }
             Node ! Advance{ id: me }

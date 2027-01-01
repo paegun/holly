@@ -1163,6 +1163,43 @@ func (*Persist) Descriptor() ([]byte, []int) {
 	return file_raft_v1_raft_proto_rawDescGZIP(), []int{20}
 }
 
+// Leader to itself: commit what a majority holds.
+type Tally struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Tally) Reset() {
+	*x = Tally{}
+	mi := &file_raft_v1_raft_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Tally) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Tally) ProtoMessage() {}
+
+func (x *Tally) ProtoReflect() protoreflect.Message {
+	mi := &file_raft_v1_raft_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Tally.ProtoReflect.Descriptor instead.
+func (*Tally) Descriptor() ([]byte, []int) {
+	return file_raft_v1_raft_proto_rawDescGZIP(), []int{21}
+}
+
 var File_raft_v1_raft_proto protoreflect.FileDescriptor
 
 const file_raft_v1_raft_proto_rawDesc = "" +
@@ -1236,7 +1273,8 @@ const file_raft_v1_raft_proto_rawDesc = "" +
 	"\x05found\x18\x02 \x01(\bR\x05found\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\tR\x05value\"\t\n" +
 	"\aAdvance\"\t\n" +
-	"\aPersistB.Z,github.com/paegun/holly/proto/raft/v1;raftv1b\x06proto3"
+	"\aPersist\"\a\n" +
+	"\x05TallyB.Z,github.com/paegun/holly/proto/raft/v1;raftv1b\x06proto3"
 
 var (
 	file_raft_v1_raft_proto_rawDescOnce sync.Once
@@ -1250,7 +1288,7 @@ func file_raft_v1_raft_proto_rawDescGZIP() []byte {
 	return file_raft_v1_raft_proto_rawDescData
 }
 
-var file_raft_v1_raft_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_raft_v1_raft_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_raft_v1_raft_proto_goTypes = []any{
 	(*Boot)(nil),            // 0: raft.v1.Boot
 	(*RequestVote)(nil),     // 1: raft.v1.RequestVote
@@ -1273,6 +1311,7 @@ var file_raft_v1_raft_proto_goTypes = []any{
 	(*Applied)(nil),         // 18: raft.v1.Applied
 	(*Advance)(nil),         // 19: raft.v1.Advance
 	(*Persist)(nil),         // 20: raft.v1.Persist
+	(*Tally)(nil),           // 21: raft.v1.Tally
 }
 var file_raft_v1_raft_proto_depIdxs = []int32{
 	3, // 0: raft.v1.AppendEntries.entries:type_name -> raft.v1.LogEntry
@@ -1295,7 +1334,7 @@ func file_raft_v1_raft_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raft_v1_raft_proto_rawDesc), len(file_raft_v1_raft_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

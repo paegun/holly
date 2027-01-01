@@ -126,3 +126,6 @@ message Advance {}
 
 // Node to itself: the log is written to the log store, as it now is.
 message Persist {}
+
+// Leader to itself: commit what a majority holds.
+message Tally {}

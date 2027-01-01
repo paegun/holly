@@ -35,7 +35,7 @@ var mutants = []mutant{
 		name: "commitonack",
 		doc:  "commits an entry as soon as one peer holds it, not when a majority does",
 		patches: [][2]string{
-			{"#acked[i] + #acked[i] + 2 > CLUSTER_SIZE", "#acked[i] > 0"},
+			{"#acked[i] + #acked[i] > CLUSTER_SIZE", "#acked[i] > 1"},
 		},
 	},
 }

@@ -34,10 +34,12 @@ func Node() runtime.Keyed {
 				commitIndex   int
 				lastApplied   int
 				nextIndex     map[string]int
-				acked         map[int][]string
+				acked         map[int]map[string]struct{}
 				waiting       map[int]runtime.Addr
 				reply_to      string
 				reply_match   int
+				inflight      []int
+				self_match    int
 				es            []*raftv1.LogEntry
 			)
 			return runtime.Actor{
@@ -59,10 +61,12 @@ func Node() runtime.Keyed {
 					commitIndex = 0
 					lastApplied = 0
 					nextIndex = map[string]int{}
-					acked = map[int][]string{}
+					acked = map[int]map[string]struct{}{}
 					waiting = map[int]runtime.Addr{}
 					reply_to = ""
 					reply_match = 0
+					inflight = []int{}
+					self_match = 0
 					es = []*raftv1.LogEntry{}
 				},
 				Handlers: []runtime.Handler{
@@ -111,8 +115,9 @@ func Node() runtime.Keyed {
 						}
 						leader = me
 						nextIndex = map[string]int{}
-						acked = map[int][]string{}
+						acked = map[int]map[string]struct{}{}
 						waiting = map[int]runtime.Addr{}
+						self_match = 0
 						for _, p := range peers(me, CLUSTER_SIZE) {
 							_ = p
 							nextIndex[p] = (len(terms) + 1)
@@ -178,12 +183,35 @@ func Node() runtime.Keyed {
 							if !((i >= nextIndex[m.From]) && (i <= int(m.MatchIndex))) {
 								continue
 							}
-							acked[i] = append(acked[i], m.From)
+							if acked[i] == nil {
+								acked[i] = map[string]struct{}{}
+							}
+							acked[i][m.From] = struct{}{}
 						}
 						nextIndex[m.From] = max(nextIndex[m.From], (int(m.MatchIndex) + 1))
+						hctx.Send(runtime.Addr("Node"), &raftv1.Tally{}, runtime.WithIdentifiers(me))
+					}),
+					runtime.On(func(m *raftv1.LogStored, henv runtime.Envelope) bool { return hstate == "Leader" }, func(hctx *runtime.Ctx, m *raftv1.LogStored, henv runtime.Envelope) {
+						w := runtime.At(inflight, 0)
+						_ = w
+						inflight = runtime.Remove(inflight, w)
 						for _, i := range runtime.Domain(terms) {
 							_ = i
-							if !(((i > commitIndex) && (terms[i] == term)) && (((len(acked[i]) + len(acked[i])) + 2) > CLUSTER_SIZE)) {
+							if !((i > self_match) && (i <= w)) {
+								continue
+							}
+							if acked[i] == nil {
+								acked[i] = map[string]struct{}{}
+							}
+							acked[i][me] = struct{}{}
+						}
+						self_match = max(self_match, w)
+						hctx.Send(runtime.Addr("Node"), &raftv1.Tally{}, runtime.WithIdentifiers(me))
+					}),
+					runtime.On(func(m *raftv1.Tally, henv runtime.Envelope) bool { return hstate == "Leader" }, func(hctx *runtime.Ctx, m *raftv1.Tally, henv runtime.Envelope) {
+						for _, i := range runtime.Domain(terms) {
+							_ = i
+							if !(((i > commitIndex) && (terms[i] == term)) && ((len(acked[i]) + len(acked[i])) > CLUSTER_SIZE)) {
 								continue
 							}
 							commitIndex = i
@@ -276,6 +304,20 @@ func Node() runtime.Keyed {
 						hctx.Send(runtime.Addr("Prng"), &raftv1.Draw{Epoch: uint64(epoch), LowMs: uint64(ELECTION_LOW), HighMs: uint64(ELECTION_HIGH)}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
 						hctx.Send(runtime.Addr("Node"), &raftv1.AppendReply{Term: uint64(term), From: me, Success: false, MatchIndex: uint64(0)}, runtime.WithIdentifiers(m.Leader))
 					}),
+					runtime.On(func(m *raftv1.AppendEntries, henv runtime.Envelope) bool {
+						n := len(m.Entries)
+						_ = n
+						return ((len(inflight) == 0) && ((n == 0) || (terms[(int(m.PrevLogIndex)+n)] == int(runtime.At(m.Entries, (n-1)).Term))))
+					}, func(hctx *runtime.Ctx, m *raftv1.AppendEntries, henv runtime.Envelope) {
+						n := len(m.Entries)
+						_ = n
+						leader = m.Leader
+						epoch += 1
+						hctx.Send(runtime.Addr("Prng"), &raftv1.Draw{Epoch: uint64(epoch), LowMs: uint64(ELECTION_LOW), HighMs: uint64(ELECTION_HIGH)}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
+						commitIndex = max(commitIndex, min(int(m.LeaderCommit), (int(m.PrevLogIndex)+n)))
+						hctx.Send(runtime.Addr("Node"), &raftv1.Advance{}, runtime.WithIdentifiers(me))
+						hctx.Send(runtime.Addr("Node"), &raftv1.AppendReply{Term: uint64(term), From: me, Success: true, MatchIndex: uint64((int(m.PrevLogIndex) + n))}, runtime.WithIdentifiers(m.Leader))
+					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.AppendEntries, henv runtime.Envelope) {
 						leader = m.Leader
 						epoch += 1
@@ -318,13 +360,16 @@ func Node() runtime.Keyed {
 							_ = i
 							es = append(es, &raftv1.LogEntry{Index: uint64(i), Term: uint64(terms[i]), Op: ops[i], Key: keys[i], Value: vals[i]})
 						}
+						inflight = append(inflight, len(terms))
 						hctx.Send(runtime.Addr("LogStore"), &raftv1.LogRecord{Term: uint64(term), Entries: es}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
 					}),
 					runtime.On(func(m *raftv1.LogStored, henv runtime.Envelope) bool { return (reply_to != "") }, func(hctx *runtime.Ctx, m *raftv1.LogStored, henv runtime.Envelope) {
+						inflight = runtime.Remove(inflight, runtime.At(inflight, 0))
 						hctx.Send(runtime.Addr("Node"), &raftv1.AppendReply{Term: uint64(term), From: me, Success: true, MatchIndex: uint64(reply_match)}, runtime.WithIdentifiers(reply_to))
 						reply_to = ""
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.LogStored, henv runtime.Envelope) {
+						inflight = runtime.Remove(inflight, runtime.At(inflight, 0))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.Advance, henv runtime.Envelope) {
 						for _, i := range runtime.Domain(terms) {

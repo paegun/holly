@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	raftv1 "github.com/paegun/holly/proto/raft/v1"
 	"github.com/paegun/holly/runtime"
 )
 
@@ -74,5 +75,29 @@ func TestR3CommandsAreReplicatedCommittedAndAnswered(t *testing.T) {
 	t.Logf("a command was redirected in %d of %d runs", redirected, runs)
 	if redirected == 0 {
 		t.Error("no command was redirected, so a non-leader was never asked")
+	}
+}
+
+// A follower writes its log when it changes, not on every heartbeat: over a run, far fewer writes
+// reach the store than AppendEntries reach the nodes.
+func TestR3FollowersWriteTheLogWhenItChangesNotOnEveryHeartbeat(t *testing.T) {
+	for _, sc := range replicationScenarios {
+		var writes, appends int
+		for seed := uint64(1); seed <= 20; seed++ {
+			c := sc.cfg
+			c.seed = seed
+			for _, d := range start(t, c).Trace {
+				switch d.Env.Payload.(type) {
+				case *raftv1.LogRecord:
+					writes++
+				case *raftv1.AppendEntries:
+					appends++
+				}
+			}
+		}
+		t.Logf("%s: %d writes for %d AppendEntries", sc.name, writes, appends)
+		if writes*4 > appends {
+			t.Errorf("%s: %d writes for %d AppendEntries: the log is written on heartbeats", sc.name, writes, appends)
+		}
 	}
 }

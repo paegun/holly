@@ -31,7 +31,7 @@ about the implementation.
 | R3, five nodes, 50 seeds | as above |
 | R3, a command was redirected | in 58 of 100 runs (the first node asked was not the leader) |
 | M2 (commit on one ack), three nodes, 50 runs | P4 silent in all 50, correctly: one peer and the leader are a majority of three |
-| M2, five nodes, 50 runs | P4 violated in 11 |
+| M2, five nodes, 50 runs | P4 violated in 5 (11 before R12 and R7, which changed the arithmetic and the number of messages) |
 | M1 (vote twice), 200 runs | P1 violated in 144 (153 before the log was added: the runs differ, as the node does) |
 
 Not built, and why: the mutants "skip the consistency check" and "accept an entry of an older term"
@@ -98,12 +98,21 @@ Building the entries to send is `es = []` and a loop that appends. There are no 
 body, so `es` is declared in `Init` like state, and it is reset before each use. It works, and a reader
 has to know it is scratch. It is also in the node's state where a crash would lose it, which is harmless.
 
-### R7. Persisting is a self-send, and every heartbeat writes [Awkward case, framework]
+### R7. Persisting is a self-send, and a heartbeat that changes nothing does not write [Awkward case, framework; fixed]
 Building the log record is needed after a follower appends, after a leader proposes and after it is
-elected, so it is a handler, and the three places send `Persist` to themselves (as E3 and E4). A follower
-persists on every `AppendEntries`, heartbeats included, so the store is written every 50 ms per follower
-with the same log. Avoiding that wants a conditional the language does not have, so it was not avoided.
-P3 and P4 see the writes and do not mind.
+elected, so it is a handler, and the three places send `Persist` to themselves (as E3 and E4).
+
+It first ran on every `AppendEntries`, heartbeats included, so each follower wrote its whole log every
+50 ms. A follower now has a handler, before the general one, for "nothing to write": the entries are none,
+or the last of them is already here with its term (if the last entry is here, so are the ones before it,
+by Log Matching). It answers at once, but only when no write is in flight (`#inflight = 0`). With one in
+flight, the log it is asked about may not be stored yet, so it takes the general path and replies when the
+store acknowledges (R12). Without a conditional statement, the rule is the handler's guard.
+Over 20 seeds of R3 the store received 420 writes (three nodes) and 700 (five nodes), against 3096 and
+6189 `AppendEntries`, and a test holds the writes to a quarter of them. The writes left are the
+leader's, and the appends and truncations. The runs changed with the node (M2 is now caught in 5 of 50
+five-node runs, and the split-vote runs split in 29 and 15 of 100), as any change to the
+number of messages changes the order the chooser sees.
 
 ### R8. Client results are bookkeeping in the leader [Established, application]
 The leader keeps `waiting[index] = m.next` and answers the client when the state machine has applied the
@@ -123,12 +132,37 @@ without the check) needs divergent logs, so it waits for the faults.
 
 P4 says an entry applied anywhere was in a majority of *stores* first. That is what "committed" means to a
 reader of the line, and it needed no change to the node. It is "was ever held", not "is held", which is
-sound while nothing is lost and is refined in leg 5. A leader counts itself as a holder when it
-commits, not when its own write is acknowledged; P4 would have said so if a schedule made that matter,
-and none of 100 seeds did. It is the one place the leader does not persist before it counts.
+sound while nothing is lost and is refined in leg 5. The leader counted itself as a holder when it proposed, not when its own write was
+acknowledged (see R12, which fixed it).
 
 ### R11. The harness needed a client, and it is the environment [Established, application]
 A run with commands has a Go actor, `Client`, that asks, follows a redirect and asks again. The
 oracle for its results is a key-value map over the same commands, which is the specification of the
 state machine and not a re-implementation of Raft. The client starts when half the run has passed, so
 that a leader exists and the first node is not always it.
+
+### R12. The leader counted itself before its own write was acknowledged [Established, application; fixed]
+The open item left by R10. The leader added itself to the count with `+ 2`, so an entry was committed
+on a majority that included a write the leader had not yet had acknowledged. Raft's rule is that a
+leader's own log counts only once persisted. Now the leader is in `acked[i]` like a peer, added when
+its own `LogStored` arrives, and commit is `#acked[i] + #acked[i] > CLUSTER_SIZE`, with no "plus the
+leader". The commit loop moved to a self-sent `Tally` that both a peer's reply and the leader's own
+acknowledgement send.
+
+Two things came with it:
+- An acknowledgement carries only the key (R1), so it cannot say which write it answers. The node
+  keeps `inflight`, the last index of each write sent, and takes an acknowledgement as of the oldest, on
+  the assumption that a store answers one sender's writes in order. That is the runtime's ordering
+  between a pair of actors, and it is now an assumption the protocol relies on.
+- The `acked` sets were lists: `acked[i] += m.from` on a map entry is a list that is appended to (R3), so
+  a reply handled twice counted a peer twice. They are now sets by `\/=`. No run showed the double
+  count, because the reply loop only counts indices from the peer's next index, but a duplicated
+  reply under leg 6's faults could have.
+
+**Not demonstrated.** A mutant that counts the leader early (an `acked[idx] \/= me` at the proposal) was
+written and dropped: P4 caught it in 0 of 200 runs. Without a crash the write is done long before
+any peer's acknowledgement can come back, so the early count is unobservable from the line, with
+this tap or any other. It needs a leader that fails between proposing and its write being stored,
+which is leg 5. The fix is in on the rule's authority and on the code reading right, not on a
+failing mutant; the mutant goes back with the crash scenario. Also, M2's patch changed with the
+arithmetic (`#acked[i] > 1`: the leader and one peer), and it still takes five nodes to show.
