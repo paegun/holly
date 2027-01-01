@@ -76,13 +76,13 @@ type actor struct {
 	pos       pos
 }
 
-// storeDecl is a Store: `value Msg`, and optionally `get`, `missing`, `delete`, `deleted`,
+// storeDecl is a Store: `value Msg`, and optionally `get`, `missing`, `delete`, `deleted`, `stored`,
 // `scan` and `done` messages, and `index Name on field`.
 type storeDecl struct {
-	value                                  string
-	get, missing, del, deleted, scan, done string
-	indexes                                []storeIndex
-	pos                                    pos
+	value                                          string
+	get, missing, del, deleted, stored, scan, done string
+	indexes                                        []storeIndex
+	pos                                            pos
 }
 
 type storeIndex struct {

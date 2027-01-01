@@ -24,12 +24,24 @@ message VoteReply {
   bool granted = 3;
 }
 
-// Without entries it is the heartbeat. Leg 4 adds entries and the commit index.
+// One entry of the log. The command is a set or a get of the key-value map; "noop" is the entry a
+// leader appends when it is elected, so that an earlier term's entries can be committed.
+message LogEntry {
+  uint64 index = 1;
+  uint64 term = 2;
+  string op = 3;
+  string key = 4;
+  string value = 5;
+}
+
+// Without entries it is the heartbeat.
 message AppendEntries {
   uint64 term = 1;
   string leader = 2;
   uint64 prev_log_index = 3;
   uint64 prev_log_term = 4;
+  repeated LogEntry entries = 5;
+  uint64 leader_commit = 6;
 }
 
 message AppendReply {
@@ -60,3 +72,57 @@ message Drawn {
   uint64 epoch = 1;
   uint64 ms = 2;
 }
+
+// Node -> its log store. The value the store keeps, by node id: the node's whole log as of the
+// write, and its term. A store has no append, so a write is the log as it now is.
+message LogRecord {
+  uint64 term = 1;
+  repeated LogEntry entries = 2;
+}
+
+message GetLog {}
+
+message LogMissing {}
+
+// The store's answer to a write that asked for one.
+message LogStored {}
+
+// Client <-> Node. The reply goes to next.
+message Propose {
+  string op = 1; // set, or get
+  string key = 2;
+  string value = 3;
+}
+
+// A node that is not the leader says who it takes to be, or "" if it does not know.
+message Redirect {
+  string leader = 1;
+}
+
+message Result {
+  uint64 index = 1;
+  bool found = 2;
+  string value = 3;
+}
+
+// Node -> StateMachine, for each committed entry in order; the identifier is the node id.
+message Apply {
+  uint64 index = 1;
+  uint64 term = 2;
+  string op = 3;
+  string key = 4;
+  string value = 5;
+}
+
+// StateMachine -> Node, after an Apply.
+message Applied {
+  uint64 index = 1;
+  bool found = 2;
+  string value = 3;
+}
+
+// Node to itself: commit what a majority holds, then apply what is committed.
+message Advance {}
+
+// Node to itself: the log is written to the log store, as it now is.
+message Persist {}

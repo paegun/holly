@@ -74,6 +74,8 @@ type StoreIndex struct {
 // messages, each a template for the type:
 //
 //	Get      identifier: the key, next: where to reply. Replies Value, or Missing.
+//	Put      identifier: the key, and the Value as the payload. If it has next, Stored is sent
+//	         there once the value is in the backend, so a sender can tell a write was made.
 //	Delete   identifier: the key. If it has next, Deleted is sent there once the key is
 //	         gone (also when it was not there), so a sender can tell a delete was done.
 //	Scan     fields index, from, to (strings) and limit (an integer), next: where to
@@ -86,7 +88,7 @@ type StoreIndex struct {
 type StoreSpec struct {
 	Value                      proto.Message
 	Get, Missing, Delete, Scan proto.Message
-	Deleted, Done              proto.Message
+	Deleted, Done, Stored      proto.Message
 	Indexes                    []StoreIndex
 }
 
@@ -195,6 +197,9 @@ func newStore(spec StoreSpec, b Backend) Actor {
 		b.Put(primary+key, raw)
 		for _, e := range fresh {
 			b.Put(e, nil)
+		}
+		if env.Next != "" && spec.Stored != nil {
+			c.Send(env.Next, proto.Clone(spec.Stored), WithIdentifiers(key))
 		}
 	}
 	get := func(c *Ctx, env Envelope) {

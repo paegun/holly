@@ -150,3 +150,27 @@ func TestStoreCrashKeepsItsRecordsAndLeavesAFailedPutUnapplied(t *testing.T) {
 		t.Errorf("got %v, want %v: the store should have come back with its records", *got, want)
 	}
 }
+
+func TestStoreAnswersAPutOnlyWhenTheSenderAsksWhereToReplyAndAfterTheWrite(t *testing.T) {
+	sim := NewSim(nil)
+	if err := sim.Sys.Spawn("Conns", Store(StoreSpec{Value: &ircv1.ConnRecord{}, Get: &ircv1.GetConn{}, Missing: &ircv1.ConnMissing{}, Stored: &ircv1.NickClaimed{}})); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := sim.Sys.Spawn("Probe", Actor{Handlers: []Handler{
+		On(nil, func(c *Ctx, m *ircv1.NickClaimed, env Envelope) {
+			// The write is done by the time the sender is told of it.
+			c.Send("Conns", &ircv1.GetConn{}, WithIdentifiers(env.ID()), WithNext("Probe"))
+			got = append(got, "stored "+env.ID())
+		}),
+		On(nil, func(c *Ctx, m *ircv1.ConnRecord, env Envelope) { got = append(got, env.ID()+"="+m.Nick) }),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	tell(sim, "Conns", "c1", &ircv1.ConnRecord{Nick: "ann"})
+	sim.Sys.Send(Envelope{Receiver: "Conns", Identifiers: []string{"c2"}, Next: "Probe", Payload: &ircv1.ConnRecord{Nick: "bob"}})
+	sim.RunUntilIdle()
+	if want := []string{"stored c2", "c2=bob"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

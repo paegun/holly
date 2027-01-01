@@ -2,4 +2,4 @@
 // are written in holly and compiled.
 package raft
 
-//go:generate go run ../../compiler/cmd/hollyc -d . holly/node.holly holly/properties.holly
+//go:generate go run ../../compiler/cmd/hollyc -d . holly/node.holly holly/storage.holly holly/properties.holly

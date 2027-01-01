@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/paegun/holly/examples/raft/mutants/commitonack"
 	"github.com/paegun/holly/examples/raft/mutants/votetwice"
 	"github.com/paegun/holly/runtime"
 )
@@ -70,5 +71,21 @@ func TestM1P1CatchesEveryRunWithTwoLeadersInATerm(t *testing.T) {
 	t.Logf("two leaders in one term in %d of 100 runs, all caught", two)
 	if two == 0 {
 		t.Fatal("no run had two leaders, so nothing was cross-checked")
+	}
+}
+
+// M2: a leader that commits an entry when one peer holds it, not a majority, commits on two of
+// five nodes. In three nodes one peer is a majority, so only the five-node cluster shows it, and
+// P4 sees an Apply before enough stores hold the entry.
+func TestM2CommitOnAckIsCaughtByP4InFiveNodes(t *testing.T) {
+	three, five := []scenario{replicationScenarios[0]}, []scenario{replicationScenarios[1]}
+	n3, runs3 := caught(t, 50, commitonack.Node, three, commitNeedsAMajority)
+	n5, runs5 := caught(t, 50, commitonack.Node, five, commitNeedsAMajority)
+	t.Logf("M2 commitonack: P4 caught it in %d of %d three-node runs and %d of %d five-node runs", n3, runs3, n5, runs5)
+	if n3 != 0 {
+		t.Errorf("P4 reported a majority violation in %d three-node runs, where one peer is a majority", n3)
+	}
+	if n5 == 0 {
+		t.Fatal("P4 did not catch a leader that commits on one peer's ack")
 	}
 }

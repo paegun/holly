@@ -75,3 +75,125 @@ func ElectionSafetyWith(henv runtime.Env) runtime.Property {
 // ElectionSafety is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
 // deliveries of the run (runtime.Check).
 func ElectionSafety() runtime.Property { return ElectionSafetyWith(nil) }
+
+// StateMachineSafety is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func StateMachineSafety() runtime.Property {
+	var (
+		applied map[int]string
+	)
+	{
+		henv := runtime.Env{}
+		_ = henv
+		applied = map[int]string{}
+	}
+	return runtime.Property{
+		Name:    "StateMachineSafety",
+		Watches: []runtime.Addr{"StateMachine"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("StateMachine", func(m *raftv1.Apply, henv runtime.Envelope) bool {
+				entry := ((((((show(int(m.Term)) + "|") + m.Op) + "|") + m.Key) + "|") + m.Value)
+				_ = entry
+				return ((applied[int(m.Index)] != "") && (applied[int(m.Index)] != entry))
+			}, func(hreport *runtime.Report, m *raftv1.Apply, henv runtime.Envelope) {
+				entry := ((((((show(int(m.Term)) + "|") + m.Op) + "|") + m.Key) + "|") + m.Value)
+				_ = entry
+				hreport.Violated(((((("index " + show(int(m.Index))) + " was applied as ") + applied[int(m.Index)]) + " and as ") + entry))
+			}),
+			runtime.Seen("StateMachine", nil, func(hreport *runtime.Report, m *raftv1.Apply, henv runtime.Envelope) {
+				entry := ((((((show(int(m.Term)) + "|") + m.Op) + "|") + m.Key) + "|") + m.Value)
+				_ = entry
+				applied[int(m.Index)] = entry
+			}),
+		},
+		End:  []runtime.Ended{},
+		Left: []runtime.Saw{},
+	}
+}
+
+// LogMatching is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func LogMatching() runtime.Property {
+	var (
+		prefix map[string]map[string]struct{}
+		chain  string
+	)
+	{
+		henv := runtime.Env{}
+		_ = henv
+		prefix = map[string]map[string]struct{}{}
+		chain = ""
+	}
+	return runtime.Property{
+		Name:    "LogMatching",
+		Watches: []runtime.Addr{"LogStore"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("LogStore", nil, func(hreport *runtime.Report, m *raftv1.LogRecord, henv runtime.Envelope) {
+				chain = ""
+				for _, e := range m.Entries {
+					_ = e
+					chain = ((((((((chain + "/") + show(int(e.Term))) + ":") + e.Op) + ":") + e.Key) + ":") + e.Value)
+					if prefix[((show(int(e.Index))+"|")+show(int(e.Term)))] == nil {
+						prefix[((show(int(e.Index)) + "|") + show(int(e.Term)))] = map[string]struct{}{}
+					}
+					prefix[((show(int(e.Index)) + "|") + show(int(e.Term)))][chain] = struct{}{}
+				}
+				for _, e := range m.Entries {
+					_ = e
+					if !(len(prefix[((show(int(e.Index))+"|")+show(int(e.Term)))]) > 1) {
+						continue
+					}
+					hreport.Violated(((("two logs differ up to index " + show(int(e.Index))) + " of term ") + show(int(e.Term))))
+				}
+			}),
+		},
+		End:  []runtime.Ended{},
+		Left: []runtime.Saw{},
+	}
+}
+
+// CommitNeedsAMajorityWith is CommitNeedsAMajority made with the settings it reads (`env` in its Init); the ones not given take
+// the defaults in the holly source.
+func CommitNeedsAMajorityWith(henv runtime.Env) runtime.Property {
+	var (
+		CLUSTER_SIZE int
+		held         map[string][]string
+	)
+	{
+		CLUSTER_SIZE = runtime.EnvInt(henv, "CLUSTER_SIZE", 3)
+		held = map[string][]string{}
+	}
+	return runtime.Property{
+		Name:    "CommitNeedsAMajority",
+		Watches: []runtime.Addr{"LogStore", "StateMachine"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("LogStore", nil, func(hreport *runtime.Report, m *raftv1.LogRecord, henv runtime.Envelope) {
+				for _, e := range m.Entries {
+					_ = e
+					held[((show(int(e.Index)) + "|") + show(int(e.Term)))] = append(held[((show(int(e.Index))+"|")+show(int(e.Term)))], henv.ID())
+				}
+			}),
+			runtime.Seen("StateMachine", func(m *raftv1.Apply, henv runtime.Envelope) bool {
+				key := ((show(int(m.Index)) + "|") + show(int(m.Term)))
+				_ = key
+				have := len(held[key])
+				_ = have
+				return ((have + have) <= CLUSTER_SIZE)
+			}, func(hreport *runtime.Report, m *raftv1.Apply, henv runtime.Envelope) {
+				key := ((show(int(m.Index)) + "|") + show(int(m.Term)))
+				_ = key
+				have := len(held[key])
+				_ = have
+				hreport.Violated((((((((("index " + show(int(m.Index))) + " of term ") + show(int(m.Term))) + " was applied with ") + show(have)) + " of ") + show(CLUSTER_SIZE)) + " nodes holding it"))
+			}),
+			runtime.Seen("StateMachine", nil, func(hreport *runtime.Report, m *raftv1.Apply, henv runtime.Envelope) {
+			}),
+		},
+		End:  []runtime.Ended{},
+		Left: []runtime.Saw{},
+	}
+}
+
+// CommitNeedsAMajority is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func CommitNeedsAMajority() runtime.Property { return CommitNeedsAMajorityWith(nil) }

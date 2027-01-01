@@ -1,0 +1,41 @@
+package raft
+messages raft.v1
+
+// The LogStore keeps each node's log as of its last write, by node id. It is what a reader of the
+// cluster sees of what is kept: a node's reply to a leader comes after its write is stored.
+actor LogStore : Store {
+    value LogRecord
+    get GetLog
+    missing LogMissing
+    stored LogStored
+}
+
+// The StateMachine is the small key-value map the cluster replicates, one instance per node id. It
+// is given each committed entry in order; it answers with what the entry gave, so that the leader
+// can tell the client that proposed it.
+actor StateMachine : Statem {
+    uses Node
+
+    initial Up
+
+    (_ : Init) {
+        kv = #[]
+    }
+
+    (m : Boot) creates {
+    }
+
+    state Up {
+        (m : Apply) when m.op = "set" {
+            kv[m.key] = m.value
+            Node ! Applied{ id: m.id, index: m.index, found: true, value: m.value }
+        }
+        (m : Apply) when m.op = "get" and m.key \in kv {
+            Node ! Applied{ id: m.id, index: m.index, found: true, value: kv[m.key] }
+        }
+        // A get of a key that is not there, and the no-op of a new leader.
+        (m : Apply) {
+            Node ! Applied{ id: m.id, index: m.index, found: false, value: "" }
+        }
+    }
+}

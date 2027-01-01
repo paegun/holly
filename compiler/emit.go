@@ -136,6 +136,9 @@ func (e *emitter) expr(x expr) string {
 		return e.goType(e.ck.types[x]) + "{}"
 	case *binaryExpr:
 		return e.binary(x)
+	case *msgLit:
+		lit, _ := e.msgLit(x)
+		return lit
 	}
 	panic(fmt.Sprintf("compiler: cannot emit %T here", x))
 }
@@ -306,6 +309,10 @@ func (e *emitter) assign(s *assignStmt) {
 	case "=":
 		e.p("%s = %s\n", lhs, rhs)
 	case `\/=`:
+		if _, ok := s.lhs.(*indexExpr); ok {
+			// The set of a map entry is there from its first element.
+			e.p("if %s == nil {\n%s = %s{}\n}\n", lhs, lhs, e.goType(e.ck.types[s.lhs]))
+		}
 		e.p("%s[%s] = struct{}{}\n", lhs, rhs)
 	case "-=":
 		if e.ck.types[s.lhs].find().k == kList {
@@ -374,7 +381,7 @@ func (e *emitter) store(a *actor) {
 	e.p("// %s is compiled from %s. It keeps %s by string key; its storage is memory unless given a backend.\n", fn, e.src, s.value)
 	e.p("func %s(opts ...runtime.StoreOption) runtime.Actor {\nstore := runtime.Store(runtime.StoreSpec{\n", fn)
 	e.p("Value: &%s{},\n", e.msgType(s.value))
-	for _, f := range []struct{ field, msg string }{{"Get", s.get}, {"Missing", s.missing}, {"Delete", s.del}, {"Deleted", s.deleted}, {"Scan", s.scan}, {"Done", s.done}} {
+	for _, f := range []struct{ field, msg string }{{"Get", s.get}, {"Missing", s.missing}, {"Delete", s.del}, {"Deleted", s.deleted}, {"Stored", s.stored}, {"Scan", s.scan}, {"Done", s.done}} {
 		if f.msg != "" {
 			e.p("%s: &%s{},\n", f.field, e.msgType(f.msg))
 		}

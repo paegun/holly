@@ -728,6 +728,7 @@ func TestStoreRejections(t *testing.T) {
 		{"no value", "get GetConn\n missing ConnMissing", "needs `value Msg`"},
 		{"get without missing", "value ConnRecord\n get GetConn", "`get` and `missing` go together"},
 		{"scan without done", "value ConnRecord\n scan ScanConn", "`scan` and `done` go together"},
+		{"stored is not a message", "value ConnRecord\n stored NoSuchMessage", "not a message"},
 		{"deleted without delete", "value ConnRecord\n deleted ConnDeleted", "answers a `delete`"},
 		{"unknown message", "value Nope", "not a message"},
 		{"one message in two roles", "value ConnRecord\n delete ConnRecord", "are both ConnRecord"},
@@ -1110,5 +1111,59 @@ func TestCompilePropertyThatReadsEnvIsMadeWithIt(t *testing.T) {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+const raftHeader = "package p\nmessages raft.v1\n"
+
+func TestCompileListOfMessagesIsBuiltFromLiteralsAndReadBack(t *testing.T) {
+	src := raftHeader + `
+actor A {
+    (_ : Init) { es = []; total = 0 }
+    (m : Propose) {
+        es = []
+        es += LogEntry{ index: 1, term: 2, op: m.op }
+        m.next ! AppendEntries{ id: "n1", term: 1, entries: es }
+    }
+    (m : AppendEntries) {
+        e \in m.entries when e.term = 2 { total += e.index }
+    }
+}`
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"es = append(es, &raftv1.LogEntry{Index: uint64(1), Term: uint64(2), Op: m.Op})", "Entries: es"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCompileMessageUsedAsAValueHasNoEnvelope(t *testing.T) {
+	src := raftHeader + "actor A {\n(_ : Init) { es = [] }\n(m : Propose) { es += LogEntry{ id: \"x\", index: 1 } }\n}"
+	if _, err := Compile("a.holly", src); err == nil || !strings.Contains(err.Error(), "envelope") {
+		t.Errorf("got %v, want an error that id is an envelope field", err)
+	}
+}
+
+func TestCompileUnionOnAMapEntryMakesTheSetAndTypesIt(t *testing.T) {
+	src := header + "actor A {\n(_ : Init) { seen = #[] }\n(m : CmdNick) { seen[m.nick] \\/= m.id }\n}"
+	out, err := Compile("a.holly", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "if seen[m.Nick] == nil {"; !strings.Contains(string(out), want) {
+		t.Errorf("output lacks %q:\n%s", want, out)
+	}
+}
+
+func TestCompileStoreStoredAcknowledgesAPut(t *testing.T) {
+	out, err := Compile("a.holly", header+"actor Conns : Store {\nvalue ConnRecord\nstored ConnDeleted\n}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Stored: &ircv1.ConnDeleted{}"; !strings.Contains(string(out), want) {
+		t.Errorf("output lacks %q:\n%s", want, out)
 	}
 }

@@ -36,3 +36,68 @@ actor ElectionSafety : Property {
         granted[key] += m.from
     }
 }
+
+// P2, State Machine Safety: no two nodes apply different commands at the same index. What a node
+// applies is the Apply it sends its state machine, so the property is what the state machines are
+// given, whichever node they are.
+actor StateMachineSafety : Property {
+    uses StateMachine
+
+    (_ : Init) {
+        applied = #[] // index to the entry applied at it, "term|op|key|value"
+    }
+
+    (m : Apply) at StateMachine with entry = show(m.term) + "|" + m.op + "|" + m.key + "|" + m.value when applied[m.index] != "" and applied[m.index] != entry {
+        violated "index " + show(m.index) + " was applied as " + applied[m.index] + " and as " + entry
+    }
+    (m : Apply) at StateMachine with entry = show(m.term) + "|" + m.op + "|" + m.key + "|" + m.value {
+        applied[m.index] = entry
+    }
+}
+
+// P3, Log Matching: if two logs have an entry with the same index and term, the logs are the
+// same up to that index. The logs are what the nodes write to the LogStore. Each entry's prefix
+// of the log is taken as a string, and an (index, term) that has more than one is a violation.
+actor LogMatching : Property {
+    uses LogStore
+
+    (_ : Init) {
+        prefix = #[] // "index|term" to the prefixes of the logs that have that entry
+        chain = ""
+    }
+
+    (m : LogRecord) at LogStore {
+        chain = ""
+        e \in m.entries {
+            chain = chain + "/" + show(e.term) + ":" + e.op + ":" + e.key + ":" + e.value
+            prefix[show(e.index) + "|" + show(e.term)] \/= chain
+        }
+        e \in m.entries when #prefix[show(e.index) + "|" + show(e.term)] > 1 {
+            violated "two logs differ up to index " + show(e.index) + " of term " + show(e.term)
+        }
+    }
+}
+
+// P4, Commit Needs a Majority: an entry is applied only when a majority of the nodes have it in
+// their store. A node is said to have an entry from the write that first held it; the cluster
+// size is the scenario's, CLUSTER_SIZE.
+actor CommitNeedsAMajority : Property {
+    uses LogStore
+    uses StateMachine
+
+    (env : Init) {
+        env CLUSTER_SIZE int = 3
+        held = #[] // "index|term" to the nodes whose log store has held that entry
+    }
+
+    (m : LogRecord) at LogStore {
+        e \in m.entries {
+            held[show(e.index) + "|" + show(e.term)] += m.id
+        }
+    }
+    (m : Apply) at StateMachine with key = show(m.index) + "|" + show(m.term) with have = #held[key] when have + have <= CLUSTER_SIZE {
+        violated "index " + show(m.index) + " of term " + show(m.term) + " was applied with " + show(have) + " of " + show(CLUSTER_SIZE) + " nodes holding it"
+    }
+    (m : Apply) at StateMachine {
+    }
+}

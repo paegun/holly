@@ -187,10 +187,13 @@ func (c *checker) fieldType(p pos, msg, name string, fd protoreflect.FieldDescri
 		c.fail(p, "field %s.%s is a map, which is not supported yet", msg, name)
 	}
 	if fd.IsList() {
-		if fd.Kind() != protoreflect.StringKind {
-			c.fail(p, "field %s.%s is a repeated %s, and only repeated string is supported yet", msg, name, fd.Kind())
+		switch fd.Kind() {
+		case protoreflect.StringKind:
+			return &typ{k: kList, a: tString}
+		case protoreflect.MessageKind:
+			return &typ{k: kList, a: &typ{k: kMsg, name: string(fd.Message().Name())}}
 		}
-		return &typ{k: kList, a: tString}
+		c.fail(p, "field %s.%s is a repeated %s, and only repeated string and repeated message are supported yet", msg, name, fd.Kind())
 	}
 	switch fd.Kind() {
 	case protoreflect.StringKind:
@@ -300,6 +303,12 @@ func (c *checker) expr(e expr) *typ {
 	case *binaryExpr:
 		return c.record(e, c.binary(e))
 	case *msgLit:
+		// A message as a value, such as an entry to put in a list, is not sent: it has no envelope.
+		for _, f := range e.fields {
+			if f.name == "id" || f.name == "next" || f.name == "failed" {
+				c.fail(f.p, "%s is an envelope field, and a message used as a value has no envelope", f.name)
+			}
+		}
 		c.msgLit(e)
 		return c.record(e, &typ{k: kMsg, name: e.name})
 	}
@@ -682,6 +691,11 @@ func (c *checker) assign(s *assignStmt) {
 		c.unify(s.p, lt, rt, "assignment")
 	case `\/=`:
 		l := lt.find()
+		if l.k == kVar {
+			// A map entry that nothing has used yet is a set of what is added to it.
+			c.unify(s.p, l, &typ{k: kSet, a: rt}, "set union")
+			l = lt.find()
+		}
 		if l.k != kSet {
 			c.fail(s.p, `\/= needs a set, found %s`, l)
 		}
@@ -1010,7 +1024,7 @@ func store(fname string, a *actor, pp *protoPkg) {
 		fail(a.pos, "Store %s: `scan` and `done` go together, since a scan ends with done", a.name)
 	}
 	seen := map[string]string{}
-	for role, m := range map[string]string{"value": s.value, "get": s.get, "missing": s.missing, "delete": s.del, "deleted": s.deleted, "scan": s.scan, "done": s.done} {
+	for role, m := range map[string]string{"value": s.value, "get": s.get, "missing": s.missing, "delete": s.del, "deleted": s.deleted, "stored": s.stored, "scan": s.scan, "done": s.done} {
 		if m == "" {
 			continue
 		}

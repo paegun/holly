@@ -148,7 +148,7 @@ Open: starvation if timeouts are continuously due.
 | crash | A handler (or `Init`) that panics. The actor stops as if by `stop`; the message it was handling is gone, and what it sent before stays sent. There is no restart (except for a `Stateless` actor, which starts again in place) and no notice to anyone (except `fails`); the runtime records it (`System.Crashes()`). A keyed instance is made again by the next creating message. |
 | monitor | `monitor Target(key) { ! Notice{...} }`: when the target ends, by `stop` or a crash, the runtime delivers the notice to the monitoring actor. One-way, no hierarchy, no restart; it ends with its watcher. A target that does not exist notifies at once. What the target sent before it ended arrives before the notice. |
 | supervisor | An actor of archetype `Supervisor`: `starts Msg`, `entry Child`, and `child X stop: A crash: B` with A and B one of `ignore`, `stop_all`, `restart N`. One instance per key; it starts all its children or none, monitors them, and applies the policy of the child's end. `abort Target Msg` sends Msg to Target (identifier: the key) when a crash ends the ensemble, for cleanup the crashed child could not do, such as closing a socket. Children are never created by a message. Its address aliases its entry child. No links, no process model. |
-| store | An actor of archetype `Store`: `value M`, `get G missing X`, `delete D` (optionally `deleted A`, sent to the delete's `next`), `scan S done E` and `index NAME on FIELD`, with no handlers. The runtime keeps typed values by key (the single identifier) in a `Backend`; it is reached only by messages, with no pattern or query matching. |
+| store | An actor of archetype `Store`: `value M`, `get G missing X`, `stored S` (optional: sent to a put's `next` once the value is in the backend, so a sender can wait for its write), `delete D` (optionally `deleted A`, sent to the delete's `next`), `scan S done E` and `index NAME on FIELD`, with no handlers. The runtime keeps typed values by key (the single identifier) in a `Backend`; it is reached only by messages, with no pattern or query matching. |
 | index | `index NAME on FIELD` on a store: entries kept in step with each Put and Delete, so `scan` over `index`/`from`/`to` is a range scan in index order. Fields are string or repeated string. |
 | backend | The `runtime.Backend` interface (`Get`/`Put`/`Delete`/`Scan`) a store keeps its keys in; `WithBackend` chooses it. In-memory today, Pebble planned. |
 | `failed: Msg{...}` | A field of a send, like `next`: the notice the sender wants if the runtime loses that message (the receiver crashes with it handled or queued, or there is no such actor). The runtime sends it to the sender, with the lost message's identifiers and no reason. The sender must handle it; it sets no `id`, `next` or `failed`. `next` is for the answer, `failed` for what could not be answered. A write to a store is a send, so it sets `failed` like any other. |
@@ -263,6 +263,9 @@ the Go caller supplies only overrides.
 
 - Lists: `[a, b]`, `L += e` (append), `L -= e` (first match), `#L`, `e \in L`, and the loop
   `x \in L { ... }`.
+- A `repeated` message field is a list of that message: read in a loop (`e \in m.entries`, `e.index`,
+  `#m.entries`) and built from message literals used as values (`es += LogEntry{ index: i, term: t }`).
+  A literal used as a value is not sent, so it has no `id`, `next` or `failed`.
 - **Enumeration order is a design requirement.** Replay must be deterministic, so iterating
   a set or map directly is rejected. `domain(x)` is the deterministic enumerator, as TLA+
   has `DOMAIN` for the keys of a function: it is the elements of a set or the keys of a map
@@ -280,7 +283,7 @@ the Go caller supplies only overrides.
 | `M = #[]` | Empty map. **[inferred]** (`#` is also cardinality below.) |
 | `e \in S` / `k \in M` | Membership (for a map, key membership). |
 | `e \notin S` | Non-membership. **[inferred]** |
-| `S \/= e` | Union / append `e` into `S`. |
+| `S \/= e` | Union / append `e` into `S`. `S` may be a map entry (`M[k] \/= e`): the set is made on the first element and takes its type from it. (`M[k] += e` on an unused entry is a list.) |
 | `S -= e` / `M -= k` | Removal of an element / key. |
 | `n -= e` | Decrement an int (pairs with `n += e`). |
 | `S /\= e` | In-place intersection (valid, not used for removal). |

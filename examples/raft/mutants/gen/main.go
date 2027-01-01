@@ -31,6 +31,13 @@ var mutants = []mutant{
 			{"(m : RequestVote) when voted = \"\" or voted = m.candidate {", "(m : RequestVote) when voted = \"\" or voted != \"\" {"},
 		},
 	},
+	{
+		name: "commitonack",
+		doc:  "commits an entry as soon as one peer holds it, not when a majority does",
+		patches: [][2]string{
+			{"#acked[i] + #acked[i] + 2 > CLUSTER_SIZE", "#acked[i] > 0"},
+		},
+	},
 }
 
 const externs = `package %s
@@ -45,6 +52,20 @@ func peers(self string, n int) []string {
 		}
 	}
 	return out
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 `
 

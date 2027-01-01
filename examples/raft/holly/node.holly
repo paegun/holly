@@ -3,14 +3,24 @@ messages raft.v1
 
 extern actor Prng
 extern peers(string, int) strings
+extern min(int, int) int
+extern max(int, int) int
+extern actor LogStore
+extern actor StateMachine
 
-// Node is one member of a Raft cluster, one instance per node id. This is the election half:
-// the role, the term, the vote and the heartbeat. A message from a later term makes the node a
-// follower of it, and one from an earlier term is answered with the current term and changes
-// nothing, so a stale message is inert.
+// Node is one member of a Raft cluster, one instance per node id: the role, the term, the vote,
+// the heartbeat, and the log. A message from a later term makes the node a follower of it, and
+// one from an earlier term is answered with the current term and changes nothing, so a stale
+// message is inert.
+//
+// The log is four maps from an index (from 1) to the entry's term, operation, key and value, and
+// is written whole to the LogStore on each change, so that a reader of the store sees it. The
+// state machine is the StateMachine, given the committed entries in order.
 actor Node : Statem {
     uses Node
     uses Prng
+    uses LogStore
+    uses StateMachine
 
     initial Follower
 
@@ -24,12 +34,26 @@ actor Node : Statem {
         epoch = 0    // which election wait is the current one
         votes = {}   // nodes that granted this node's vote in term
         me = ""
+        leader = ""  // who this node takes to lead the current term, or ""
+        terms = #[]  // the log: index to the term of the entry
+        ops = #[]    // index to its operation: set, get, or noop
+        keys = #[]   // index to its key
+        vals = #[]   // index to its value
+        commitIndex = 0
+        lastApplied = 0
+        nextIndex = #[] // leader: peer to the index of the next entry to send it
+        acked = #[]     // leader: index to the peers known to hold the entry
+        waiting = #[]   // leader: index to the client awaiting the result of the entry
+        reply_to = ""   // follower: who is owed an AppendReply once the log is written
+        reply_match = 0
+        es = []         // the entries to send or to store, as they are built
     }
 
     (m : Boot) creates {
         me = m.id
         epoch += 1
         Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+        StateMachine ! Boot{ id: me }
     }
 
     // A later term: this node is a follower in it, with no vote cast, and handles the message again.
@@ -48,7 +72,7 @@ actor Node : Statem {
         term = m.term
         voted = ""
         goto Follower
-        ! AppendEntries{ id: me, term: m.term, leader: m.leader, prev_log_index: m.prev_log_index, prev_log_term: m.prev_log_term }
+        ! AppendEntries{ id: me, term: m.term, leader: m.leader, prev_log_index: m.prev_log_index, prev_log_term: m.prev_log_term, entries: m.entries, leader_commit: m.leader_commit }
     }
     (m : AppendReply) when m.term > term {
         term = m.term
@@ -70,7 +94,13 @@ actor Node : Statem {
     (m : HeartbeatDue) when m.term != term {
     }
 
-    // Votes: one per term, for the first candidate asking (the log check comes with the log).
+    // A candidate whose log is not as up to date as this one's is refused: its last entry is of an
+    // earlier term, or of the same term and the log is shorter.
+    (m : RequestVote) with last = terms[#terms] when m.last_log_term < last or (m.last_log_term = last and m.last_log_index < #terms) {
+        Node ! VoteReply{ id: m.candidate, term: term, from: me, granted: false }
+    }
+
+    // Votes: one per term, for the first candidate asking.
     (m : RequestVote) when voted = "" or voted = m.candidate {
         voted = m.candidate
         epoch += 1
@@ -81,11 +111,75 @@ actor Node : Statem {
         Node ! VoteReply{ id: m.candidate, term: term, from: me, granted: false }
     }
 
-    // The leader of the term is heard: the election wait starts again.
-    (m : AppendEntries) {
+    // The leader of the term is heard: the election wait starts again. An entry that is not
+    // followed by the one the leader says precedes it is refused, and the leader tries earlier.
+    (m : AppendEntries) when terms[m.prev_log_index] != m.prev_log_term {
+        leader = m.leader
         epoch += 1
         Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
-        Node ! AppendReply{ id: m.leader, term: term, from: me, success: true, match_index: 0 }
+        Node ! AppendReply{ id: m.leader, term: term, from: me, success: false, match_index: 0 }
+    }
+    // Otherwise the entries replace any that conflict with them (same index, other term) and
+    // everything after, and are appended if not there. What the leader has committed, as far as
+    // this log goes, is committed. The reply waits for the log to be written.
+    (m : AppendEntries) {
+        leader = m.leader
+        epoch += 1
+        Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+        e \in m.entries when terms[e.index] != 0 and terms[e.index] != e.term {
+            i \in domain(terms) when i >= e.index {
+                terms -= i
+                ops -= i
+                keys -= i
+                vals -= i
+            }
+        }
+        e \in m.entries when terms[e.index] = 0 {
+            terms[e.index] = e.term
+            ops[e.index] = e.op
+            keys[e.index] = e.key
+            vals[e.index] = e.value
+        }
+        commitIndex = max(commitIndex, min(m.leader_commit, m.prev_log_index + #m.entries))
+        reply_to = m.leader
+        reply_match = m.prev_log_index + #m.entries
+        Node ! Persist{ id: me }
+        Node ! Advance{ id: me }
+    }
+
+    // The log is written; a follower owing a reply gives it, knowing the entries are kept.
+    (m : Persist) {
+        es = []
+        i \in domain(terms) {
+            es += LogEntry{ index: i, term: terms[i], op: ops[i], key: keys[i], value: vals[i] }
+        }
+        LogStore ! LogRecord{ id: me, next: Node, term: term, entries: es }
+    }
+    (m : LogStored) when reply_to != "" {
+        Node ! AppendReply{ id: reply_to, term: term, from: me, success: true, match_index: reply_match }
+        reply_to = ""
+    }
+    (m : LogStored) {
+    }
+
+    // What is committed is applied to the state machine, in order.
+    (m : Advance) {
+        i \in domain(terms) when i > lastApplied and i <= commitIndex {
+            lastApplied = i
+            StateMachine ! Apply{ id: me, index: i, term: terms[i], op: ops[i], key: keys[i], value: vals[i], next: Node }
+        }
+    }
+    // The result of a command goes to the client that proposed it, if this node is its leader.
+    (m : Applied) when m.index \in waiting {
+        waiting[m.index] ! Result{ id: me, index: m.index, found: m.found, value: m.value }
+        waiting -= m.index
+    }
+    (m : Applied) {
+    }
+
+    // Only the leader takes commands; another says who it takes the leader to be.
+    (m : Propose) {
+        m.next ! Redirect{ id: me, leader: leader }
     }
 
     // An election wait starts when a random timeout is drawn.
@@ -107,14 +201,25 @@ actor Node : Statem {
             term += 1
             voted = me
             votes = {}
+            leader = ""
             epoch += 1
             Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
             p \in peers(me, CLUSTER_SIZE) {
-                Node ! RequestVote{ id: p, term: term, candidate: me, last_log_index: 0, last_log_term: 0 }
+                Node ! RequestVote{ id: p, term: term, candidate: me, last_log_index: #terms, last_log_term: terms[#terms] }
             }
         }
         (m : VoteReply) with have = #votes + 2 when m.granted and m.term = term and m.from \notin votes and have + have > CLUSTER_SIZE {
             goto Leader
+            leader = me
+            nextIndex = #[]
+            acked = #[]
+            waiting = #[]
+            p \in peers(me, CLUSTER_SIZE) {
+                nextIndex[p] = #terms + 1
+            }
+            terms[#terms + 1] = term
+            ops[#terms] = "noop"
+            Node ! Persist{ id: me }
             ! HeartbeatDue{ id: me, term: term }
         }
         (m : VoteReply) when m.granted and m.term = term {
@@ -122,16 +227,49 @@ actor Node : Statem {
         }
         (m : AppendEntries) when m.term = term {
             goto Follower
-            ! AppendEntries{ id: me, term: m.term, leader: m.leader, prev_log_index: m.prev_log_index, prev_log_term: m.prev_log_term }
+            ! AppendEntries{ id: me, term: m.term, leader: m.leader, prev_log_index: m.prev_log_index, prev_log_term: m.prev_log_term, entries: m.entries, leader_commit: m.leader_commit }
         }
     }
 
     state Leader {
+        // Each peer is sent what it lacks, from its next index, which is the heartbeat when that is nothing.
         (m : HeartbeatDue) {
             p \in peers(me, CLUSTER_SIZE) {
-                Node ! AppendEntries{ id: p, term: term, leader: me, prev_log_index: 0, prev_log_term: 0 }
+                es = []
+                i \in domain(terms) when i >= nextIndex[p] {
+                    es += LogEntry{ index: i, term: terms[i], op: ops[i], key: keys[i], value: vals[i] }
+                }
+                Node ! AppendEntries{ id: p, term: term, leader: me, prev_log_index: nextIndex[p] - 1, prev_log_term: terms[nextIndex[p] - 1], entries: es, leader_commit: commitIndex }
             }
             cue HEARTBEAT { ! HeartbeatDue{ id: me, term: term } }
+        }
+
+        // A command is an entry; its result is the client's when the entry is applied.
+        (m : Propose) with idx = #terms + 1 {
+            terms[idx] = term
+            ops[idx] = m.op
+            keys[idx] = m.key
+            vals[idx] = m.value
+            waiting[idx] = m.next
+            Node ! Persist{ id: me }
+        }
+
+        // A peer holds what it says: the entries it did not have are counted, and its next is after them.
+        // An entry of the leader's term held by a majority (the leader and the peers) is committed,
+        // and with it everything before it.
+        (m : AppendReply) when m.success and m.term = term {
+            i \in domain(terms) when i >= nextIndex[m.from] and i <= m.match_index {
+                acked[i] += m.from
+            }
+            nextIndex[m.from] = max(nextIndex[m.from], m.match_index + 1)
+            i \in domain(terms) when i > commitIndex and terms[i] = term and #acked[i] + #acked[i] + 2 > CLUSTER_SIZE {
+                commitIndex = i
+            }
+            Node ! Advance{ id: me }
+        }
+        // A refusal: the peer's log does not have the entry before the next, so try the one before.
+        (m : AppendReply) when m.term = term {
+            nextIndex[m.from] = max(1, nextIndex[m.from] - 1)
         }
     }
 }

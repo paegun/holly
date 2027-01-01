@@ -12,6 +12,9 @@ import (
 const (
 	NodeAddr runtime.Addr = "Node"
 	PrngAddr runtime.Addr = "Prng"
+
+	LogStoreAddr     runtime.Addr = "LogStore"
+	StateMachineAddr runtime.Addr = "StateMachine"
 )
 
 // NodeID is the id of the i'th node, counting from 1.
@@ -26,6 +29,20 @@ func peers(self string, n int) []string {
 		}
 	}
 	return out
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func show(n int) string { return strconv.Itoa(n) }

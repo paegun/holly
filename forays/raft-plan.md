@@ -97,6 +97,9 @@ Built; see [election.md](raft/findings/election.md). Done: steps 1, 2, 4, 5 and 
 4. Properties: Log Matching and State Machine Safety. Mutants: commit without a majority, skip the
    consistency check, accept an entry of an older term.
 
+Built; see [replication.md](raft/findings/replication.md). Done: steps 1 to 3, and step 4 for commit
+without a majority. The other two mutants need a diverged log, so they move to legs 5 and 6.
+
 ### Leg 5: Persistence and crash
 1. Make `currentTerm`, `votedFor` and the log durable, through the `Store` archetype or whatever
    it shows is missing. This is the open item left from the IRC foray, Durable holly.

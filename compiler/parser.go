@@ -278,7 +278,7 @@ func (p *parser) actor(parent *actor) *actor {
 			p.next()
 			pos := p.cur().pos
 			a.uses = append(a.uses, usesDecl{name: p.actorRef(), pos: pos})
-		case a.archetype == "Store" && (p.isWord("value") || p.isWord("get") || p.isWord("missing") || p.isWord("delete") || p.isWord("deleted") || p.isWord("scan") || p.isWord("done") || p.isWord("index")):
+		case a.archetype == "Store" && (p.isWord("value") || p.isWord("get") || p.isWord("missing") || p.isWord("delete") || p.isWord("deleted") || p.isWord("stored") || p.isWord("scan") || p.isWord("done") || p.isWord("index")):
 			if a.store == nil {
 				a.store = &storeDecl{pos: a.pos}
 			}
@@ -401,7 +401,7 @@ func (p *parser) storeDecl(s *storeDecl) {
 		s.indexes = append(s.indexes, ix)
 		return
 	}
-	slot := map[string]*string{"value": &s.value, "get": &s.get, "missing": &s.missing, "delete": &s.del, "deleted": &s.deleted, "scan": &s.scan, "done": &s.done}[kw.text]
+	slot := map[string]*string{"value": &s.value, "get": &s.get, "missing": &s.missing, "delete": &s.del, "deleted": &s.deleted, "stored": &s.stored, "scan": &s.scan, "done": &s.done}[kw.text]
 	if *slot != "" {
 		p.fail(kw, "a store has one `%s` message", kw.text)
 	}
