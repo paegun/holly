@@ -73,12 +73,14 @@ enough not to delay it. There is no distribution leg: a node is the unit of plac
 1. Messages (`proto`): `RequestVote`, `VoteReply`, `AppendEntries` (empty, as a heartbeat) and its
    reply. Each carries `term` and the sender, and the compiler's identifier rules apply.
 2. A node: a `Statem` with Follower, Candidate and Leader **[hypothesis]**, whose election timeout
-   and heartbeat are `cue`s. Randomized timeouts come from the simulator's seeded source, so a run
-   replays.
+   and heartbeat are `cue`s. Randomized timeouts are drawn from a `Prng` actor, and the simulator
+   puts a deterministic, seeded counterpart in its place, so a run replays (scenarios.md, decision 3).
 3. A transport that reaches the other nodes by address, over `netsim`.
-4. First property: Election Safety, as a `Property`, held over many seeds. First mutant: a node that
+4. The test harness is suite, scenarios (a list or a generator), scenario with configuration, test
+   (scenarios.md, decision 4). The configuration gives a property the cluster size.
+5. First property: Election Safety, as a `Property`, held over many seeds. First mutant: a node that
    grants two votes in a term.
-5. Record, as findings: what the role and its per-peer data cost in `Statem`, how stale-term messages
+6. Record, as findings: what the role and its per-peer data cost in `Statem`, how stale-term messages
    are written, and whether one actor per node reads well.
 
 ### Leg 4: Replication

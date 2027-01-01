@@ -21,6 +21,7 @@ Evidence log for the [Raft foray](../../raft.md) and its [plan](../../raft-plan.
 | [survey-hashicorp-raft.md](survey-hashicorp-raft.md) | 1 | surveyed |
 | [survey-rabbitmq-ra.md](survey-rabbitmq-ra.md) | 1 | surveyed |
 | [survey-synthesis.md](survey-synthesis.md) | 1 | what the surveys agree on and what Holly might overlook |
+| [scenarios.md](scenarios.md) | 2 | draft for review: protocol subset, scenarios R1 to R9, the five safety properties and what the trace must carry, mutants |
 
 Not surveyed: anthdm/hollywood. It is actors for the domain of games and is not expected to say
 anything about consensus (the reviewer's judgment; the plan had it only if it had a consensus example).
