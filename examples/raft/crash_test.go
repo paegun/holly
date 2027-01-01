@@ -9,7 +9,7 @@ import (
 )
 
 var allProperties = map[string]func(config) func() runtime.Property{
-	"P1": electionSafety, "P2": stateMachineSafety, "P3": logMatching, "P4": commitNeedsAMajority, "P5": leaderCompleteness,
+	"P1": electionSafety, "P2": stateMachineSafety, "P3": logMatching, "P4": commitNeedsAMajority, "P5": leaderCompleteness, "P6": persistBeforeReply, "P1b": leaderHasAMajority,
 }
 
 // crashScenarios crash nodes at different points of the protocol: early, while a node is voting or

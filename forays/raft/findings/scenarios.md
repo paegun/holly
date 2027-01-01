@@ -165,3 +165,5 @@ A mutant no property catches is the most useful finding.
 - [Q] Does a majority of stores holding an entry, observed from `Append` writes, need the write to
   have been acknowledged, or only handled? With persist-before-reply (P6) the two should agree, and a
   mutant that breaks P6 will show whether they do. (leg 5)
+
+**Update after leg 6:** the mutants "counts a duplicate VoteReply twice" and "counts an old-term reply toward a quorum" were expected to be caught by P1 and P1/P2. P1 did not see the first or the vote form of the second; a new property, P1b, does (faults.md R26). The AppendReply form is not caught (R27).

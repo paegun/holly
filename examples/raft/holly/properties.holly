@@ -2,6 +2,7 @@ package raft
 messages raft.v1
 
 extern show(int) string
+extern max(int, int) int
 
 // The properties of the Raft cluster that watch a run (forays/raft/findings/scenarios.md).
 // Nothing in a node is aware of them: they see the deliveries to Node, and from them what the
@@ -107,19 +108,30 @@ actor CommitNeedsAMajority : Property {
 // sends an AppendEntries, and what it has is what it last wrote to the LogStore. The LogRecord
 // that a node wrote last is its log, so an entry is in it when it is within the record's size
 // and the record's entry at that index has the term.
+//
+// The term an entry is committed in is not the term of the entry: a leader commits an entry of
+// an earlier term along with one of its own. Nor is it in the trace. The latest term a leader has
+// been heard in when the entry is first applied is no earlier than it, so a leader of a term
+// above that one is owed the entry, and one of a term no higher is not: an old leader that is
+// still sending is not owed what a later leader has committed.
 actor LeaderCompleteness : Property {
     uses Node
     uses LogStore
     uses StateMachine
 
     (_ : Init) {
-        committed = #[] // index to the term of the entry applied at it
+        applied = #[]   // index to the term of the entry applied at it
+        bound = #[]     // index to the latest term a leader was heard in when it was first applied
+        latest = 0      // the latest term a leader has been heard in
         size = #[]      // node to the number of entries in the log it wrote last
         held = #[]      // "node|index" to the term of the entry in the log it wrote last
     }
 
+    (m : Apply) at StateMachine when applied[m.index] = 0 {
+        applied[m.index] = m.term
+        bound[m.index] = latest
+    }
     (m : Apply) at StateMachine {
-        committed[m.index] = m.term
     }
     (m : LogRecord) at LogStore {
         size[m.id] = #m.entries
@@ -128,8 +140,65 @@ actor LeaderCompleteness : Property {
         }
     }
     (m : AppendEntries) at Node {
-        i \in domain(committed) when committed[i] < m.term and (i > size[m.leader] or held[m.leader + "|" + show(i)] != committed[i]) {
-            violated m.leader + " leads term " + show(m.term) + " without index " + show(i) + ", committed in term " + show(committed[i])
+        i \in domain(applied) when bound[i] < m.term and (i > size[m.leader] or held[m.leader + "|" + show(i)] != applied[i]) {
+            violated m.leader + " leads term " + show(m.term) + " without index " + show(i) + ", of term " + show(applied[i]) + ", committed by term " + show(bound[i])
         }
+        latest = max(latest, m.term)
+    }
+}
+
+// P6, Persist Before Reply: a node does not say it has voted, or that it holds entries, before the
+// write that makes it so is in the store. What a node said is what the candidate or leader is
+// handed, the VoteReply or AppendReply, and what is in the store is the LogRecords. So a granted
+// VoteReply is preceded by a record of the voter's, in that term, with its vote for the candidate;
+// and a successful AppendReply is preceded by a record, in that term, of as many entries as it says
+// the voter matches.
+actor PersistBeforeReply : Property {
+    uses Node
+    uses LogStore
+
+    (_ : Init) {
+        votes = #[]     // "node|term|candidate" to true once a record holds that vote
+        size = #[]      // "node|term" to the most entries a record of that term has held
+    }
+
+    (m : LogRecord) at LogStore with key = m.id + "|" + show(m.term) {
+        votes[key + "|" + m.voted_for] = true
+        size[key] = max(size[key], #m.entries)
+    }
+    (m : VoteReply) at Node when m.granted = true and votes[m.from + "|" + show(m.term) + "|" + m.id] = false {
+        violated m.from + " granted " + m.id + " the vote of term " + show(m.term) + " before the vote was stored"
+    }
+    (m : VoteReply) at Node {
+    }
+    (m : AppendReply) at Node when m.success = true and size[m.from + "|" + show(m.term)] < m.match_index {
+        violated m.from + " matched index " + show(m.match_index) + " in term " + show(m.term) + " before storing it"
+    }
+    (m : AppendReply) at Node {
+    }
+}
+
+// P1b, Leader Has a Majority: a node leads a term, by sending an AppendEntries in it, only when a
+// majority of the cluster has granted it that term's vote, itself included. P1 is the consequence
+// that matters, two leaders in a term, but a leader a majority did not elect is a fault before a
+// second one is elected, and is seen as it leads. The grants are the VoteReplys it was handed,
+// one per voter; the cluster size is the scenario's, CLUSTER_SIZE.
+actor LeaderHasAMajority : Property {
+    uses Node
+
+    (env : Init) {
+        env CLUSTER_SIZE int = 3
+        granted = #[] // "term|candidate" to the voters who granted that candidate the vote
+    }
+
+    (m : VoteReply) at Node when m.granted = true {
+        granted[show(m.term) + "|" + m.id] \/= m.from
+    }
+    (m : VoteReply) at Node {
+    }
+    (m : AppendEntries) at Node with have = #granted[show(m.term) + "|" + m.leader] + 1 when have + have <= CLUSTER_SIZE {
+        violated m.leader + " leads term " + show(m.term) + " with " + show(have) + " of " + show(CLUSTER_SIZE) + " votes"
+    }
+    (m : AppendEntries) at Node {
     }
 }

@@ -66,6 +66,70 @@ var mutants = []mutant{
 			{"e \\in m.entries {\n                terms[e.index] = e.term", "e \\in m.entries when false {\n                terms[e.index] = e.term"},
 		},
 	},
+	{
+		name: "votenolog",
+		doc:  "grants its vote without asking whether the candidate's log is as up to date as its own",
+		patches: [][2]string{
+			{"when m.last_log_term < last or (m.last_log_term = last and m.last_log_index < #terms) {", "when false {"},
+		},
+	},
+	{
+		name: "nocheck",
+		doc:  "appends what a leader sends without asking whether its log has the entry before it",
+		patches: [][2]string{
+			{"(m : AppendEntries) when terms[m.prev_log_index] != m.prev_log_term {", "(m : AppendEntries) when false {"},
+		},
+	},
+	{
+		name: "oldterm",
+		doc:  "accepts an AppendEntries of a term older than its own",
+		patches: [][2]string{
+			{"(m : AppendEntries) when m.term < term {", "(m : AppendEntries) when false {"},
+		},
+	},
+	{
+		name: "dupvote",
+		doc:  "counts a VoteReply again when the voter has already been counted",
+		patches: [][2]string{
+			{"when m.granted and m.term = term and m.from \\notin votes and have + have > CLUSTER_SIZE {", "when m.granted and m.term = term and have + have > CLUSTER_SIZE {"},
+		},
+	},
+	{
+		name: "oldvote",
+		doc:  "counts a granted VoteReply of an earlier term toward the term it is campaigning in",
+		patches: [][2]string{
+			{"when m.granted and m.term = term and m.from \\notin votes and have + have > CLUSTER_SIZE {", "when m.granted and m.from \\notin votes and have + have > CLUSTER_SIZE {"},
+			{"        (m : VoteReply) when m.granted and m.term = term {\n            votes \\/= m.from", "        (m : VoteReply) when m.granted {\n            votes \\/= m.from"},
+		},
+	},
+	{
+		name: "oldreply",
+		doc:  "counts a successful AppendReply of an earlier term toward a quorum",
+		patches: [][2]string{
+			{"(m : AppendReply) when m.success and m.term = term {", "(m : AppendReply) when m.success {"},
+		},
+	},
+	{
+		name: "voteearly",
+		doc:  "says it has granted a vote before the vote is written",
+		patches: [][2]string{
+			{"        Node ! Persist{ id: me, kind: \"vote\", to: m.candidate, aux: term }\n", "        Node ! VoteReply{ id: m.candidate, term: term, from: me, granted: true }\n        Node ! Persist{ id: me, kind: \"vote\", to: m.candidate, aux: term }\n"},
+		},
+	},
+	{
+		name: "appendearly",
+		doc:  "says it holds the entries of an AppendEntries before they are written",
+		patches: [][2]string{
+			{"        Node ! Persist{ id: me, kind: \"append\", to: m.leader, aux: m.prev_log_index + #m.entries }\n", "        Node ! AppendReply{ id: m.leader, term: term, from: me, success: true, match_index: m.prev_log_index + #m.entries }\n        Node ! Persist{ id: me, kind: \"append\", to: m.leader, aux: m.prev_log_index + #m.entries }\n"},
+		},
+	},
+	{
+		name: "electearly",
+		doc:  "becomes leader on the first vote granted, not a majority's",
+		patches: [][2]string{
+			{"m.from \\notin votes and have + have > CLUSTER_SIZE {", "m.from \\notin votes {"},
+		},
+	},
 }
 
 const externs = `package %s

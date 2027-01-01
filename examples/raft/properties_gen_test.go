@@ -202,14 +202,18 @@ func CommitNeedsAMajority() runtime.Property { return CommitNeedsAMajorityWith(n
 // deliveries of the run (runtime.Check).
 func LeaderCompleteness() runtime.Property {
 	var (
-		committed map[int]int
-		size      map[string]int
-		held      map[string]int
+		applied map[int]int
+		bound   map[int]int
+		latest  int
+		size    map[string]int
+		held    map[string]int
 	)
 	{
 		henv := runtime.Env{}
 		_ = henv
-		committed = map[int]int{}
+		applied = map[int]int{}
+		bound = map[int]int{}
+		latest = 0
 		size = map[string]int{}
 		held = map[string]int{}
 	}
@@ -217,8 +221,11 @@ func LeaderCompleteness() runtime.Property {
 		Name:    "LeaderCompleteness",
 		Watches: []runtime.Addr{"Node", "LogStore", "StateMachine"},
 		Handlers: []runtime.Saw{
+			runtime.Seen("StateMachine", func(m *raftv1.Apply, henv runtime.Envelope) bool { return (applied[int(m.Index)] == 0) }, func(hreport *runtime.Report, m *raftv1.Apply, henv runtime.Envelope) {
+				applied[int(m.Index)] = int(m.Term)
+				bound[int(m.Index)] = latest
+			}),
 			runtime.Seen("StateMachine", nil, func(hreport *runtime.Report, m *raftv1.Apply, henv runtime.Envelope) {
-				committed[int(m.Index)] = int(m.Term)
 			}),
 			runtime.Seen("LogStore", nil, func(hreport *runtime.Report, m *raftv1.LogRecord, henv runtime.Envelope) {
 				size[henv.ID()] = len(m.Entries)
@@ -228,16 +235,104 @@ func LeaderCompleteness() runtime.Property {
 				}
 			}),
 			runtime.Seen("Node", nil, func(hreport *runtime.Report, m *raftv1.AppendEntries, henv runtime.Envelope) {
-				for _, i := range runtime.Domain(committed) {
+				for _, i := range runtime.Domain(applied) {
 					_ = i
-					if !((committed[i] < int(m.Term)) && ((i > size[m.Leader]) || (held[((m.Leader+"|")+show(i))] != committed[i]))) {
+					if !((bound[i] < int(m.Term)) && ((i > size[m.Leader]) || (held[((m.Leader+"|")+show(i))] != applied[i]))) {
 						continue
 					}
-					hreport.Violated(((((((m.Leader + " leads term ") + show(int(m.Term))) + " without index ") + show(i)) + ", committed in term ") + show(committed[i])))
+					hreport.Violated(((((((((m.Leader + " leads term ") + show(int(m.Term))) + " without index ") + show(i)) + ", of term ") + show(applied[i])) + ", committed by term ") + show(bound[i])))
 				}
+				latest = max(latest, int(m.Term))
 			}),
 		},
 		End:  []runtime.Ended{},
 		Left: []runtime.Saw{},
 	}
 }
+
+// PersistBeforeReply is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func PersistBeforeReply() runtime.Property {
+	var (
+		votes map[string]bool
+		size  map[string]int
+	)
+	{
+		henv := runtime.Env{}
+		_ = henv
+		votes = map[string]bool{}
+		size = map[string]int{}
+	}
+	return runtime.Property{
+		Name:    "PersistBeforeReply",
+		Watches: []runtime.Addr{"Node", "LogStore"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("LogStore", nil, func(hreport *runtime.Report, m *raftv1.LogRecord, henv runtime.Envelope) {
+				key := ((henv.ID() + "|") + show(int(m.Term)))
+				_ = key
+				votes[((key + "|") + m.VotedFor)] = true
+				size[key] = max(size[key], len(m.Entries))
+			}),
+			runtime.Seen("Node", func(m *raftv1.VoteReply, henv runtime.Envelope) bool {
+				return ((m.Granted == true) && (votes[((((m.From+"|")+show(int(m.Term)))+"|")+henv.ID())] == false))
+			}, func(hreport *runtime.Report, m *raftv1.VoteReply, henv runtime.Envelope) {
+				hreport.Violated((((((m.From + " granted ") + henv.ID()) + " the vote of term ") + show(int(m.Term))) + " before the vote was stored"))
+			}),
+			runtime.Seen("Node", nil, func(hreport *runtime.Report, m *raftv1.VoteReply, henv runtime.Envelope) {
+			}),
+			runtime.Seen("Node", func(m *raftv1.AppendReply, henv runtime.Envelope) bool {
+				return ((m.Success == true) && (size[((m.From+"|")+show(int(m.Term)))] < int(m.MatchIndex)))
+			}, func(hreport *runtime.Report, m *raftv1.AppendReply, henv runtime.Envelope) {
+				hreport.Violated((((((m.From + " matched index ") + show(int(m.MatchIndex))) + " in term ") + show(int(m.Term))) + " before storing it"))
+			}),
+			runtime.Seen("Node", nil, func(hreport *runtime.Report, m *raftv1.AppendReply, henv runtime.Envelope) {
+			}),
+		},
+		End:  []runtime.Ended{},
+		Left: []runtime.Saw{},
+	}
+}
+
+// LeaderHasAMajorityWith is LeaderHasAMajority made with the settings it reads (`env` in its Init); the ones not given take
+// the defaults in the holly source.
+func LeaderHasAMajorityWith(henv runtime.Env) runtime.Property {
+	var (
+		CLUSTER_SIZE int
+		granted      map[string]map[string]struct{}
+	)
+	{
+		CLUSTER_SIZE = runtime.EnvInt(henv, "CLUSTER_SIZE", 3)
+		granted = map[string]map[string]struct{}{}
+	}
+	return runtime.Property{
+		Name:    "LeaderHasAMajority",
+		Watches: []runtime.Addr{"Node"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("Node", func(m *raftv1.VoteReply, henv runtime.Envelope) bool { return (m.Granted == true) }, func(hreport *runtime.Report, m *raftv1.VoteReply, henv runtime.Envelope) {
+				if granted[((show(int(m.Term))+"|")+henv.ID())] == nil {
+					granted[((show(int(m.Term)) + "|") + henv.ID())] = map[string]struct{}{}
+				}
+				granted[((show(int(m.Term)) + "|") + henv.ID())][m.From] = struct{}{}
+			}),
+			runtime.Seen("Node", nil, func(hreport *runtime.Report, m *raftv1.VoteReply, henv runtime.Envelope) {
+			}),
+			runtime.Seen("Node", func(m *raftv1.AppendEntries, henv runtime.Envelope) bool {
+				have := (len(granted[((show(int(m.Term))+"|")+m.Leader)]) + 1)
+				_ = have
+				return ((have + have) <= CLUSTER_SIZE)
+			}, func(hreport *runtime.Report, m *raftv1.AppendEntries, henv runtime.Envelope) {
+				have := (len(granted[((show(int(m.Term))+"|")+m.Leader)]) + 1)
+				_ = have
+				hreport.Violated((((((((m.Leader + " leads term ") + show(int(m.Term))) + " with ") + show(have)) + " of ") + show(CLUSTER_SIZE)) + " votes"))
+			}),
+			runtime.Seen("Node", nil, func(hreport *runtime.Report, m *raftv1.AppendEntries, henv runtime.Envelope) {
+			}),
+		},
+		End:  []runtime.Ended{},
+		Left: []runtime.Saw{},
+	}
+}
+
+// LeaderHasAMajority is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func LeaderHasAMajority() runtime.Property { return LeaderHasAMajorityWith(nil) }

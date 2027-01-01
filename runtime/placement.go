@@ -179,6 +179,17 @@ func (t *Traffic) Pin(addr Addr, node string) {
 	t.pins[addr] = node
 }
 
+// Outside marks actors as outside the placement, as the network's are: what they send, and what is
+// sent to them, does not cross nodes, so is not counted and is not carried by the network. It is
+// for a client that is not part of the cluster, whose own link is not the links under test.
+func (t *Traffic) Outside(addrs ...Addr) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, a := range addrs {
+		t.float[a] = true
+	}
+}
+
 // Placement is the placement being measured.
 func (t *Traffic) Placement() *Placement { return t.p }
 

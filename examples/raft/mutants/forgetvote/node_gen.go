@@ -125,7 +125,13 @@ func Node() runtime.Keyed {
 							hstate = "Candidate"
 							hctx.RetryPostponed()
 						}
-						hctx.SendSelf(&raftv1.ElectionTimeout{Epoch: uint64(int(m.Epoch))}, runtime.WithIdentifiers(me))
+						term += 1
+						voted = me
+						votes = map[string]struct{}{}
+						leader = ""
+						epoch += 1
+						hctx.Send(runtime.Addr("Prng"), &raftv1.Draw{Epoch: uint64(epoch), LowMs: uint64(ELECTION_LOW), HighMs: uint64(ELECTION_HIGH)}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
+						hctx.Send(runtime.Addr("Node"), &raftv1.Persist{Kind: "campaign", Aux: uint64(term)}, runtime.WithIdentifiers(me))
 					}),
 					runtime.On(func(m *raftv1.ElectionTimeout, henv runtime.Envelope) bool {
 						if hstate != "Candidate" {
@@ -284,6 +290,12 @@ func Node() runtime.Keyed {
 					runtime.On(func(m *raftv1.RequestVote, henv runtime.Envelope) bool { return (int(m.Term) > term) }, func(hctx *runtime.Ctx, m *raftv1.RequestVote, henv runtime.Envelope) {
 						term = int(m.Term)
 						voted = ""
+						leader = ""
+						for _, i := range runtime.Domain(waiting) {
+							_ = i
+							hctx.Send(waiting[i], &raftv1.Redirect{Leader: ""}, runtime.WithIdentifiers(me))
+						}
+						waiting = map[int]runtime.Addr{}
 						if hstate != "Follower" {
 							hstate = "Follower"
 							hctx.RetryPostponed()
@@ -293,6 +305,12 @@ func Node() runtime.Keyed {
 					runtime.On(func(m *raftv1.VoteReply, henv runtime.Envelope) bool { return (int(m.Term) > term) }, func(hctx *runtime.Ctx, m *raftv1.VoteReply, henv runtime.Envelope) {
 						term = int(m.Term)
 						voted = ""
+						leader = ""
+						for _, i := range runtime.Domain(waiting) {
+							_ = i
+							hctx.Send(waiting[i], &raftv1.Redirect{Leader: ""}, runtime.WithIdentifiers(me))
+						}
+						waiting = map[int]runtime.Addr{}
 						if hstate != "Follower" {
 							hstate = "Follower"
 							hctx.RetryPostponed()
@@ -301,6 +319,12 @@ func Node() runtime.Keyed {
 					runtime.On(func(m *raftv1.AppendEntries, henv runtime.Envelope) bool { return (int(m.Term) > term) }, func(hctx *runtime.Ctx, m *raftv1.AppendEntries, henv runtime.Envelope) {
 						term = int(m.Term)
 						voted = ""
+						leader = ""
+						for _, i := range runtime.Domain(waiting) {
+							_ = i
+							hctx.Send(waiting[i], &raftv1.Redirect{Leader: ""}, runtime.WithIdentifiers(me))
+						}
+						waiting = map[int]runtime.Addr{}
 						if hstate != "Follower" {
 							hstate = "Follower"
 							hctx.RetryPostponed()
@@ -310,6 +334,12 @@ func Node() runtime.Keyed {
 					runtime.On(func(m *raftv1.AppendReply, henv runtime.Envelope) bool { return (int(m.Term) > term) }, func(hctx *runtime.Ctx, m *raftv1.AppendReply, henv runtime.Envelope) {
 						term = int(m.Term)
 						voted = ""
+						leader = ""
+						for _, i := range runtime.Domain(waiting) {
+							_ = i
+							hctx.Send(waiting[i], &raftv1.Redirect{Leader: ""}, runtime.WithIdentifiers(me))
+						}
+						waiting = map[int]runtime.Addr{}
 						if hstate != "Follower" {
 							hstate = "Follower"
 							hctx.RetryPostponed()

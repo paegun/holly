@@ -121,6 +121,12 @@ want of latency, and moves to leg 6.
    Where a property needs more than the trace carries, extend the language or the tap.
 4. Liveness under the fair schedule, reported separately.
 
+Built; see [faults.md](raft/findings/faults.md). All four steps are done. The faults found three bugs
+the earlier legs did not (R19 a livelock, R20 a stale leader, R21 a deposed leader's clients). The mutants
+showed that P1 is silent on a leader elected without a majority, which P1b (leader has a majority) covers,
+and that the log store must not be on a link that loses or repeats (R24). One mutant stays uncaught and one
+is caught once (R27); P7 and P8 are not written.
+
 ### Leg 7: Boundaries and archetypes
 1. Place each extra capability the legs needed (timers with randomness, quorum counting, durable
    writes, per-peer maps, a majority test over a set) in language, archetype, runtime, interop or

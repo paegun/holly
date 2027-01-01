@@ -212,7 +212,10 @@ the order of what it sends is the order of the calls. The trace records it as a 
 the sender. It is declared and not inferred, because a slow actor cannot be told from a quick
 one by reading it. The explorer has no scheduling choice between the sender and an inline callee. In this
 repository placement is only simulated (`System.Place`, which counts messages that would cross
-nodes); nothing is sent between nodes.
+nodes); nothing is sent between nodes. `Traffic.Outside(addrs...)` marks actors, such as a test's
+client, as outside the placement: what they send and are sent is neither counted nor carried by the
+network. `Traffic.Pin(addr, node)` puts an unkeyed actor, such as a log store or a client, on a node
+of its own, so that the messages to and from it cross links.
 
 ## Simulated network
 
