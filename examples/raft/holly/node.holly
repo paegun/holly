@@ -13,6 +13,10 @@ extern actor StateMachine
 // one from an earlier term is answered with the current term and changes nothing, so a stale
 // message is inert.
 //
+// What a node must not forget across a crash, its term, its vote and its log, is in the LogStore:
+// a node writes it before it says anything that depends on it (a vote granted, an entry held, a
+// campaign begun), and a new instance reads it back before it takes a message.
+//
 // The log is four maps from an index (from 1) to the entry's term, operation, key and value, and
 // is written whole to the LogStore on each change, so that a reader of the store sees it. The
 // state machine is the StateMachine, given the committed entries in order.
@@ -22,7 +26,7 @@ actor Node : Statem {
     uses LogStore
     uses StateMachine
 
-    initial Follower
+    initial Recovering
 
     (env : Init) {
         env CLUSTER_SIZE int      = 3
@@ -44,18 +48,60 @@ actor Node : Statem {
         nextIndex = #[] // leader: peer to the index of the next entry to send it
         acked = #[]     // leader: index to the peers known to hold the entry
         waiting = #[]   // leader: index to the client awaiting the result of the entry
-        reply_to = ""   // follower: who is owed an AppendReply once the log is written
-        reply_match = 0
         inflight = []   // the last index of each write sent to the LogStore and not yet acknowledged, oldest first
+        owed_kind = []  // and, by write, what is to be done when it is acknowledged: vote, append, campaign, or nothing
+        owed_to = []
+        owed_aux = []
+        stored_term = 0 // the term of the last write sent
         self_match = 0  // leader: the highest index of its own log known to be written
         es = []         // the entries to send or to store, as they are built
     }
 
+    // A node, new or restarted, reads what it kept before it takes a message.
     (m : Boot) creates {
         me = m.id
-        epoch += 1
-        Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+        LogStore ! GetLog{ id: me, next: Node }
         StateMachine ! Boot{ id: me }
+    }
+
+    state Recovering {
+        (m : LogRecord) {
+            term = m.term
+            voted = m.voted_for
+            stored_term = m.term
+            e \in m.entries {
+                terms[e.index] = e.term
+                ops[e.index] = e.op
+                keys[e.index] = e.key
+                vals[e.index] = e.value
+            }
+            goto Follower
+            epoch += 1
+            Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+        }
+        (m : LogMissing) {
+            goto Follower
+            epoch += 1
+            Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+        }
+        // What the store acknowledges now is of the writes of an earlier instance.
+        (m : LogStored) {
+        }
+        // A reply is to a request of an earlier instance. It must not reach the outside handlers,
+        // which would take its term for one this node has not heard of yet, before it has read its own.
+        (m : VoteReply) {
+        }
+        (m : AppendReply) {
+        }
+        (m : RequestVote) {
+            postpone
+        }
+        (m : AppendEntries) {
+            postpone
+        }
+        (m : Propose) {
+            postpone
+        }
     }
 
     // A later term: this node is a follower in it, with no vote cast, and handles the message again.
@@ -107,7 +153,7 @@ actor Node : Statem {
         voted = m.candidate
         epoch += 1
         Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
-        Node ! VoteReply{ id: m.candidate, term: term, from: me, granted: true }
+        Node ! Persist{ id: me, kind: "vote", to: m.candidate, aux: term }
     }
     (m : RequestVote) {
         Node ! VoteReply{ id: m.candidate, term: term, from: me, granted: false }
@@ -124,7 +170,7 @@ actor Node : Statem {
     // A heartbeat, or entries this log already has, changes nothing to write. It is answered at once if
     // no write is in flight, and otherwise like any other, after the log is written. If the last entry
     // is here with its term, so are the ones before it.
-    (m : AppendEntries) with n = #m.entries when #inflight = 0 and (n = 0 or terms[m.prev_log_index + n] = m.entries[n - 1].term) {
+    (m : AppendEntries) with n = #m.entries when #inflight = 0 and term = stored_term and (n = 0 or terms[m.prev_log_index + n] = m.entries[n - 1].term) {
         leader = m.leader
         epoch += 1
         Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
@@ -154,29 +200,47 @@ actor Node : Statem {
             vals[e.index] = e.value
         }
         commitIndex = max(commitIndex, min(m.leader_commit, m.prev_log_index + #m.entries))
-        reply_to = m.leader
-        reply_match = m.prev_log_index + #m.entries
-        Node ! Persist{ id: me }
+        Node ! Persist{ id: me, kind: "append", to: m.leader, aux: m.prev_log_index + #m.entries }
         Node ! Advance{ id: me }
     }
 
-    // The log is written; a follower owing a reply gives it, knowing the entries are kept.
+    // The log is written to the store, with what is to be done when that is acknowledged.
     (m : Persist) {
         es = []
         i \in domain(terms) {
             es += LogEntry{ index: i, term: terms[i], op: ops[i], key: keys[i], value: vals[i] }
         }
         inflight += #terms
-        LogStore ! LogRecord{ id: me, next: Node, term: term, entries: es }
+        owed_kind += m.kind
+        owed_to += m.to
+        owed_aux += m.aux
+        stored_term = term
+        LogStore ! LogRecord{ id: me, next: Node, term: term, voted_for: voted, entries: es }
     }
     // An acknowledgement is of the oldest write, as a store answers a sender's writes in order.
-    (m : LogStored) when reply_to != "" {
-        inflight -= inflight[0]
-        Node ! AppendReply{ id: reply_to, term: term, from: me, success: true, match_index: reply_match }
-        reply_to = ""
+    (m : LogStored) when #inflight = 0 {
     }
-    (m : LogStored) {
-        inflight -= inflight[0]
+    (m : LogStored) with w = inflight[0] with kind = owed_kind[0] with to = owed_to[0] with aux = owed_aux[0] {
+        inflight -= w
+        owed_kind -= kind
+        owed_to -= to
+        owed_aux -= aux
+        Node ! Released{ id: me, kind: kind, to: to, aux: aux, index: w }
+    }
+    // The write is kept, so what waited for it is said: the vote granted in the term it was
+    // granted in, the entries held, or the campaign that asks for votes.
+    (m : Released) when m.kind = "vote" {
+        Node ! VoteReply{ id: m.to, term: m.aux, from: me, granted: true }
+    }
+    (m : Released) when m.kind = "append" {
+        Node ! AppendReply{ id: m.to, term: term, from: me, success: true, match_index: m.aux }
+    }
+    (m : Released) when m.kind = "campaign" {
+        Node ! Campaign{ id: me, term: m.aux }
+    }
+    (m : Released) {
+    }
+    (m : Campaign) {
     }
 
     // What is committed is applied to the state machine, in order.
@@ -221,6 +285,10 @@ actor Node : Statem {
             leader = ""
             epoch += 1
             Prng ! Draw{ id: me, next: Node, epoch: epoch, low_ms: ELECTION_LOW, high_ms: ELECTION_HIGH }
+            Node ! Persist{ id: me, kind: "campaign", aux: term }
+        }
+        // The term and the vote for itself are kept: now it asks for votes.
+        (m : Campaign) when m.term = term {
             p \in peers(me, CLUSTER_SIZE) {
                 Node ! RequestVote{ id: p, term: term, candidate: me, last_log_index: #terms, last_log_term: terms[#terms] }
             }
@@ -281,13 +349,12 @@ actor Node : Statem {
             Node ! Tally{ id: me }
         }
 
-        // The leader's own write is acknowledged: it holds the entries up to it, as a peer does.
-        (m : LogStored) with w = inflight[0] {
-            inflight -= w
-            i \in domain(terms) when i > self_match and i <= w {
+        // The leader's own write is kept: it holds the entries up to it, as a peer does.
+        (m : Released) {
+            i \in domain(terms) when i > self_match and i <= m.index {
                 acked[i] \/= me
             }
-            self_match = max(self_match, w)
+            self_match = max(self_match, m.index)
             Node ! Tally{ id: me }
         }
 

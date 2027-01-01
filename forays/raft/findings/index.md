@@ -23,6 +23,7 @@ Evidence log for the [Raft foray](../../raft.md) and its [plan](../../raft-plan.
 | [survey-synthesis.md](survey-synthesis.md) | 1 | what the surveys agree on and what Holly might overlook |
 | [election.md](election.md) | 3 | built: election, P1, the first mutant; the Prng and property-configuration questions answered; gaps met |
 | [replication.md](replication.md) | 4 | built: the log, commit by majority, the state machine, P2 to P4, M2; the Store put ack, lists of messages and `\/=` on a map entry added |
+| [persistence.md](persistence.md) | 5 | built: durable term, vote and log, `Recovering`, crash and restart, P5, restart mutants M3 to M5; a real restart bug found by a crash scenario (R13) |
 | [scenarios.md](scenarios.md) | 2 | draft for review: protocol subset, scenarios R1 to R9, the five safety properties and what the trace must carry, mutants |
 
 Not surveyed: anthdm/hollywood. It is actors for the domain of games and is not expected to say

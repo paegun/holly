@@ -78,6 +78,7 @@ message Drawn {
 message LogRecord {
   uint64 term = 1;
   repeated LogEntry entries = 2;
+  string voted_for = 3;
 }
 
 message GetLog {}
@@ -125,7 +126,24 @@ message Applied {
 message Advance {}
 
 // Node to itself: the log is written to the log store, as it now is.
-message Persist {}
+message Persist {
+  string kind = 1; // what waits for the write: vote, append, campaign, or "" for nothing
+  string to = 2;
+  uint64 aux = 3; // the term of a vote or a campaign, or the match index of an append
+}
+
+// Node to itself: a write is kept, and what waited for it (Persist's kind, to and aux).
+message Released {
+  string kind = 1;
+  string to = 2;
+  uint64 aux = 3;
+  uint64 index = 4; // the last index of the log that was written
+}
+
+// Node to itself: the candidate's term and vote are kept, so it may ask for votes.
+message Campaign {
+  uint64 term = 1;
+}
 
 // Leader to itself: commit what a majority holds.
 message Tally {}

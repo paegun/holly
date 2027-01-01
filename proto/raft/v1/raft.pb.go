@@ -628,6 +628,7 @@ type LogRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Term          uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
 	Entries       []*LogEntry            `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	VotedFor      string                 `protobuf:"bytes,3,opt,name=voted_for,json=votedFor,proto3" json:"voted_for,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -674,6 +675,13 @@ func (x *LogRecord) GetEntries() []*LogEntry {
 		return x.Entries
 	}
 	return nil
+}
+
+func (x *LogRecord) GetVotedFor() string {
+	if x != nil {
+		return x.VotedFor
+	}
+	return ""
 }
 
 type GetLog struct {
@@ -1129,6 +1137,9 @@ func (*Advance) Descriptor() ([]byte, []int) {
 // Node to itself: the log is written to the log store, as it now is.
 type Persist struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // what waits for the write: vote, append, campaign, or "" for nothing
+	To            string                 `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
+	Aux           uint64                 `protobuf:"varint,3,opt,name=aux,proto3" json:"aux,omitempty"` // the term of a vote or a campaign, or the match index of an append
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1163,6 +1174,141 @@ func (*Persist) Descriptor() ([]byte, []int) {
 	return file_raft_v1_raft_proto_rawDescGZIP(), []int{20}
 }
 
+func (x *Persist) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Persist) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *Persist) GetAux() uint64 {
+	if x != nil {
+		return x.Aux
+	}
+	return 0
+}
+
+// Node to itself: a write is kept, and what waited for it (Persist's kind, to and aux).
+type Released struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	To            string                 `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
+	Aux           uint64                 `protobuf:"varint,3,opt,name=aux,proto3" json:"aux,omitempty"`
+	Index         uint64                 `protobuf:"varint,4,opt,name=index,proto3" json:"index,omitempty"` // the last index of the log that was written
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Released) Reset() {
+	*x = Released{}
+	mi := &file_raft_v1_raft_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Released) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Released) ProtoMessage() {}
+
+func (x *Released) ProtoReflect() protoreflect.Message {
+	mi := &file_raft_v1_raft_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Released.ProtoReflect.Descriptor instead.
+func (*Released) Descriptor() ([]byte, []int) {
+	return file_raft_v1_raft_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *Released) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Released) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *Released) GetAux() uint64 {
+	if x != nil {
+		return x.Aux
+	}
+	return 0
+}
+
+func (x *Released) GetIndex() uint64 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+// Node to itself: the candidate's term and vote are kept, so it may ask for votes.
+type Campaign struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Term          uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Campaign) Reset() {
+	*x = Campaign{}
+	mi := &file_raft_v1_raft_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Campaign) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Campaign) ProtoMessage() {}
+
+func (x *Campaign) ProtoReflect() protoreflect.Message {
+	mi := &file_raft_v1_raft_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Campaign.ProtoReflect.Descriptor instead.
+func (*Campaign) Descriptor() ([]byte, []int) {
+	return file_raft_v1_raft_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *Campaign) GetTerm() uint64 {
+	if x != nil {
+		return x.Term
+	}
+	return 0
+}
+
 // Leader to itself: commit what a majority holds.
 type Tally struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1172,7 +1318,7 @@ type Tally struct {
 
 func (x *Tally) Reset() {
 	*x = Tally{}
-	mi := &file_raft_v1_raft_proto_msgTypes[21]
+	mi := &file_raft_v1_raft_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1184,7 +1330,7 @@ func (x *Tally) String() string {
 func (*Tally) ProtoMessage() {}
 
 func (x *Tally) ProtoReflect() protoreflect.Message {
-	mi := &file_raft_v1_raft_proto_msgTypes[21]
+	mi := &file_raft_v1_raft_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1197,7 +1343,7 @@ func (x *Tally) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tally.ProtoReflect.Descriptor instead.
 func (*Tally) Descriptor() ([]byte, []int) {
-	return file_raft_v1_raft_proto_rawDescGZIP(), []int{21}
+	return file_raft_v1_raft_proto_rawDescGZIP(), []int{23}
 }
 
 var File_raft_v1_raft_proto protoreflect.FileDescriptor
@@ -1244,10 +1390,11 @@ const file_raft_v1_raft_proto_rawDesc = "" +
 	"\ahigh_ms\x18\x03 \x01(\x04R\x06highMs\"-\n" +
 	"\x05Drawn\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x0e\n" +
-	"\x02ms\x18\x02 \x01(\x04R\x02ms\"L\n" +
+	"\x02ms\x18\x02 \x01(\x04R\x02ms\"i\n" +
 	"\tLogRecord\x12\x12\n" +
 	"\x04term\x18\x01 \x01(\x04R\x04term\x12+\n" +
-	"\aentries\x18\x02 \x03(\v2\x11.raft.v1.LogEntryR\aentries\"\b\n" +
+	"\aentries\x18\x02 \x03(\v2\x11.raft.v1.LogEntryR\aentries\x12\x1b\n" +
+	"\tvoted_for\x18\x03 \x01(\tR\bvotedFor\"\b\n" +
 	"\x06GetLog\"\f\n" +
 	"\n" +
 	"LogMissing\"\v\n" +
@@ -1272,8 +1419,18 @@ const file_raft_v1_raft_proto_rawDesc = "" +
 	"\x05index\x18\x01 \x01(\x04R\x05index\x12\x14\n" +
 	"\x05found\x18\x02 \x01(\bR\x05found\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\tR\x05value\"\t\n" +
-	"\aAdvance\"\t\n" +
-	"\aPersist\"\a\n" +
+	"\aAdvance\"?\n" +
+	"\aPersist\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
+	"\x02to\x18\x02 \x01(\tR\x02to\x12\x10\n" +
+	"\x03aux\x18\x03 \x01(\x04R\x03aux\"V\n" +
+	"\bReleased\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
+	"\x02to\x18\x02 \x01(\tR\x02to\x12\x10\n" +
+	"\x03aux\x18\x03 \x01(\x04R\x03aux\x12\x14\n" +
+	"\x05index\x18\x04 \x01(\x04R\x05index\"\x1e\n" +
+	"\bCampaign\x12\x12\n" +
+	"\x04term\x18\x01 \x01(\x04R\x04term\"\a\n" +
 	"\x05TallyB.Z,github.com/paegun/holly/proto/raft/v1;raftv1b\x06proto3"
 
 var (
@@ -1288,7 +1445,7 @@ func file_raft_v1_raft_proto_rawDescGZIP() []byte {
 	return file_raft_v1_raft_proto_rawDescData
 }
 
-var file_raft_v1_raft_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_raft_v1_raft_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_raft_v1_raft_proto_goTypes = []any{
 	(*Boot)(nil),            // 0: raft.v1.Boot
 	(*RequestVote)(nil),     // 1: raft.v1.RequestVote
@@ -1311,7 +1468,9 @@ var file_raft_v1_raft_proto_goTypes = []any{
 	(*Applied)(nil),         // 18: raft.v1.Applied
 	(*Advance)(nil),         // 19: raft.v1.Advance
 	(*Persist)(nil),         // 20: raft.v1.Persist
-	(*Tally)(nil),           // 21: raft.v1.Tally
+	(*Released)(nil),        // 21: raft.v1.Released
+	(*Campaign)(nil),        // 22: raft.v1.Campaign
+	(*Tally)(nil),           // 23: raft.v1.Tally
 }
 var file_raft_v1_raft_proto_depIdxs = []int32{
 	3, // 0: raft.v1.AppendEntries.entries:type_name -> raft.v1.LogEntry
@@ -1334,7 +1493,7 @@ func file_raft_v1_raft_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raft_v1_raft_proto_rawDesc), len(file_raft_v1_raft_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

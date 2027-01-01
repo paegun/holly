@@ -14,7 +14,7 @@ func Node() runtime.Keyed {
 	return runtime.Keyed{
 		Creates: runtime.AnyOf(runtime.Is[*raftv1.Boot]),
 		New: func() runtime.Actor {
-			hstate := "Follower"
+			hstate := "Recovering"
 			_ = hstate
 			var (
 				CLUSTER_SIZE  int
@@ -36,9 +36,11 @@ func Node() runtime.Keyed {
 				nextIndex     map[string]int
 				acked         map[int]map[string]struct{}
 				waiting       map[int]runtime.Addr
-				reply_to      string
-				reply_match   int
 				inflight      []int
+				owed_kind     []string
+				owed_to       []string
+				owed_aux      []int
+				stored_term   int
 				self_match    int
 				es            []*raftv1.LogEntry
 			)
@@ -63,13 +65,56 @@ func Node() runtime.Keyed {
 					nextIndex = map[string]int{}
 					acked = map[int]map[string]struct{}{}
 					waiting = map[int]runtime.Addr{}
-					reply_to = ""
-					reply_match = 0
 					inflight = []int{}
+					owed_kind = []string{}
+					owed_to = []string{}
+					owed_aux = []int{}
+					stored_term = 0
 					self_match = 0
 					es = []*raftv1.LogEntry{}
 				},
 				Handlers: []runtime.Handler{
+					runtime.On(func(m *raftv1.LogRecord, henv runtime.Envelope) bool { return hstate == "Recovering" }, func(hctx *runtime.Ctx, m *raftv1.LogRecord, henv runtime.Envelope) {
+						term = int(m.Term)
+						voted = m.VotedFor
+						stored_term = int(m.Term)
+						for _, e := range m.Entries {
+							_ = e
+							terms[int(e.Index)] = int(e.Term)
+							ops[int(e.Index)] = e.Op
+							keys[int(e.Index)] = e.Key
+							vals[int(e.Index)] = e.Value
+						}
+						if hstate != "Follower" {
+							hstate = "Follower"
+							hctx.RetryPostponed()
+						}
+						epoch += 1
+						hctx.Send(runtime.Addr("Prng"), &raftv1.Draw{Epoch: uint64(epoch), LowMs: uint64(ELECTION_LOW), HighMs: uint64(ELECTION_HIGH)}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
+					}),
+					runtime.On(func(m *raftv1.LogMissing, henv runtime.Envelope) bool { return hstate == "Recovering" }, func(hctx *runtime.Ctx, m *raftv1.LogMissing, henv runtime.Envelope) {
+						if hstate != "Follower" {
+							hstate = "Follower"
+							hctx.RetryPostponed()
+						}
+						epoch += 1
+						hctx.Send(runtime.Addr("Prng"), &raftv1.Draw{Epoch: uint64(epoch), LowMs: uint64(ELECTION_LOW), HighMs: uint64(ELECTION_HIGH)}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
+					}),
+					runtime.On(func(m *raftv1.LogStored, henv runtime.Envelope) bool { return hstate == "Recovering" }, func(hctx *runtime.Ctx, m *raftv1.LogStored, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *raftv1.VoteReply, henv runtime.Envelope) bool { return hstate == "Recovering" }, func(hctx *runtime.Ctx, m *raftv1.VoteReply, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *raftv1.AppendReply, henv runtime.Envelope) bool { return hstate == "Recovering" }, func(hctx *runtime.Ctx, m *raftv1.AppendReply, henv runtime.Envelope) {
+					}),
+					runtime.On(func(m *raftv1.RequestVote, henv runtime.Envelope) bool { return hstate == "Recovering" }, func(hctx *runtime.Ctx, m *raftv1.RequestVote, henv runtime.Envelope) {
+						hctx.Postpone()
+					}),
+					runtime.On(func(m *raftv1.AppendEntries, henv runtime.Envelope) bool { return hstate == "Recovering" }, func(hctx *runtime.Ctx, m *raftv1.AppendEntries, henv runtime.Envelope) {
+						hctx.Postpone()
+					}),
+					runtime.On(func(m *raftv1.Propose, henv runtime.Envelope) bool { return hstate == "Recovering" }, func(hctx *runtime.Ctx, m *raftv1.Propose, henv runtime.Envelope) {
+						hctx.Postpone()
+					}),
 					runtime.On(func(m *raftv1.ElectionTimeout, henv runtime.Envelope) bool {
 						if hstate != "Follower" {
 							return false
@@ -94,6 +139,14 @@ func Node() runtime.Keyed {
 						leader = ""
 						epoch += 1
 						hctx.Send(runtime.Addr("Prng"), &raftv1.Draw{Epoch: uint64(epoch), LowMs: uint64(ELECTION_LOW), HighMs: uint64(ELECTION_HIGH)}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
+						hctx.Send(runtime.Addr("Node"), &raftv1.Persist{Kind: "campaign", Aux: uint64(term)}, runtime.WithIdentifiers(me))
+					}),
+					runtime.On(func(m *raftv1.Campaign, henv runtime.Envelope) bool {
+						if hstate != "Candidate" {
+							return false
+						}
+						return (int(m.Term) == term)
+					}, func(hctx *runtime.Ctx, m *raftv1.Campaign, henv runtime.Envelope) {
 						for _, p := range peers(me, CLUSTER_SIZE) {
 							_ = p
 							hctx.Send(runtime.Addr("Node"), &raftv1.RequestVote{Term: uint64(term), Candidate: me, LastLogIndex: uint64(len(terms)), LastLogTerm: uint64(terms[len(terms)])}, runtime.WithIdentifiers(p))
@@ -191,13 +244,10 @@ func Node() runtime.Keyed {
 						nextIndex[m.From] = max(nextIndex[m.From], (int(m.MatchIndex) + 1))
 						hctx.Send(runtime.Addr("Node"), &raftv1.Tally{}, runtime.WithIdentifiers(me))
 					}),
-					runtime.On(func(m *raftv1.LogStored, henv runtime.Envelope) bool { return hstate == "Leader" }, func(hctx *runtime.Ctx, m *raftv1.LogStored, henv runtime.Envelope) {
-						w := runtime.At(inflight, 0)
-						_ = w
-						inflight = runtime.Remove(inflight, w)
+					runtime.On(func(m *raftv1.Released, henv runtime.Envelope) bool { return hstate == "Leader" }, func(hctx *runtime.Ctx, m *raftv1.Released, henv runtime.Envelope) {
 						for _, i := range runtime.Domain(terms) {
 							_ = i
-							if !((i > self_match) && (i <= w)) {
+							if !((i > self_match) && (i <= int(m.Index))) {
 								continue
 							}
 							if acked[i] == nil {
@@ -205,7 +255,7 @@ func Node() runtime.Keyed {
 							}
 							acked[i][me] = struct{}{}
 						}
-						self_match = max(self_match, w)
+						self_match = max(self_match, int(m.Index))
 						hctx.Send(runtime.Addr("Node"), &raftv1.Tally{}, runtime.WithIdentifiers(me))
 					}),
 					runtime.On(func(m *raftv1.Tally, henv runtime.Envelope) bool { return hstate == "Leader" }, func(hctx *runtime.Ctx, m *raftv1.Tally, henv runtime.Envelope) {
@@ -228,8 +278,7 @@ func Node() runtime.Keyed {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.Boot, henv runtime.Envelope) {
 						me = henv.ID()
-						epoch += 1
-						hctx.Send(runtime.Addr("Prng"), &raftv1.Draw{Epoch: uint64(epoch), LowMs: uint64(ELECTION_LOW), HighMs: uint64(ELECTION_HIGH)}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
+						hctx.Send(runtime.Addr("LogStore"), &raftv1.GetLog{}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
 						hctx.Send(runtime.Addr("StateMachine"), &raftv1.Boot{}, runtime.WithIdentifiers(me))
 					}),
 					runtime.On(func(m *raftv1.RequestVote, henv runtime.Envelope) bool { return (int(m.Term) > term) }, func(hctx *runtime.Ctx, m *raftv1.RequestVote, henv runtime.Envelope) {
@@ -289,7 +338,7 @@ func Node() runtime.Keyed {
 						voted = m.Candidate
 						epoch += 1
 						hctx.Send(runtime.Addr("Prng"), &raftv1.Draw{Epoch: uint64(epoch), LowMs: uint64(ELECTION_LOW), HighMs: uint64(ELECTION_HIGH)}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
-						hctx.Send(runtime.Addr("Node"), &raftv1.VoteReply{Term: uint64(term), From: me, Granted: true}, runtime.WithIdentifiers(m.Candidate))
+						hctx.Send(runtime.Addr("Node"), &raftv1.Persist{Kind: "vote", To: m.Candidate, Aux: uint64(term)}, runtime.WithIdentifiers(me))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.RequestVote, henv runtime.Envelope) {
 						hctx.Send(runtime.Addr("Node"), &raftv1.VoteReply{Term: uint64(term), From: me, Granted: false}, runtime.WithIdentifiers(m.Candidate))
@@ -305,7 +354,7 @@ func Node() runtime.Keyed {
 					runtime.On(func(m *raftv1.AppendEntries, henv runtime.Envelope) bool {
 						n := len(m.Entries)
 						_ = n
-						return ((len(inflight) == 0) && ((n == 0) || (terms[(int(m.PrevLogIndex)+n)] == int(runtime.At(m.Entries, (n-1)).Term))))
+						return (((len(inflight) == 0) && (term == stored_term)) && ((n == 0) || (terms[(int(m.PrevLogIndex)+n)] == int(runtime.At(m.Entries, (n-1)).Term))))
 					}, func(hctx *runtime.Ctx, m *raftv1.AppendEntries, henv runtime.Envelope) {
 						n := len(m.Entries)
 						_ = n
@@ -347,9 +396,7 @@ func Node() runtime.Keyed {
 							vals[int(e.Index)] = e.Value
 						}
 						commitIndex = max(commitIndex, min(int(m.LeaderCommit), (int(m.PrevLogIndex)+len(m.Entries))))
-						reply_to = m.Leader
-						reply_match = (int(m.PrevLogIndex) + len(m.Entries))
-						hctx.Send(runtime.Addr("Node"), &raftv1.Persist{}, runtime.WithIdentifiers(me))
+						hctx.Send(runtime.Addr("Node"), &raftv1.Persist{Kind: "append", To: m.Leader, Aux: uint64((int(m.PrevLogIndex) + len(m.Entries)))}, runtime.WithIdentifiers(me))
 						hctx.Send(runtime.Addr("Node"), &raftv1.Advance{}, runtime.WithIdentifiers(me))
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.Persist, henv runtime.Envelope) {
@@ -359,15 +406,41 @@ func Node() runtime.Keyed {
 							es = append(es, &raftv1.LogEntry{Index: uint64(i), Term: uint64(terms[i]), Op: ops[i], Key: keys[i], Value: vals[i]})
 						}
 						inflight = append(inflight, len(terms))
-						hctx.Send(runtime.Addr("LogStore"), &raftv1.LogRecord{Term: uint64(term), Entries: es}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
+						owed_kind = append(owed_kind, m.Kind)
+						owed_to = append(owed_to, m.To)
+						owed_aux = append(owed_aux, int(m.Aux))
+						stored_term = term
+						hctx.Send(runtime.Addr("LogStore"), &raftv1.LogRecord{Term: uint64(term), VotedFor: voted, Entries: es}, runtime.WithIdentifiers(me), runtime.WithNext(runtime.Addr("Node")))
 					}),
-					runtime.On(func(m *raftv1.LogStored, henv runtime.Envelope) bool { return (reply_to != "") }, func(hctx *runtime.Ctx, m *raftv1.LogStored, henv runtime.Envelope) {
-						inflight = runtime.Remove(inflight, runtime.At(inflight, 0))
-						hctx.Send(runtime.Addr("Node"), &raftv1.AppendReply{Term: uint64(term), From: me, Success: true, MatchIndex: uint64(reply_match)}, runtime.WithIdentifiers(reply_to))
-						reply_to = ""
+					runtime.On(func(m *raftv1.LogStored, henv runtime.Envelope) bool { return (len(inflight) == 0) }, func(hctx *runtime.Ctx, m *raftv1.LogStored, henv runtime.Envelope) {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.LogStored, henv runtime.Envelope) {
-						inflight = runtime.Remove(inflight, runtime.At(inflight, 0))
+						w := runtime.At(inflight, 0)
+						_ = w
+						kind := runtime.At(owed_kind, 0)
+						_ = kind
+						to := runtime.At(owed_to, 0)
+						_ = to
+						aux := runtime.At(owed_aux, 0)
+						_ = aux
+						inflight = runtime.Remove(inflight, w)
+						owed_kind = runtime.Remove(owed_kind, kind)
+						owed_to = runtime.Remove(owed_to, to)
+						owed_aux = runtime.Remove(owed_aux, aux)
+						hctx.Send(runtime.Addr("Node"), &raftv1.Released{Kind: kind, To: to, Aux: uint64(aux), Index: uint64(w)}, runtime.WithIdentifiers(me))
+					}),
+					runtime.On(func(m *raftv1.Released, henv runtime.Envelope) bool { return (m.Kind == "vote") }, func(hctx *runtime.Ctx, m *raftv1.Released, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Node"), &raftv1.VoteReply{Term: uint64(int(m.Aux)), From: me, Granted: true}, runtime.WithIdentifiers(m.To))
+					}),
+					runtime.On(func(m *raftv1.Released, henv runtime.Envelope) bool { return (m.Kind == "append") }, func(hctx *runtime.Ctx, m *raftv1.Released, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Node"), &raftv1.AppendReply{Term: uint64(term), From: me, Success: true, MatchIndex: uint64(int(m.Aux))}, runtime.WithIdentifiers(m.To))
+					}),
+					runtime.On(func(m *raftv1.Released, henv runtime.Envelope) bool { return (m.Kind == "campaign") }, func(hctx *runtime.Ctx, m *raftv1.Released, henv runtime.Envelope) {
+						hctx.Send(runtime.Addr("Node"), &raftv1.Campaign{Term: uint64(int(m.Aux))}, runtime.WithIdentifiers(me))
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.Released, henv runtime.Envelope) {
+					}),
+					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.Campaign, henv runtime.Envelope) {
 					}),
 					runtime.On(nil, func(hctx *runtime.Ctx, m *raftv1.Advance, henv runtime.Envelope) {
 						for _, i := range runtime.Domain(terms) {

@@ -197,3 +197,47 @@ func CommitNeedsAMajorityWith(henv runtime.Env) runtime.Property {
 // CommitNeedsAMajority is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
 // deliveries of the run (runtime.Check).
 func CommitNeedsAMajority() runtime.Property { return CommitNeedsAMajorityWith(nil) }
+
+// LeaderCompleteness is compiled from properties.holly. It is a property: make one for each run it checks, and give it the
+// deliveries of the run (runtime.Check).
+func LeaderCompleteness() runtime.Property {
+	var (
+		committed map[int]int
+		size      map[string]int
+		held      map[string]int
+	)
+	{
+		henv := runtime.Env{}
+		_ = henv
+		committed = map[int]int{}
+		size = map[string]int{}
+		held = map[string]int{}
+	}
+	return runtime.Property{
+		Name:    "LeaderCompleteness",
+		Watches: []runtime.Addr{"Node", "LogStore", "StateMachine"},
+		Handlers: []runtime.Saw{
+			runtime.Seen("StateMachine", nil, func(hreport *runtime.Report, m *raftv1.Apply, henv runtime.Envelope) {
+				committed[int(m.Index)] = int(m.Term)
+			}),
+			runtime.Seen("LogStore", nil, func(hreport *runtime.Report, m *raftv1.LogRecord, henv runtime.Envelope) {
+				size[henv.ID()] = len(m.Entries)
+				for _, e := range m.Entries {
+					_ = e
+					held[((henv.ID() + "|") + show(int(e.Index)))] = int(e.Term)
+				}
+			}),
+			runtime.Seen("Node", nil, func(hreport *runtime.Report, m *raftv1.AppendEntries, henv runtime.Envelope) {
+				for _, i := range runtime.Domain(committed) {
+					_ = i
+					if !((committed[i] < int(m.Term)) && ((i > size[m.Leader]) || (held[((m.Leader+"|")+show(i))] != committed[i]))) {
+						continue
+					}
+					hreport.Violated(((((((m.Leader + " leads term ") + show(int(m.Term))) + " without index ") + show(i)) + ", committed in term ") + show(committed[i])))
+				}
+			}),
+		},
+		End:  []runtime.Ended{},
+		Left: []runtime.Saw{},
+	}
+}

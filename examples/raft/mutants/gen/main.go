@@ -38,6 +38,34 @@ var mutants = []mutant{
 			{"#acked[i] + #acked[i] > CLUSTER_SIZE", "#acked[i] > 1"},
 		},
 	},
+	{
+		name: "countearly",
+		doc:  "a leader counts itself toward a majority before its own write is acknowledged",
+		patches: [][2]string{
+			{"            waiting[idx] = m.next\n", "            waiting[idx] = m.next\n            acked[idx] \\/= me\n"},
+		},
+	},
+	{
+		name: "forgetvote",
+		doc:  "restarts without the vote it cast in its term",
+		patches: [][2]string{
+			{"voted = m.voted_for", "voted = \"\""},
+		},
+	},
+	{
+		name: "forgetterm",
+		doc:  "restarts without the term it had reached",
+		patches: [][2]string{
+			{"            term = m.term\n            voted = m.voted_for", "            term = 0\n            voted = m.voted_for"},
+		},
+	},
+	{
+		name: "forgetlog",
+		doc:  "restarts without the log it had written",
+		patches: [][2]string{
+			{"e \\in m.entries {\n                terms[e.index] = e.term", "e \\in m.entries when false {\n                terms[e.index] = e.term"},
+		},
+	},
 }
 
 const externs = `package %s

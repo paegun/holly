@@ -107,6 +107,10 @@ without a majority. The other two mutants need a diverged log, so they move to l
    does. A restart that forgets the vote is a mutant, and must be found.
 3. Property: Leader Completeness, which crashes make a real test of.
 
+Built; see [persistence.md](raft/findings/persistence.md). All three steps are done. The crash scenarios
+found a real restart bug (R13). Restart mutants M3 to M5 are caught; M6 (count early) is not, for
+want of latency, and moves to leg 6.
+
 ### Leg 6: Properties and faults
 1. Run every property over the seeded explorer with each fault the simulator supplies: loss,
    duplication, reordering, partition (a link that drops both ways for a time) and crash. Report

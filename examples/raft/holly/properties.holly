@@ -101,3 +101,35 @@ actor CommitNeedsAMajority : Property {
     (m : Apply) at StateMachine {
     }
 }
+
+// P5, Leader Completeness: a leader has every entry committed in an earlier term. An entry is
+// committed when it is applied, so the committed entries are the Applys; a leader is a node that
+// sends an AppendEntries, and what it has is what it last wrote to the LogStore. The LogRecord
+// that a node wrote last is its log, so an entry is in it when it is within the record's size
+// and the record's entry at that index has the term.
+actor LeaderCompleteness : Property {
+    uses Node
+    uses LogStore
+    uses StateMachine
+
+    (_ : Init) {
+        committed = #[] // index to the term of the entry applied at it
+        size = #[]      // node to the number of entries in the log it wrote last
+        held = #[]      // "node|index" to the term of the entry in the log it wrote last
+    }
+
+    (m : Apply) at StateMachine {
+        committed[m.index] = m.term
+    }
+    (m : LogRecord) at LogStore {
+        size[m.id] = #m.entries
+        e \in m.entries {
+            held[m.id + "|" + show(e.index)] = e.term
+        }
+    }
+    (m : AppendEntries) at Node {
+        i \in domain(committed) when committed[i] < m.term and (i > size[m.leader] or held[m.leader + "|" + show(i)] != committed[i]) {
+            violated m.leader + " leads term " + show(m.term) + " without index " + show(i) + ", committed in term " + show(committed[i])
+        }
+    }
+}

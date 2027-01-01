@@ -3,6 +3,7 @@ package raft_test
 import (
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,15 +15,39 @@ import (
 // A test is a suite of scenarios, each a configuration the cluster is run under, for a number of
 // seeds. The seed chooses the order of steps and is the Prng's, so a failing seed replays.
 type config struct {
-	n    int           // cluster size
-	seed uint64        // for the chooser and the Prng
-	runs time.Duration // virtual time the cluster runs for
-	prng func(seed uint64) runtime.Actor
-	node func() runtime.Keyed // the node under test; raft.Node if nil
-	cmds []cmd                // what a client asks of the cluster, once it has a leader; nothing if empty
+	n       int           // cluster size
+	seed    uint64        // for the chooser and the Prng
+	runs    time.Duration // virtual time the cluster runs for
+	prng    func(seed uint64) runtime.Actor
+	node    func() runtime.Keyed // the node under test; raft.Node if nil
+	crashes []crashAt            // nodes that crash, one after another, each once the one before is back
+	down    time.Duration        // how long a crashed node stays down; zero restarts it at once
+	cmds    []cmd                // what a client asks of the cluster, once it has a leader; nothing if empty
 }
 
 type cmd struct{ op, key, value string }
+
+// crashAt crashes a node as it is about to handle its after'th message, which is lost with whatever
+// the node had in memory. The node is booted again when it has been down for config.down.
+type crashAt struct {
+	node  string // the node to crash; "" is any, the first to have the message
+	after int
+	when  func() func(runtime.Envelope) bool // if set, only the messages it picks out are counted
+}
+
+// afterVoting picks out the message a node handles after it has released a vote, so that a node
+// crashes once the candidate has its reply and the vote is in the store.
+func afterVoting() func(runtime.Envelope) bool {
+	voted := false
+	return func(e runtime.Envelope) bool {
+		if voted {
+			return true
+		}
+		r, ok := e.Payload.(*raftv1.Released)
+		voted = ok && r.Kind == "vote"
+		return false
+	}
+}
 
 // client is what asks the cluster for things, one at a time, and follows a Redirect to the leader.
 // It is the environment of the cluster, not part of it.
@@ -124,17 +149,20 @@ func startWithClient(t *testing.T, c config) (*runtime.Sim, *client) {
 	begin := sim.Clock.Now()
 	end := begin.Add(c.runs)
 	started := len(c.cmds) == 0
+	f := &faults{sim: sim, crashes: c.crashes, down: c.down}
 	for sim.Clock.Now().Before(end) {
 		if !started && sim.Clock.Now().Sub(begin) >= c.runs/2 {
 			started = true
 			cl.start(sim.Sys)
 		}
-		sim.RunUntilIdle()
-		if !sim.AdvanceToNextTimer() {
+		f.drain()
+		if f.pending() {
+			sim.Clock.Advance(10 * time.Millisecond)
+		} else if !sim.AdvanceToNextTimer() {
 			break
 		}
 	}
-	sim.RunUntilIdle()
+	f.drain()
 	return sim, cl
 }
 
@@ -195,4 +223,86 @@ func logMatching(config) func() runtime.Property { return raft.LogMatching }
 func commitNeedsAMajority(c config) func() runtime.Property {
 	env := withCluster(c, runtime.Env{})
 	return func() runtime.Property { return raft.CommitNeedsAMajorityWith(env) }
+}
+
+// faults is the crashes of a run: it arms each in turn, sees it happen and boots the node again.
+type faults struct {
+	sim     *runtime.Sim
+	crashes []crashAt
+	down    time.Duration
+	seen    int       // crashes of the system already accounted for
+	next    int       // the crash to arm next
+	victim  string    // the node the armed crash fell on
+	node    string    // the node that is down, or ""
+	backAt  time.Time // when it is booted again
+}
+
+func (f *faults) pending() bool { return f.node != "" }
+
+// drain runs the system until nothing is runnable, restarting a node that is due.
+func (f *faults) drain() {
+	for {
+		if f.node == "" && f.next < len(f.crashes) && f.sim.CrashWhen == nil {
+			c, n := f.crashes[f.next], 0
+			prefix := string(raft.NodeAddr) + "#" + c.node
+			var pick func(runtime.Envelope) bool
+			if c.when != nil {
+				pick = c.when()
+			}
+			f.sim.CrashWhen = func(a runtime.Addr, e runtime.Envelope) bool {
+				if !strings.HasPrefix(string(a), prefix) || pick != nil && !pick(e) {
+					return false
+				}
+				n++
+				if n == c.after {
+					f.victim = strings.TrimPrefix(string(a), string(raft.NodeAddr)+"#")
+				}
+				return n == c.after
+			}
+		}
+		if f.node != "" && !f.sim.Clock.Now().Before(f.backAt) {
+			f.sim.Sys.Send(runtime.Envelope{Receiver: raft.NodeAddr, Identifiers: []string{f.node}, Payload: &raftv1.Boot{}})
+			f.node = ""
+		}
+		if !f.sim.Step() {
+			return
+		}
+		if n := len(f.sim.Sys.Crashes()); n > f.seen {
+			f.seen = n
+			f.node = f.victim
+			f.next++
+			f.backAt = f.sim.Clock.Now().Add(f.down)
+		}
+	}
+}
+
+func leaderCompleteness(config) func() runtime.Property { return raft.LeaderCompleteness }
+
+// candidates is a Prng whose first draws, one per node as it boots, time the first k nodes out
+// together at 200ms and the others of the n late, at 1500ms; it is the seeded one after. The
+// first k are the candidates of the first term and the others its voters.
+func candidates(k, n int) func(seed uint64) runtime.Actor {
+	return func(seed uint64) runtime.Actor {
+		r := rand.New(rand.NewPCG(seed, seed))
+		drawn := 0
+		return raft.PrngOf(func(low, high uint64) uint64 {
+			if drawn < n {
+				drawn++
+				if drawn <= k {
+					return 200
+				}
+				return 1500
+			}
+			return low + r.Uint64N(high-low+1)
+		})
+	}
+}
+
+// onOwnWrite picks out the messages in which a node is about to write its own log, whatever it
+// has appended, and not a vote or a campaign.
+func onOwnWrite() func(runtime.Envelope) bool {
+	return func(e runtime.Envelope) bool {
+		p, ok := e.Payload.(*raftv1.Persist)
+		return ok && p.Kind == ""
+	}
 }
